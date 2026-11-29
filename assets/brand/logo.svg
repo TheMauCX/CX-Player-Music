@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Neumorphic surface gradient for the face -->
+    <radialGradient id="faceGrad" cx="36%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#EDEDF0" />
+      <stop offset="65%" stop-color="#DCDCE2" />
+      <stop offset="100%" stop-color="#C5C4CC" />
+    </radialGradient>
+
+    <!-- Magenta glow filter for the star eye -->
+    <filter id="magentaGlow" x="-60%" y="-40%" width="220%" height="180%">
+      <feGaussianBlur stdDeviation="10" result="blur1" />
+      <feGaussianBlur stdDeviation="20" result="blur2" />
+      <feMerge>
+        <feMergeNode in="blur2" />
+        <feMergeNode in="blur1" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <!-- Neumorphic drop shadow for base circle -->
+    <filter id="neuShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="-6" dy="-6" stdDeviation="12" flood-color="#FFFFFF" flood-opacity="0.85" />
+      <feDropShadow dx="8" dy="8" stdDeviation="14" flood-color="#131116" flood-opacity="0.28" />
+    </filter>
+
+    <!-- Soft shadow for the dark ring/crescent -->
+    <filter id="darkShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="3" dy="3" stdDeviation="4" flood-color="#131116" flood-opacity="0.35" />
+    </filter>
+
+    <!-- Clip path for vertical split if needed -->
+    <clipPath id="leftHalf">
+      <rect x="0" y="0" width="260" height="512" />
+    </clipPath>
+    <clipPath id="rightHalf">
+      <rect x="260" y="0" width="252" height="512" />
+    </clipPath>
+  </defs>
+
+  <!-- Base Neumorphic Circular Surface -->
+  <circle cx="256" cy="256" r="196" fill="url(#faceGrad)" filter="url(#neuShadow)" />
+
+  <!-- Outer Ring - Left White Half -->
+  <path d="M 260 60 A 196 196 0 0 0 260 452" fill="none" stroke="#F5F5F5" stroke-width="16" stroke-linecap="butt" />
+
+  <!-- Outer Ring - Right Black Half -->
+  <path d="M 260 60 A 196 196 0 0 1 260 452" fill="none" stroke="#161616" stroke-width="18" stroke-linecap="butt" filter="url(#darkShadow)" />
+
+  <!-- Smile - Left Half (Dark crescent) -->
+  <g clip-path="url(#leftHalf)">
+    <path d="M 96 248 C 108 312 170 395 260 405 L 260 342 C 180 338 126 290 96 248 Z"
+          fill="#161616" filter="url(#darkShadow)" />
+  </g>
+
+  <!-- Smile - Right Half (Light double trazo) -->
+  <g clip-path="url(#rightHalf)">
+    <!-- Inner subtle curve -->
+    <path d="M 260 342 C 342 342 392 290 410 238"
+          fill="none" stroke="#161616" stroke-width="3" opacity="0.12" stroke-linecap="round" />
+    <!-- Main white sweeping smile stroke -->
+    <path d="M 260 345 C 345 348 396 292 410 238"
+          fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" />
+    <!-- Lower white highlight edge -->
+    <path d="M 260 402 C 352 396 400 304 410 238"
+          fill="none" stroke="#FFFFFF" stroke-width="3" opacity="0.75" stroke-linecap="round" />
+  </g>
+
+  <!-- Right Eye - Circular Light Disc -->
+  <circle cx="355" cy="210" r="22" fill="#F5F5F5" />
+  <circle cx="355" cy="210" r="20" fill="#FFFFFF" opacity="0.9" />
+
+  <!-- Left Eye - Asymmetric 4-pointed Star in #C42BDD -->
+  <g filter="url(#magentaGlow)">
+    <!-- Star fill & stroke -->
+    <path d="M 176 56 C 182 150 196 198 248 208 C 196 218 184 275 182 414 C 176 275 162 218 100 208 C 162 198 170 150 176 56 Z"
+          fill="rgba(196, 43, 221, 0.16)"
+          stroke="#C42BDD"
+          stroke-width="7"
+          stroke-linejoin="round" />
+  </g>
+</svg>

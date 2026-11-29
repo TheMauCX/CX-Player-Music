@@ -1,0 +1,601 @@
+<script lang="ts">
+  import type { TrackDetail, TrackRow } from '../ipc/types';
+  import { trackGet } from '../ipc';
+  import { playerStore, queueStore } from '../stores';
+  import { formatDuration } from '../mock/data';
+  import NeuIconButton from './NeuIconButton.svelte';
+  import Icon from './Icon.svelte';
+  import StarIndicator from './StarIndicator.svelte';
+
+  interface Props {
+    open: boolean;
+    tracks?: TrackRow[];
+    onClose: () => void;
+  }
+
+  let { open, tracks = [], onClose }: Props = $props();
+
+  let trackDetailsMap = $state<Map<number, TrackRow | TrackDetail>>(new Map());
+
+  // Efecto reactivo para indexar pistas conocidas y cargar las faltantes
+  $effect(() => {
+    // 1. Añadir las pistas de la biblioteca recibidas a la caché
+    for (const t of tracks) {
+      if (!trackDetailsMap.has(t.id)) {
+        trackDetailsMap.set(t.id, t);
+      }
+    }
+
+    // 2. Si la pista activa en playerStore tiene detalle, añadirlo
+    if (playerStore.currentTrack) {
+      trackDetailsMap.set(playerStore.currentTrack.id, playerStore.currentTrack);
+    }
+
+    // 3. Consultar vía trackGet las pistas de la cola que aún no estén en caché
+    const pendingIds = queueStore.trackIds.filter((id) => !trackDetailsMap.has(id));
+    if (pendingIds.length > 0) {
+      for (const id of pendingIds) {
+        void trackGet(id)
+          .then((detail) => {
+            const nextMap = new Map(trackDetailsMap);
+            nextMap.set(id, detail);
+            trackDetailsMap = nextMap;
+          })
+          .catch(() => {
+            // Ignorar pistas no encontradas
+          });
+      }
+    }
+  });
+
+  function handlePlayIndex(index: number) {
+    void playerStore.playTracks(queueStore.trackIds, index);
+  }
+
+  function handleMoveUp(e: MouseEvent, index: number) {
+    e.stopPropagation();
+    if (index > 0) {
+      void queueStore.move(index, index - 1);
+    }
+  }
+
+  function handleMoveDown(e: MouseEvent, index: number) {
+    e.stopPropagation();
+    if (index < queueStore.trackIds.length - 1) {
+      void queueStore.move(index, index + 1);
+    }
+  }
+
+  function handleRemove(e: MouseEvent, index: number) {
+    e.stopPropagation();
+    void queueStore.remove(index);
+  }
+
+  function handleKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose();
+    }
+  }
+</script>
+
+{#if open}
+  <div class="queue-drawer-overlay" role="presentation" onclick={onClose} onkeydown={handleKeyDown}>
+    <div
+      class="queue-drawer-panel"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cola de reproducción"
+      tabindex="-1"
+      onclick={(e) => e.stopPropagation()}
+      onkeydown={handleKeyDown}
+    >
+      <!-- Cabecera del drawer -->
+      <header class="queue-drawer-header">
+        <div class="header-title-slot">
+          <Icon name="queue" size={18} />
+          <h2 class="drawer-title">Cola de reproducción</h2>
+          <span class="queue-count mono-tabular">({queueStore.totalTracks})</span>
+        </div>
+
+        <div class="header-actions">
+          <!-- Toggle Repeat -->
+          <NeuIconButton
+            size="sm"
+            ariaLabel="Modo de repetición: {queueStore.repeat}"
+            active={queueStore.repeat !== 'off'}
+            onclick={() => queueStore.toggleRepeat()}
+          >
+            {#if queueStore.repeat === 'one'}
+              <Icon name="repeat-one" size={15} />
+            {:else}
+              <Icon name="repeat" size={15} />
+            {/if}
+          </NeuIconButton>
+
+          <!-- Toggle Shuffle -->
+          <NeuIconButton
+            size="sm"
+            ariaLabel="Reproducción aleatoria"
+            active={queueStore.shuffle}
+            onclick={() => queueStore.toggleShuffle()}
+          >
+            <Icon name="shuffle" size={15} />
+          </NeuIconButton>
+
+          <!-- Botón Cerrar -->
+          <NeuIconButton size="sm" ariaLabel="Cerrar cola" onclick={onClose}>
+            <Icon name="close" size={15} />
+          </NeuIconButton>
+        </div>
+      </header>
+
+      <!-- Lista de pistas de la cola -->
+      <div class="queue-tracks-list" role="list">
+        {#if queueStore.isEmpty}
+          <div class="queue-empty-state">
+            <div class="empty-icon-wrap">
+              <Icon name="queue" size={32} />
+            </div>
+            <p class="empty-title">La cola está vacía</p>
+            <p class="empty-subtitle">Reproduce una canción o álbum para comenzar.</p>
+          </div>
+        {:else}
+          {#each queueStore.trackIds as trackId, index (trackId + '-' + index)}
+            {@const isCurrent = index === queueStore.currentIndex}
+            {@const track = trackDetailsMap.get(trackId)}
+            <div class="queue-row" class:is-active={isCurrent}>
+              <!-- Botón principal para saltar a esta pista -->
+              <button
+                type="button"
+                class="queue-row-main"
+                onclick={() => handlePlayIndex(index)}
+                aria-label="Reproducir {track?.title ?? `pista ${index + 1}`}"
+              >
+                <!-- Indicador de pista actual / índice -->
+                <div class="queue-row-index">
+                  {#if isCurrent}
+                    {#if track?.artist === 'MauCX'}
+                      <StarIndicator active={playerStore.isPlaying} size={16} />
+                    {:else if playerStore.isPlaying}
+                      <span class="active-pulse">
+                        <Icon name="volume" size={14} />
+                      </span>
+                    {:else}
+                      <Icon name="play" size={12} />
+                    {/if}
+                  {:else}
+                    <span class="index-num mono-tabular">{index + 1}</span>
+                  {/if}
+                </div>
+
+                <!-- Metadatos de la pista -->
+                <div class="queue-row-meta">
+                  <span class="row-title" title={track?.title ?? `Pista #${trackId}`}>
+                    {track?.title ?? `Pista #${trackId}`}
+                  </span>
+                  <span class="row-artist" title={track?.artist ?? 'Artista desconocido'}>
+                    {track?.artist ?? 'Artista desconocido'}
+                  </span>
+                </div>
+
+                <!-- Duración -->
+                <span class="queue-row-duration mono-tabular">
+                  {formatDuration(track?.durationMs ?? 0)}
+                </span>
+              </button>
+
+              <!-- Acciones de fila: mover arriba, mover abajo, quitar -->
+              <div class="queue-row-actions">
+                <button
+                  type="button"
+                  class="action-btn"
+                  disabled={index === 0}
+                  title="Mover arriba"
+                  aria-label="Mover arriba"
+                  onclick={(e) => handleMoveUp(e, index)}
+                >
+                  <Icon name="arrow-up" size={13} />
+                </button>
+
+                <button
+                  type="button"
+                  class="action-btn"
+                  disabled={index === queueStore.trackIds.length - 1}
+                  title="Mover abajo"
+                  aria-label="Mover abajo"
+                  onclick={(e) => handleMoveDown(e, index)}
+                >
+                  <Icon name="arrow-down" size={13} />
+                </button>
+
+                <button
+                  type="button"
+                  class="action-btn remove-btn"
+                  title="Quitar de la cola"
+                  aria-label="Quitar de la cola"
+                  onclick={(e) => handleRemove(e, index)}
+                >
+                  <Icon name="close" size={13} />
+                </button>
+              </div>
+            </div>
+          {/each}
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .queue-drawer-overlay {
+    position: fixed;
+    inset: 0;
+    background-color: var(--surface-overlay);
+    display: flex;
+    justify-content: flex-end;
+    z-index: var(--z-drawer);
+    animation: fade-in var(--dur-fast) var(--ease-out);
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .queue-drawer-panel {
+    width: 360px;
+    max-width: 90vw;
+    height: 100%;
+    background-color: var(--surface);
+    border-left: 1px solid var(--divider);
+    box-shadow: var(--neu-raised);
+    display: flex;
+    flex-direction: column;
+    outline: none;
+    animation: slide-in var(--dur-normal) var(--ease-out);
+  }
+
+  @keyframes slide-in {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
+
+  .queue-drawer-header {
+    height: 64px;
+    padding: 0 var(--space-4);
+    border-bottom: 1px solid var(--divider);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
+
+  .header-title-slot {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    color: var(--text-primary);
+  }
+
+  .drawer-title {
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .queue-count {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
+  }
+
+  /* Tracks list */
+  .queue-tracks-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: var(--space-2) 0;
+  }
+
+  /* Empty state */
+  .queue-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-7) var(--space-4);
+    text-align: center;
+    color: var(--text-muted);
+    gap: var(--space-2);
+  }
+
+  .empty-icon-wrap {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-round);
+    background-color: var(--surface);
+    box-shadow: var(--neu-inset);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: var(--space-2);
+    color: var(--text-secondary);
+  }
+
+  .empty-title {
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  .empty-subtitle {
+    font-size: var(--fs-xs);
+    margin: 0;
+    max-width: 200px;
+  }
+
+  /* Queue rows: flat design (§AGENTS.md) */
+  .queue-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-4);
+    background: transparent;
+    border: none;
+    box-shadow: var(--neu-flat);
+    user-select: none;
+    transition: background-color var(--dur-fast) var(--ease-out);
+    position: relative;
+  }
+
+  .queue-row:hover {
+    background-color: var(--surface-row-hover);
+  }
+
+  .queue-row.is-active {
+    background-color: var(--surface-row-active);
+  }
+
+  .queue-row-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    background: transparent;
+    border: none;
+    outline: none;
+    cursor: pointer;
+    text-align: left;
+    padding: var(--space-1) 0;
+    color: inherit;
+    font: inherit;
+  }
+
+  .queue-row-main:focus-visible {
+    box-shadow: var(--glow-active);
+    border-radius: var(--radius-sm);
+  }
+
+  .queue-row-index {
+    width: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--text-muted);
+  }
+
+  .queue-row.is-active .queue-row-index {
+    color: var(--brand-magenta);
+  }
+
+  .index-num {
+    font-size: var(--fs-xs);
+  }
+
+  .active-pulse {
+    display: inline-flex;
+    animation: pulse 1.8s ease-in-out infinite alternate;
+  }
+
+  @keyframes pulse {
+    0% {
+      opacity: 0.6;
+    }
+    100% {
+      opacity: 1;
+    }
+  }
+
+  .queue-row-meta {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .row-title {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .queue-row.is-active .row-title {
+    color: var(--text-accent);
+    font-weight: var(--fw-bold);
+  }
+
+  .row-artist {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .queue-row-duration {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    min-width: 34px;
+    text-align: right;
+    flex-shrink: 0;
+  }
+
+  .mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Action buttons per row */
+  .queue-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease-out);
+    flex-shrink: 0;
+  }
+
+  .queue-row:hover .queue-row-actions,
+  .queue-row:focus-within .queue-row-actions {
+    opacity: 1;
+  }
+
+  .action-btn {
+    border: none;
+    outline: none;
+    background: transparent;
+    cursor: pointer;
+    color: var(--text-secondary);
+    padding: var(--space-1);
+    border-radius: var(--radius-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .action-btn:hover:not(:disabled) {
+    color: var(--text-primary);
+    background-color: var(--surface);
+  }
+
+  .action-btn.remove-btn:hover:not(:disabled) {
+    color: var(--status-danger);
+  }
+
+  .action-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+
+  .action-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .queue-drawer-overlay,
+    .queue-drawer-panel,
+    .active-pulse {
+      animation: none !important;
+    }
+  }
+
+  /* High contrast */
+  :global([data-contrast='high']) .queue-drawer-panel {
+    border-left: 1px solid var(--border-contrast);
+  }
+
+  :global([data-contrast='high']) .queue-drawer-header {
+    border-bottom: 1px solid var(--border-contrast);
+  }
+
+  :global([data-contrast='high']) .queue-row.is-active {
+    border: 1px solid var(--border-contrast);
+  }
+
+  /* Retro JP: consola lateral de cola con bordes nítidos y filas planas */
+  :global([data-style='retro-jp']) .queue-drawer-panel {
+    background-color: var(--surface-elevated);
+    border-left: 1.5px solid var(--divider);
+    box-shadow: -3px 0 0 0 var(--shadow-hard);
+  }
+
+  :global([data-style='retro-jp']) .queue-drawer-header {
+    background-color: var(--surface);
+    border-bottom: 1.5px solid var(--divider);
+  }
+
+  :global([data-style='retro-jp']) .drawer-title {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='retro-jp']) .queue-count {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='retro-jp']) .empty-icon-wrap {
+    box-shadow: none;
+    border: var(--border-retro);
+    background-color: var(--surface);
+  }
+
+  :global([data-style='retro-jp']) .queue-row {
+    box-shadow: var(--neu-flat);
+    border-bottom: 1px solid var(--divider);
+    border-left: 3px solid transparent;
+  }
+
+  :global([data-style='retro-jp']) .queue-row.is-active {
+    background-color: var(--surface-row-active);
+    border-left-color: var(--brand-magenta);
+  }
+
+  :global([data-style='retro-jp']) .action-btn {
+    border-radius: 999px;
+    border: 1px solid transparent;
+  }
+
+  :global([data-style='retro-jp']) .action-btn:hover:not(:disabled) {
+    border-color: var(--divider);
+    background-color: var(--surface);
+  }
+
+  :global([data-style='retro-jp']) .action-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+</style>

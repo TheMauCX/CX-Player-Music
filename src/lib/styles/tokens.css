@@ -1,0 +1,266 @@
+/* Contrato Congelado: Sistema de Diseño y Tokens (design-tokens.md) */
+
+:root,
+[data-theme='dark'] {
+  /* 2.1 Marca (invariantes entre temas) */
+  --brand-magenta: #c42bdd;
+  --brand-magenta-glow: rgba(196, 43, 221, 0.45);
+  --brand-magenta-subtle: rgba(196, 43, 221, 0.12);
+  --brand-magenta-ink: #8e1ba3;
+  --brand-magenta-soft: #d86beb;
+  --brand-void: #0e0614;
+  --brand-halo: rgba(196, 43, 221, 0.22);
+  --brand-ink: #161616;
+  --brand-paper: #f5f5f5;
+
+  /* 2.2 Superficies y texto - Tema oscuro (defecto) */
+  --surface: #1f1c24;
+  --surface-row-hover: #27232d;
+  --surface-row-active: #2b2533;
+  --surface-overlay: rgba(19, 17, 22, 0.72);
+  --shadow-light: #2b2731;
+  --shadow-dark: #131116;
+  --text-primary: #ece8f0;
+  --text-secondary: #a7a1b0;
+  --text-muted: #76707f;
+  --text-accent: var(--brand-magenta-soft);
+  --divider: rgba(236, 232, 240, 0.06);
+  --border-contrast: rgba(236, 232, 240, 0.24);
+  --status-danger: #f06a7a;
+  --status-warning: #f0b45a;
+
+  /* 2.3 Elevaciones neumórficas */
+  --neu-distance: 6px;
+  --neu-blur: 14px;
+
+  --neu-raised:
+    calc(var(--neu-distance) * -1) calc(var(--neu-distance) * -1) var(--neu-blur)
+      var(--shadow-light),
+    var(--neu-distance) var(--neu-distance) var(--neu-blur) var(--shadow-dark);
+
+  --neu-raised-sm: -3px -3px 7px var(--shadow-light), 3px 3px 7px var(--shadow-dark);
+
+  --neu-inset: inset -4px -4px 9px var(--shadow-light), inset 4px 4px 9px var(--shadow-dark);
+
+  --neu-flat: none;
+
+  --glow-active: 0 0 0 1px var(--brand-magenta), 0 0 16px var(--brand-magenta-glow);
+
+  /* 2.4 Geometría, tipografía, espaciado y movimiento */
+  --radius-sm: 8px;
+  --radius-control: 12px;
+  --radius-panel: 20px;
+  --radius-round: 50%;
+
+  --font-sans: 'Manrope', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
+  --font-display: var(--font-sans);
+
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-xl: 24px;
+  --fs-2xl: 32px;
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-bold: 700;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-press: 90ms;
+  --dur-fast: 140ms;
+  --dur-normal: 220ms;
+  --dur-slow: 400ms;
+  --transition-fast: var(--dur-fast);
+  --transition-normal: var(--dur-normal);
+
+  /* Escala de apilamiento: barra de reproducción < drawers < modales < toasts */
+  --z-playerbar: 10;
+  --z-drawer: 500;
+  --z-modal: 1000;
+  --z-toast: 1100;
+
+  /* WP26: tokens semanticos multi-estilo (neumorphic por defecto) */
+  --surface-elevated: var(--surface);
+  --surface-contrast: var(--surface);
+  --text-on-contrast: var(--text-primary);
+  --shadow-hard: var(--shadow-dark);
+  --border-retro: 1px solid transparent;
+  --control-border: 1px solid transparent;
+  --retro-cream: #f7ece6;
+  --retro-champagne: #caa07d;
+  --retro-amber: #f0b45a;
+  --retro-coral: #f06a7a;
+  --retro-taupe: #a69b8c;
+}
+
+[data-theme='light'] {
+  --surface: #e3e2e7;
+  --surface-row-hover: #dad9df;
+  --surface-row-active: #d5d2dd;
+  --surface-overlay: rgba(28, 26, 33, 0.42);
+  --shadow-light: #ffffff;
+  --shadow-dark: #b8b6c0;
+  --text-primary: #1c1a21;
+  --text-secondary: #5d5966;
+  --text-muted: #86828f;
+  --text-accent: var(--brand-magenta-ink);
+  --divider: rgba(28, 26, 33, 0.08);
+  --border-contrast: rgba(28, 26, 33, 0.22);
+  --status-danger: #b82538;
+  --status-warning: #945b00;
+
+  --neu-raised:
+    calc(var(--neu-distance) * -1) calc(var(--neu-distance) * -1) var(--neu-blur)
+      var(--shadow-light),
+    var(--neu-distance) var(--neu-distance) var(--neu-blur) var(--shadow-dark);
+
+  --neu-raised-sm: -3px -3px 7px var(--shadow-light), 3px 3px 7px var(--shadow-dark);
+
+  --neu-inset: inset -4px -4px 9px var(--shadow-light), inset 4px 4px 9px var(--shadow-dark);
+}
+
+/* 1. Contraste reforzado */
+[data-contrast='high'] {
+  --divider: var(--border-contrast);
+}
+
+/* Fuente display retro-pixel para estilo Retro JP (OFL-Jersey25.txt) */
+@font-face {
+  font-family: 'Jersey 25';
+  src: url('./fonts/Jersey25-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* 4. Retro-Futurismo Japones (data-style='retro-jp') - Oscuro (defecto) */
+[data-style='retro-jp'],
+[data-style='retro-jp'][data-theme='dark'] {
+  --font-display: 'Jersey 25', var(--font-sans);
+  --surface: #0d0d0f;
+  --surface-elevated: #171415;
+  --surface-contrast: #f7ece6;
+  --text-on-contrast: #0d0d0f;
+  --surface-row-hover: #1c181a;
+  --surface-row-active: #261f1c;
+  --surface-overlay: rgba(13, 13, 15, 0.84);
+  --text-primary: #f7ece6;
+  --text-secondary: #caa07d;
+  --text-muted: #a69b8c;
+  --brand-magenta: #e27246;
+  --brand-magenta-glow: rgba(226, 114, 70, 0.42);
+  --brand-magenta-subtle: rgba(226, 114, 70, 0.16);
+  --brand-magenta-ink: #9e3712;
+  --brand-magenta-soft: #f0b85a;
+  --text-accent: var(--brand-magenta-soft);
+  --retro-cream: #f7ece6;
+  --retro-champagne: #caa07d;
+  --retro-amber: #f0b85a;
+  --retro-coral: #ef5462;
+  --retro-taupe: #a69b8c;
+  --divider: rgba(202, 160, 125, 0.24);
+  --border-contrast: rgba(247, 236, 230, 0.55);
+  --status-danger: #ef5462;
+  --status-warning: #f0b85a;
+  --shadow-light: #171415;
+  --shadow-dark: #000000;
+  --shadow-hard: #caa07d;
+  --border-retro: 1.5px solid var(--divider);
+  --control-border: 1.5px solid var(--divider);
+
+  --neu-raised: 0 0 0 1.5px var(--divider), 3px 3px 0 0 var(--shadow-hard);
+  --neu-raised-sm: 0 0 0 1.5px var(--divider), 2px 2px 0 0 var(--shadow-hard);
+  --neu-inset: inset 0 0 0 1.5px var(--text-secondary);
+  --glow-active: 0 0 0 2px var(--brand-magenta);
+
+  --radius-sm: 6px;
+  --radius-control: 999px;
+  --radius-panel: 18px;
+}
+
+/* Retro JP - Claro */
+[data-style='retro-jp'][data-theme='light'] {
+  --surface: #f7ece6;
+  --surface-elevated: #ede0d8;
+  --surface-contrast: #0d0d0f;
+  --text-on-contrast: #f7ece6;
+  --surface-row-hover: #e8d8ce;
+  --surface-row-active: #e0cbb9;
+  --surface-overlay: rgba(13, 13, 15, 0.56);
+  --text-primary: #0d0d0f;
+  --text-secondary: #534942;
+  --text-muted: #6e645b;
+  --brand-magenta: #c64d21;
+  --brand-magenta-glow: rgba(198, 77, 33, 0.35);
+  --brand-magenta-subtle: rgba(198, 77, 33, 0.14);
+  --brand-magenta-ink: #9e3712;
+  --brand-magenta-soft: #9e3712;
+  --text-accent: var(--brand-magenta-ink);
+  --retro-amber: #d69830;
+  --retro-coral: #b92738;
+  --retro-taupe: #7e7469;
+  --divider: rgba(13, 13, 15, 0.18);
+  --border-contrast: rgba(13, 13, 15, 0.52);
+  --status-danger: #b92738;
+  --status-warning: #8f5700;
+  --shadow-light: #ffffff;
+  --shadow-dark: #b8a99d;
+  --shadow-hard: #0d0d0f;
+}
+
+/* Retro JP - contraste reforzado */
+[data-style='retro-jp'][data-contrast='high'] {
+  --divider: var(--border-contrast);
+  --border-retro: 2px solid var(--border-contrast);
+  --control-border: 2px solid var(--border-contrast);
+}
+
+/* 1. Movimiento reducido */
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-theme='dark'],
+  [data-theme='light'],
+  [data-style='retro-jp'] {
+    --dur-press: 0ms;
+    --dur-fast: 0ms;
+    --dur-normal: 0ms;
+    --dur-slow: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0ms !important;
+  }
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+[data-style='retro-jp'] h1,
+[data-style='retro-jp'] h2,
+[data-style='retro-jp'] h3 {
+  font-family: var(--font-display);
+  font-weight: var(--fw-regular);
+  letter-spacing: 0.02em;
+}

@@ -1,0 +1,1726 @@
+<script lang="ts">
+  import type { LibraryScanEvent, Playlist, SortDir, SortKey, TrackRow } from '../lib/ipc/types';
+  import { formatDuration } from '../lib/mock/data';
+  import { formatFileDate, type DateFilterState } from '../lib/date-filter';
+  import DateFilterBar from '../lib/components/DateFilterBar.svelte';
+  import VirtualList from '../lib/components/VirtualList.svelte';
+  import StarIndicator from '../lib/components/StarIndicator.svelte';
+  import NeuButton from '../lib/components/NeuButton.svelte';
+  import NeuIconButton from '../lib/components/NeuIconButton.svelte';
+  import Icon from '../lib/components/Icon.svelte';
+  import ContextMenu from '../lib/components/ContextMenu.svelte';
+  import ScanProgressBanner from '../lib/components/ScanProgressBanner.svelte';
+  import OnboardingModal from '../lib/components/OnboardingModal.svelte';
+  import BatchEditModal from '../lib/components/BatchEditModal.svelte';
+
+  interface Props {
+    title?: string;
+    tracks?: TrackRow[];
+    currentTrackId?: number | null;
+    isPlaying?: boolean;
+    sortKey?: SortKey;
+    sortDir?: SortDir;
+    playlists?: Playlist[];
+    isScanning?: boolean;
+    scanProgress?: LibraryScanEvent | null;
+    rootsCount?: number;
+    failedTrackIds?: Set<number>;
+    offlineNotice?: string | null;
+    playlistId?: number | null;
+    /** Muestra las columnas Modificado/Creado y la barra de filtro por fecha (vista de carpeta). */
+    showDateTools?: boolean;
+    dateFilter?: DateFilterState;
+    onDateFilterChange?: (next: DateFilterState) => void;
+    onSelectTrack?: (track: TrackRow) => void;
+    onPlayTrack?: (track: TrackRow, index: number) => void;
+    onToggleFavorite?: (trackId: number) => void;
+    onSort?: (key: SortKey) => void;
+    onGoToSettings?: () => void;
+    onAddLocalFolder?: () => Promise<void>;
+    onAddDriveFolder?: () => Promise<void>;
+    onAddToQueue?: (trackId: number, mode: 'next' | 'end') => void;
+    onAddToPlaylist?: (trackId: number, playlistId: number) => void;
+    onRemoveFromPlaylist?: (trackId: number) => void;
+    onMoveTrack?: (trackId: number, newPosition: number) => void;
+    onEditTrack?: (trackId: number) => void;
+    onBatchSaved?: () => void;
+  }
+
+  let {
+    title = 'Biblioteca',
+    tracks = [],
+    currentTrackId = null,
+    isPlaying = false,
+    sortKey = 'title',
+    sortDir = 'asc',
+    playlists = [],
+    isScanning = false,
+    scanProgress = null,
+    rootsCount = 1,
+    failedTrackIds = new Set<number>(),
+    offlineNotice = null,
+    playlistId = null,
+    showDateTools = false,
+    dateFilter,
+    onDateFilterChange,
+    onSelectTrack,
+    onPlayTrack,
+    onToggleFavorite,
+    onSort,
+    onGoToSettings,
+    onAddLocalFolder,
+    onAddDriveFolder,
+    onAddToQueue,
+    onAddToPlaylist,
+    onRemoveFromPlaylist,
+    onMoveTrack,
+    onEditTrack,
+    onBatchSaved,
+  }: Props = $props();
+
+  // Estado de selección múltiple y edición en lote
+  let selectedTrackIds = $state<Set<number>>(new Set());
+  let lastSelectedIndex = $state<number | null>(null);
+  let showBatchModal = $state(false);
+
+  // Estado del menú contextual neumórfico
+  let contextMenuVisible = $state(false);
+  let contextMenuX = $state(0);
+  let contextMenuY = $state(0);
+  let contextMenuTrack = $state<TrackRow | null>(null);
+
+  // Modal de Onboarding para añadir carpetas
+  let showOnboardingModal = $state(false);
+
+  function openContextMenu(e: MouseEvent, track: TrackRow) {
+    e.preventDefault();
+    e.stopPropagation();
+    contextMenuTrack = track;
+    contextMenuX = e.clientX;
+    contextMenuY = e.clientY;
+    contextMenuVisible = true;
+  }
+
+  function openContextMenuFromButton(e: MouseEvent, track: TrackRow) {
+    e.stopPropagation();
+    const btn = e.currentTarget as HTMLElement;
+    const rect = btn.getBoundingClientRect();
+    contextMenuTrack = track;
+    contextMenuX = rect.left - 180;
+    contextMenuY = rect.bottom + 4;
+    contextMenuVisible = true;
+  }
+
+  function closeContextMenu() {
+    contextMenuVisible = false;
+    contextMenuTrack = null;
+  }
+
+  function handleRowDblClick(track: TrackRow, index: number) {
+    onPlayTrack?.(track, index);
+  }
+
+  function handleRowClick(e: MouseEvent, track: TrackRow, index: number) {
+    if (e.ctrlKey || e.metaKey) {
+      const next = new Set(selectedTrackIds);
+      if (next.has(track.id)) {
+        next.delete(track.id);
+      } else {
+        next.add(track.id);
+      }
+      selectedTrackIds = next;
+      lastSelectedIndex = index;
+    } else if (e.shiftKey && lastSelectedIndex !== null) {
+      const start = Math.min(lastSelectedIndex, index);
+      const end = Math.max(lastSelectedIndex, index);
+      const next = new Set(selectedTrackIds);
+      for (let i = start; i <= end; i++) {
+        if (tracks[i]) next.add(tracks[i].id);
+      }
+      selectedTrackIds = next;
+    } else {
+      if (selectedTrackIds.size > 0 && !selectedTrackIds.has(track.id)) {
+        selectedTrackIds = new Set([track.id]);
+      }
+      lastSelectedIndex = index;
+    }
+    onSelectTrack?.(track);
+  }
+
+  function handleBatchPlay() {
+    const ids = Array.from(selectedTrackIds);
+    if (ids.length === 0) return;
+    const firstTrack = tracks.find((t) => t.id === ids[0]);
+    if (firstTrack) {
+      const idx = tracks.findIndex((t) => t.id === firstTrack.id);
+      onPlayTrack?.(firstTrack, idx >= 0 ? idx : 0);
+    }
+    for (let i = 1; i < ids.length; i++) {
+      onAddToQueue?.(ids[i], 'end');
+    }
+  }
+
+  function handleBatchAddToQueue() {
+    for (const id of selectedTrackIds) {
+      onAddToQueue?.(id, 'end');
+    }
+  }
+
+  function handlePlayNow(track: TrackRow) {
+    const idx = tracks.findIndex((t) => t.id === track.id);
+    onPlayTrack?.(track, idx >= 0 ? idx : 0);
+  }
+
+  function handlePlayNext(track: TrackRow) {
+    onAddToQueue?.(track.id, 'next');
+  }
+
+  function handleAddToQueueEnd(track: TrackRow) {
+    onAddToQueue?.(track.id, 'end');
+  }
+
+  function handleAddToPlaylist(track: TrackRow, playlistId: number) {
+    onAddToPlaylist?.(track.id, playlistId);
+  }
+
+  function isTrackUnavailable(track: TrackRow): boolean {
+    return track.missing || failedTrackIds.has(track.id);
+  }
+
+  // Estado y lógica para Drag & Drop y reordenamiento de playlist
+  let draggedTrack = $state<TrackRow | null>(null);
+  let reorderTargetIndex = $state<number | null>(null);
+  let trackPositions = $state<Map<number, number>>(new Map());
+
+  function getPositionOfIndex(idx: number): number {
+    if (idx < 0 || idx >= tracks.length) return 0;
+    const t = tracks[idx];
+    return trackPositions.get(t.id) ?? (idx + 1) * 1000;
+  }
+
+  function handleDragStart(e: DragEvent, track: TrackRow) {
+    draggedTrack = track;
+    if (e.dataTransfer) {
+      e.dataTransfer.setData('application/json', JSON.stringify({ trackId: track.id }));
+      e.dataTransfer.setData('text/plain', String(track.id));
+      e.dataTransfer.effectAllowed = 'copyMove';
+    }
+  }
+
+  function handleDragEnd() {
+    draggedTrack = null;
+    reorderTargetIndex = null;
+  }
+
+  function handleRowDragOver(e: DragEvent, idx: number) {
+    if (!playlistId) return;
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = 'move';
+    }
+    reorderTargetIndex = idx;
+  }
+
+  function handleRowDrop(e: DragEvent, targetIdx: number) {
+    if (!playlistId) return;
+    e.preventDefault();
+    reorderTargetIndex = null;
+
+    let trackId = draggedTrack ? draggedTrack.id : null;
+    if (trackId === null) {
+      const json = e.dataTransfer?.getData('application/json');
+      if (json) {
+        try {
+          const p = JSON.parse(json);
+          if (typeof p.trackId === 'number') trackId = p.trackId;
+        } catch {
+          // Ignora payload JSON no válido
+        }
+      }
+    }
+
+    if (trackId === null) {
+      const text = e.dataTransfer?.getData('text/plain');
+      if (text && !isNaN(Number(text))) {
+        trackId = Number(text);
+      }
+    }
+
+    if (trackId === null) return;
+
+    const fromIdx = tracks.findIndex((t) => t.id === trackId);
+    if (fromIdx === -1 || fromIdx === targetIdx) return;
+
+    let newPos: number;
+    if (targetIdx < fromIdx) {
+      const prevPos = targetIdx > 0 ? getPositionOfIndex(targetIdx - 1) : 0;
+      const nextPos = getPositionOfIndex(targetIdx);
+      newPos = (prevPos + nextPos) / 2;
+    } else {
+      const prevPos = getPositionOfIndex(targetIdx);
+      const nextPos =
+        targetIdx < tracks.length - 1 ? getPositionOfIndex(targetIdx + 1) : prevPos + 2000;
+      newPos = (prevPos + nextPos) / 2;
+    }
+
+    trackPositions.set(trackId, newPos);
+    onMoveTrack?.(trackId, newPos);
+  }
+
+  function handleMoveUp(e: MouseEvent, track: TrackRow, idx: number) {
+    e.stopPropagation();
+    if (!playlistId || idx <= 0) return;
+    const prevPos = idx > 1 ? getPositionOfIndex(idx - 2) : 0;
+    const nextPos = getPositionOfIndex(idx - 1);
+    const newPos = (prevPos + nextPos) / 2;
+    trackPositions.set(track.id, newPos);
+    onMoveTrack?.(track.id, newPos);
+  }
+
+  function handleMoveDown(e: MouseEvent, track: TrackRow, idx: number) {
+    e.stopPropagation();
+    if (!playlistId || idx >= tracks.length - 1) return;
+    const prevPos = getPositionOfIndex(idx + 1);
+    const nextPos = idx + 2 < tracks.length ? getPositionOfIndex(idx + 2) : prevPos + 2000;
+    const newPos = (prevPos + nextPos) / 2;
+    trackPositions.set(track.id, newPos);
+    onMoveTrack?.(track.id, newPos);
+  }
+
+  function handleRemoveFromPlaylist(e: MouseEvent, track: TrackRow) {
+    e.stopPropagation();
+    onRemoveFromPlaylist?.(track.id);
+  }
+</script>
+
+<div class="library-view-container">
+  <!-- Aviso flotante si una pista falló por OFFLINE_UNAVAILABLE -->
+  {#if offlineNotice}
+    <div class="offline-alert-banner" role="alert">
+      <span class="alert-icon">
+        <Icon name="alert-triangle" size={16} />
+      </span>
+      <span class="alert-text">{offlineNotice}</span>
+    </div>
+  {/if}
+
+  <!-- Cabecera de la vista -->
+  <header class="library-header">
+    <div class="title-block">
+      <h1 class="library-title">{title}</h1>
+      <span class="track-count-badge">
+        {tracks.length.toLocaleString('es-ES')} pistas
+      </span>
+    </div>
+
+    <div class="header-actions">
+      <!-- Botón para abrir Onboarding / Selección de carpetas -->
+      <NeuButton
+        variant="default"
+        size="sm"
+        onclick={() => (showOnboardingModal = true)}
+        ariaLabel="Añadir carpeta a la biblioteca"
+      >
+        <Icon name="folder" size={14} />
+        <span>Añadir carpeta…</span>
+      </NeuButton>
+
+      {#if onGoToSettings}
+        <NeuIconButton ariaLabel="Ir a Ajustes de Biblioteca" size="sm" onclick={onGoToSettings}>
+          <Icon name="gear" size={15} />
+        </NeuIconButton>
+      {/if}
+    </div>
+  </header>
+
+  <!-- Banner de escaneo en vivo conectado a library://scan -->
+  {#if isScanning || (scanProgress && scanProgress.phase !== 'done')}
+    <ScanProgressBanner {isScanning} {scanProgress} />
+  {/if}
+
+  <!-- Filtro por fecha de modificación/creación (solo al explorar una carpeta) -->
+  {#if showDateTools && dateFilter}
+    <DateFilterBar filter={dateFilter} onChange={onDateFilterChange} />
+  {/if}
+
+  {#if tracks.length === 0 && rootsCount === 0}
+    <!-- Onboarding de 1 paso integrado cuando no hay raíces ni pistas (§WP09) -->
+    <div class="onboarding-full-frame">
+      <div class="onboarding-integrated-card">
+        <div class="empty-icon-ring">
+          <Icon name="music" size={44} />
+        </div>
+        <h2 class="empty-title">Elige tu carpeta de música (Local o Google Drive)</h2>
+        <p class="empty-desc">
+          CX Player reproduce tu colección en alta fidelidad y streaming sin duplicar
+          almacenamiento. Añade una carpeta para comenzar a disfrutar de tu música con sonido puro.
+        </p>
+
+        <div class="onboarding-action-cards">
+          <!-- Opción 1: Carpeta Local -->
+          <div class="action-card">
+            <div class="card-top">
+              <span class="card-icon">
+                <Icon name="folder" size={20} />
+              </span>
+              <span class="card-heading">Carpeta Local</span>
+            </div>
+            <p class="card-info">
+              Indexa carpetas de tu equipo (FLAC, MP3, WAV, AAC) a máxima velocidad.
+            </p>
+            <NeuButton variant="accent" size="sm" onclick={onAddLocalFolder}>
+              <Icon name="folder" size={14} />
+              <span>Seleccionar carpeta local</span>
+            </NeuButton>
+          </div>
+
+          <!-- Opción 2: Google Drive -->
+          <div class="action-card">
+            <div class="card-top">
+              <span class="card-icon drive-accent">
+                <Icon name="cloud" size={20} />
+              </span>
+              <span class="card-heading">Google Drive (G:\)</span>
+            </div>
+            <p class="card-info">
+              Sincroniza y reproduce por streaming tu unidad en la nube sin descargar todo.
+            </p>
+            <NeuButton variant="default" size="sm" onclick={onAddDriveFolder}>
+              <Icon name="cloud" size={14} />
+              <span>Conectar Google Drive</span>
+            </NeuButton>
+          </div>
+        </div>
+      </div>
+    </div>
+  {:else if tracks.length === 0}
+    <!-- Estado sin resultados de búsqueda o carpeta vacía -->
+    <div class="empty-state-shell">
+      <div class="empty-state-card">
+        <div class="empty-icon-ring">
+          <Icon name="search" size={36} />
+        </div>
+        <h2 class="empty-title">No se encontraron pistas</h2>
+        <p class="empty-desc">
+          Prueba con otro término de búsqueda o añade más carpetas en los Ajustes de CX Player.
+        </p>
+        <div class="empty-actions">
+          <NeuButton variant="accent" onclick={() => (showOnboardingModal = true)}>
+            <Icon name="folder" size={15} />
+            <span>Añadir otra carpeta</span>
+          </NeuButton>
+        </div>
+      </div>
+    </div>
+  {:else}
+    <!-- Cabecera de columnas ordenables (§WP09: title, artist, album, durationMs, addedAt, year, playCount) -->
+    <div class="columns-header" role="row">
+      <div class="col-num">#</div>
+
+      <!-- Título -->
+      <button
+        type="button"
+        class="col-btn col-title"
+        onclick={() => onSort?.('title')}
+        aria-label="Ordenar por título"
+      >
+        <span>Título</span>
+        {#if sortKey === 'title'}
+          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+        {/if}
+      </button>
+
+      <!-- Artista -->
+      <button
+        type="button"
+        class="col-btn col-artist"
+        onclick={() => onSort?.('artist')}
+        aria-label="Ordenar por artista"
+      >
+        <span>Artista</span>
+        {#if sortKey === 'artist'}
+          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+        {/if}
+      </button>
+
+      <!-- Álbum -->
+      <button
+        type="button"
+        class="col-btn col-album"
+        onclick={() => onSort?.('album')}
+        aria-label="Ordenar por álbum"
+      >
+        <span>Álbum</span>
+        {#if sortKey === 'album'}
+          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+        {/if}
+      </button>
+
+      <!-- Año -->
+      <button
+        type="button"
+        class="col-btn col-year"
+        onclick={() => onSort?.('year')}
+        aria-label="Ordenar por año"
+      >
+        <span>Año</span>
+        {#if sortKey === 'year'}
+          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+        {/if}
+      </button>
+
+      <!-- Reproducciones -->
+      <button
+        type="button"
+        class="col-btn col-plays"
+        onclick={() => onSort?.('playCount')}
+        aria-label="Ordenar por reproducciones"
+      >
+        <span>Repr.</span>
+        {#if sortKey === 'playCount'}
+          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+        {/if}
+      </button>
+
+      <!-- Duración -->
+      <button
+        type="button"
+        class="col-btn col-duration"
+        onclick={() => onSort?.('durationMs')}
+        aria-label="Ordenar por duración"
+      >
+        <span>Duración</span>
+        {#if sortKey === 'durationMs'}
+          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+        {/if}
+      </button>
+
+      {#if showDateTools}
+        <!-- Fecha de modificación -->
+        <button
+          type="button"
+          class="col-btn col-date"
+          onclick={() => onSort?.('mtime')}
+          aria-label="Ordenar por fecha de modificación"
+        >
+          <span>Modificado</span>
+          {#if sortKey === 'mtime'}
+            <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+          {/if}
+        </button>
+
+        <!-- Fecha de creación -->
+        <button
+          type="button"
+          class="col-btn col-date"
+          onclick={() => onSort?.('ctime')}
+          aria-label="Ordenar por fecha de creación"
+        >
+          <span>Creado</span>
+          {#if sortKey === 'ctime'}
+            <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+          {/if}
+        </button>
+      {/if}
+
+      <!-- Favorito -->
+      <div class="col-fav" aria-label="Favorito">
+        <Icon name="heart" size={13} />
+      </div>
+
+      <!-- Menú de opciones (⋯) -->
+      <div class="col-actions" class:is-playlist={Boolean(playlistId)} aria-label="Acciones"></div>
+    </div>
+
+    <!-- Lista virtualizada plana a 60 fps (sin sombras en filas) -->
+    <div class="list-wrapper">
+      <VirtualList items={tracks} itemHeight={44} overscan={8}>
+        {#snippet children({ item, index })}
+          {@const isActive = item.id === currentTrackId}
+          {@const isUnavailable = isTrackUnavailable(item)}
+          <div
+            class="track-row"
+            class:is-active={isActive}
+            class:is-selected={selectedTrackIds.has(item.id)}
+            class:is-unavailable={isUnavailable}
+            class:is-reorder-target={reorderTargetIndex === index}
+            draggable="true"
+            ondragstart={(e) => handleDragStart(e, item)}
+            ondragend={handleDragEnd}
+            ondragover={(e) => (playlistId ? handleRowDragOver(e, index) : undefined)}
+            ondrop={(e) => (playlistId ? handleRowDrop(e, index) : undefined)}
+            role="button"
+            tabindex="0"
+            onclick={(e) => handleRowClick(e, item, index)}
+            ondblclick={() => handleRowDblClick(item, index)}
+            oncontextmenu={(e) => openContextMenu(e, item)}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleRowDblClick(item, index);
+              } else if (e.key === ' ') {
+                e.preventDefault();
+                handleRowClick(e as unknown as MouseEvent, item, index);
+              }
+            }}
+          >
+            <!-- Columna # / PlayButton / StarIndicator -->
+            <div class="cell-num">
+              {#if isActive}
+                <StarIndicator active={isPlaying} size={18} />
+              {:else}
+                <button
+                  type="button"
+                  class="row-play-btn"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    onPlayTrack?.(item, index);
+                  }}
+                  aria-label="Reproducir pista"
+                >
+                  <Icon name="play" size={13} />
+                </button>
+                <span class="mono-num">{(index + 1).toString().padStart(2, '0')}</span>
+              {/if}
+            </div>
+
+            <!-- Título + Badges (MauCX, No disponible) -->
+            <div class="cell-title">
+              <span class="track-name" class:is-highlight={isActive}>{item.title}</span>
+              {#if item.artist === 'MauCX'}
+                <span class="maucx-tag">MauCX</span>
+              {/if}
+              {#if isUnavailable}
+                <span class="unavailable-tag" title="Pista no disponible o sin conexión">
+                  <Icon name="alert-triangle" size={11} />
+                  <span>Sin conexión</span>
+                </span>
+              {/if}
+            </div>
+
+            <!-- Artista -->
+            <div class="cell-artist">
+              <span class="artist-name">{item.artist || '—'}</span>
+            </div>
+
+            <!-- Álbum -->
+            <div class="cell-album">
+              <span class="album-name">{item.album || '—'}</span>
+            </div>
+
+            <!-- Año -->
+            <div class="cell-year mono-tabular">
+              {item.year ?? '—'}
+            </div>
+
+            <!-- Reproducciones -->
+            <div class="cell-plays mono-tabular">
+              {item.playCount > 0 ? item.playCount.toLocaleString('es-ES') : '—'}
+            </div>
+
+            <!-- Duración -->
+            <div class="cell-duration mono-tabular">
+              {formatDuration(item.durationMs)}
+            </div>
+
+            {#if showDateTools}
+              <div class="cell-date mono-tabular" title="Fecha de modificación">
+                {formatFileDate(item.mtime)}
+              </div>
+              <div class="cell-date mono-tabular" title="Fecha de creación">
+                {formatFileDate(item.ctime ?? item.mtime)}
+              </div>
+            {/if}
+
+            <!-- Botón Favorito -->
+            <div class="cell-fav">
+              <button
+                type="button"
+                class="fav-btn"
+                class:is-active={item.favorite}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  onToggleFavorite?.(item.id);
+                }}
+                aria-label={item.favorite ? 'Quitar favorito' : 'Añadir favorito'}
+              >
+                <Icon name={item.favorite ? 'heart-fill' : 'heart'} size={14} />
+              </button>
+            </div>
+
+            <!-- Botón contextual de 3 puntos (⋯) y controles de playlist -->
+            <div class="cell-actions" class:is-playlist={Boolean(playlistId)}>
+              {#if playlistId}
+                <button
+                  type="button"
+                  class="action-icon-btn"
+                  disabled={index === 0}
+                  onclick={(e) => handleMoveUp(e, item, index)}
+                  aria-label="Subir pista"
+                  title="Subir pista"
+                >
+                  <Icon name="arrow-up" size={12} />
+                </button>
+                <button
+                  type="button"
+                  class="action-icon-btn"
+                  disabled={index === tracks.length - 1}
+                  onclick={(e) => handleMoveDown(e, item, index)}
+                  aria-label="Bajar pista"
+                  title="Bajar pista"
+                >
+                  <Icon name="arrow-down" size={12} />
+                </button>
+                <button
+                  type="button"
+                  class="action-icon-btn remove-btn"
+                  onclick={(e) => handleRemoveFromPlaylist(e, item)}
+                  aria-label="Quitar de la playlist"
+                  title="Quitar de la playlist"
+                >
+                  <Icon name="trash" size={12} />
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="context-trigger-btn"
+                onclick={(e) => openContextMenuFromButton(e, item)}
+                aria-label="Más opciones"
+              >
+                <Icon name="dots" size={14} />
+              </button>
+            </div>
+          </div>
+        {/snippet}
+      </VirtualList>
+    </div>
+  {/if}
+
+  <!-- Barra flotante neumórfica de acciones en lote -->
+  {#if selectedTrackIds.size > 1}
+    <div class="batch-action-bar" role="toolbar" aria-label="Acciones en lote">
+      <div class="batch-bar-count">
+        <span class="batch-count-num mono-tabular">{selectedTrackIds.size}</span>
+        <span class="batch-count-label">pistas seleccionadas</span>
+      </div>
+
+      <div class="batch-bar-buttons">
+        <button
+          type="button"
+          class="batch-bar-btn"
+          onclick={handleBatchPlay}
+          aria-label="Reproducir pistas seleccionadas"
+          title="Reproducir selección"
+        >
+          <Icon name="play" size={14} />
+          <span>Reproducir</span>
+        </button>
+
+        <button
+          type="button"
+          class="batch-bar-btn"
+          onclick={handleBatchAddToQueue}
+          aria-label="Añadir selección a la cola"
+          title="Añadir a cola"
+        >
+          <Icon name="queue" size={14} />
+          <span>Añadir a cola</span>
+        </button>
+
+        <button
+          type="button"
+          class="batch-bar-btn batch-primary-btn"
+          onclick={() => (showBatchModal = true)}
+          aria-label="Editar metadatos en lote"
+          title="Editar en lote"
+        >
+          <Icon name="pencil" size={14} />
+          <span>Editar en lote ({selectedTrackIds.size})</span>
+        </button>
+
+        <button
+          type="button"
+          class="batch-bar-btn clear-btn"
+          onclick={() => (selectedTrackIds = new Set())}
+          aria-label="Limpiar selección"
+          title="Limpiar selección"
+        >
+          <Icon name="close" size={14} />
+          <span>Limpiar</span>
+        </button>
+      </div>
+    </div>
+  {/if}
+</div>
+
+<!-- Menú contextual neumórfico -->
+<ContextMenu
+  visible={contextMenuVisible}
+  x={contextMenuX}
+  y={contextMenuY}
+  track={contextMenuTrack}
+  {playlists}
+  onPlayNow={handlePlayNow}
+  onPlayNext={handlePlayNext}
+  onAddToQueueEnd={handleAddToQueueEnd}
+  onToggleFavorite={(t) => onToggleFavorite?.(t.id)}
+  onAddToPlaylist={handleAddToPlaylist}
+  onEditTrack={(t) => onEditTrack?.(t.id)}
+  onClose={closeContextMenu}
+/>
+
+<!-- Modal de Onboarding / Añadir carpeta -->
+<OnboardingModal
+  open={showOnboardingModal}
+  {isScanning}
+  {scanProgress}
+  canClose
+  onAddLocalFolder={async () => {
+    await onAddLocalFolder?.();
+    showOnboardingModal = false;
+  }}
+  onAddDriveFolder={async () => {
+    await onAddDriveFolder?.();
+    showOnboardingModal = false;
+  }}
+  onClose={() => (showOnboardingModal = false)}
+/>
+
+<!-- Modal de edición en lote -->
+<BatchEditModal
+  open={showBatchModal}
+  trackIds={Array.from(selectedTrackIds)}
+  onClose={() => (showBatchModal = false)}
+  onSaved={() => {
+    showBatchModal = false;
+    selectedTrackIds = new Set();
+    onBatchSaved?.();
+  }}
+/>
+
+<style>
+  .library-view-container {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: 100%;
+    background-color: var(--surface);
+    box-sizing: border-box;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .offline-alert-banner {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-5);
+    background-color: var(--brand-magenta-subtle);
+    color: var(--status-warning);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    border-bottom: 1px solid var(--divider);
+    animation: banner-enter var(--dur-normal) var(--ease-out);
+  }
+
+  .alert-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--status-warning);
+  }
+
+  .library-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-4) var(--space-5) var(--space-3);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  .title-block {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-3);
+  }
+
+  .library-title {
+    font-size: var(--fs-xl);
+    font-weight: var(--fw-bold);
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  .track-count-badge {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  /* Cabecera de columnas */
+  .columns-header {
+    display: flex;
+    align-items: center;
+    height: 38px;
+    padding: 0 var(--space-5);
+    border-bottom: 1px solid var(--divider);
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    user-select: none;
+    box-sizing: border-box;
+  }
+
+  .col-btn {
+    border: none;
+    outline: none;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    text-transform: inherit;
+    letter-spacing: inherit;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0;
+    text-align: left;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+
+  .col-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .col-num {
+    width: 44px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+
+  .col-title {
+    flex: 2.2;
+    min-width: 170px;
+  }
+
+  .col-artist {
+    flex: 1.4;
+    min-width: 120px;
+  }
+
+  .col-album {
+    flex: 1.4;
+    min-width: 120px;
+  }
+
+  .col-year {
+    width: 58px;
+    text-align: right;
+    justify-content: flex-end;
+    flex-shrink: 0;
+  }
+
+  .col-plays {
+    width: 60px;
+    text-align: right;
+    justify-content: flex-end;
+    flex-shrink: 0;
+  }
+
+  .col-duration {
+    width: 74px;
+    justify-content: flex-end;
+    padding-right: var(--space-2);
+    flex-shrink: 0;
+  }
+
+  .col-date {
+    width: 98px;
+    justify-content: flex-end;
+    text-align: right;
+    flex-shrink: 0;
+  }
+
+  .col-fav {
+    width: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .col-actions {
+    width: 32px;
+    flex-shrink: 0;
+  }
+
+  .col-actions.is-playlist {
+    width: 108px;
+  }
+
+  /* Contenedor de la lista */
+  .list-wrapper {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    position: relative;
+  }
+
+  /* Fila de pista plana: PROHIBIDO BOX-SHADOW en filas según §AGENTS.md */
+  .track-row {
+    display: flex;
+    align-items: center;
+    height: 44px;
+    padding: 0 var(--space-5);
+    background-color: transparent;
+    box-shadow: var(--neu-flat);
+    cursor: pointer;
+    user-select: none;
+    box-sizing: border-box;
+    transition: background-color var(--dur-fast) var(--ease-out);
+    outline: none;
+  }
+
+  .track-row:hover {
+    background-color: var(--surface-row-hover);
+  }
+
+  .track-row.is-active {
+    background-color: var(--surface-row-active);
+  }
+
+  .track-row.is-selected {
+    background-color: var(--surface-row-active);
+    outline: 1px solid var(--brand-magenta);
+    outline-offset: -1px;
+  }
+
+  .track-row.is-unavailable {
+    opacity: 0.55;
+  }
+
+  .track-row:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  /* Celdas individuales */
+  .cell-num {
+    width: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    position: relative;
+  }
+
+  .mono-num {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+  }
+
+  .row-play-btn {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--brand-magenta-soft);
+    cursor: pointer;
+    padding: 0;
+    transition: transform var(--dur-fast) var(--ease-out);
+  }
+
+  .row-play-btn:hover {
+    transform: scale(1.2);
+  }
+
+  .track-row:hover .row-play-btn {
+    display: flex;
+  }
+
+  .track-row:hover .mono-num {
+    display: none;
+  }
+
+  .cell-title {
+    flex: 2.2;
+    min-width: 170px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    overflow: hidden;
+  }
+
+  .track-name {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .track-name.is-highlight {
+    color: var(--brand-magenta-soft);
+    font-weight: var(--fw-bold);
+  }
+
+  .maucx-tag {
+    font-size: 10px;
+    font-weight: var(--fw-bold);
+    color: var(--brand-magenta-soft);
+    background-color: var(--brand-magenta-subtle);
+    padding: 1px 5px;
+    border-radius: var(--radius-sm);
+    flex-shrink: 0;
+  }
+
+  .unavailable-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    font-weight: var(--fw-bold);
+    color: var(--status-warning);
+    background-color: var(--divider);
+    padding: 1px 5px;
+    border-radius: var(--radius-sm);
+    flex-shrink: 0;
+  }
+
+  .cell-artist {
+    flex: 1.4;
+    min-width: 120px;
+    overflow: hidden;
+  }
+
+  .artist-name {
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cell-album {
+    flex: 1.4;
+    min-width: 120px;
+    overflow: hidden;
+  }
+
+  .album-name {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cell-date {
+    width: 98px;
+    text-align: right;
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+  }
+
+  .cell-year {
+    width: 58px;
+    text-align: right;
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+  }
+
+  .cell-plays {
+    width: 60px;
+    text-align: right;
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+  }
+
+  .cell-duration {
+    width: 74px;
+    text-align: right;
+    padding-right: var(--space-2);
+    flex-shrink: 0;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+  }
+
+  .mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cell-fav {
+    width: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .fav-btn {
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: var(--space-1);
+    border-radius: var(--radius-round);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.6;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
+  }
+
+  .track-row:hover .fav-btn,
+  .fav-btn.is-active {
+    opacity: 1;
+  }
+
+  .fav-btn:hover {
+    color: var(--brand-magenta);
+    transform: scale(1.15);
+  }
+
+  .fav-btn.is-active {
+    color: var(--brand-magenta);
+  }
+
+  .fav-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  .cell-actions {
+    width: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    gap: 2px;
+  }
+
+  .cell-actions.is-playlist {
+    width: 108px;
+    justify-content: flex-end;
+  }
+
+  .action-icon-btn {
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: var(--space-1);
+    border-radius: var(--radius-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+
+  .action-icon-btn:disabled {
+    opacity: 0.25;
+    cursor: not-allowed;
+  }
+
+  .action-icon-btn:not(:disabled):hover {
+    color: var(--brand-magenta-soft);
+  }
+
+  .action-icon-btn.remove-btn:hover {
+    color: var(--status-danger);
+  }
+
+  .action-icon-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  .track-row.is-reorder-target {
+    background-color: var(--surface-row-active);
+    outline: 1px dashed var(--brand-magenta-soft);
+  }
+
+  .context-trigger-btn {
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: var(--space-1);
+    border-radius: var(--radius-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out);
+  }
+
+  .track-row:hover .context-trigger-btn {
+    opacity: 1;
+  }
+
+  .context-trigger-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .context-trigger-btn:focus-visible {
+    opacity: 1;
+    box-shadow: var(--glow-active);
+  }
+
+  /* Onboarding de 1 paso integrado */
+  .onboarding-full-frame {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-6);
+  }
+
+  .onboarding-integrated-card {
+    max-width: 580px;
+    width: 100%;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    border-radius: var(--radius-panel);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised);
+    box-sizing: border-box;
+  }
+
+  .empty-icon-ring {
+    width: 76px;
+    height: 76px;
+    border-radius: var(--radius-round);
+    background-color: var(--surface);
+    box-shadow: var(--neu-inset);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--brand-magenta);
+  }
+
+  .empty-title {
+    font-size: var(--fs-lg);
+    font-weight: var(--fw-bold);
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  .empty-desc {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    line-height: 1.6;
+    margin: 0;
+  }
+
+  .onboarding-action-cards {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-4);
+    width: 100%;
+    margin-top: var(--space-2);
+  }
+
+  @media (max-width: 540px) {
+    .onboarding-action-cards {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .action-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border-radius: var(--radius-control);
+    background-color: var(--surface);
+    box-shadow: var(--neu-inset);
+    text-align: left;
+    box-sizing: border-box;
+  }
+
+  .card-top {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .card-icon {
+    color: var(--brand-magenta);
+  }
+
+  .card-icon.drive-accent {
+    color: var(--brand-magenta-soft);
+  }
+
+  .card-heading {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-bold);
+    color: var(--text-primary);
+  }
+
+  .card-info {
+    font-size: 11px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+    margin: 0;
+    flex: 1;
+  }
+
+  /* Estado vacío general */
+  .empty-state-shell {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-6);
+  }
+
+  .empty-state-card {
+    max-width: 440px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-6);
+    border-radius: var(--radius-panel);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised);
+  }
+
+  .empty-actions {
+    display: flex;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+  }
+
+  :global([data-contrast='high']) .columns-header {
+    border-bottom: 1px solid var(--border-contrast);
+  }
+
+  :global([data-contrast='high']) .library-header {
+    border-bottom: 1px solid var(--border-contrast);
+  }
+
+  :global([data-contrast='high']) .onboarding-integrated-card,
+  :global([data-contrast='high']) .empty-state-card {
+    border: 1px solid var(--border-contrast);
+  }
+
+  :global([data-contrast='high']) .action-card {
+    border: 1px solid var(--border-contrast);
+  }
+
+  /* Barra flotante de acciones en lote */
+  .batch-action-bar {
+    position: absolute;
+    bottom: var(--space-4);
+    left: 50%;
+    transform: translateX(-50%);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised);
+    border-radius: var(--radius-panel);
+    padding: var(--space-2) var(--space-4);
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    z-index: 50;
+    box-sizing: border-box;
+  }
+
+  .batch-bar-count {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  .batch-count-num {
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    color: var(--brand-magenta);
+    font-family: var(--font-mono);
+  }
+
+  .batch-count-label {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .batch-bar-buttons {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .batch-bar-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    height: 32px;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-control);
+    border: none;
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised-sm);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      transform var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .batch-bar-btn:hover {
+    background-color: var(--surface-row-hover);
+    transform: translateY(-1px);
+  }
+
+  .batch-bar-btn:active {
+    box-shadow: var(--neu-inset);
+    transform: translateY(0);
+  }
+
+  .batch-bar-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  .batch-bar-btn.batch-primary-btn {
+    background-color: var(--brand-magenta);
+    color: var(--text-primary);
+  }
+
+  .batch-bar-btn.batch-primary-btn:hover {
+    background-color: var(--brand-magenta-soft);
+  }
+
+  .batch-bar-btn.clear-btn {
+    color: var(--text-muted);
+  }
+
+  .batch-bar-btn.clear-btn:hover {
+    color: var(--status-danger);
+  }
+
+  :global([data-contrast='high']) .batch-action-bar {
+    border: 1px solid var(--border-contrast);
+  }
+
+  /* Retro JP: cabecera de telemetría, filas SIEMPRE planas (--neu-flat) y barra de lote en cápsula */
+  :global([data-style='retro-jp']) .offline-alert-banner {
+    background-color: var(--surface-elevated);
+    border-bottom: 1.5px solid var(--status-warning);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  :global([data-style='retro-jp']) .library-header {
+    background-color: var(--surface-elevated);
+    border-bottom: 1.5px solid var(--divider);
+  }
+
+  :global([data-style='retro-jp']) .library-title {
+    font-size: var(--fs-lg);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  :global([data-style='retro-jp']) .track-count-badge {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.04em;
+  }
+
+  :global([data-style='retro-jp']) .columns-header {
+    background-color: var(--surface-elevated);
+    border-bottom: 1.5px solid var(--divider);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.09em;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='retro-jp']) .col-btn:hover {
+    color: var(--brand-magenta);
+  }
+
+  :global([data-style='retro-jp']) .col-btn:focus-visible {
+    box-shadow: var(--glow-active);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='retro-jp']) .track-row {
+    box-shadow: var(--neu-flat);
+    border-bottom: 1px solid var(--divider);
+    border-left: 3px solid transparent;
+  }
+
+  :global([data-style='retro-jp']) .track-row:hover {
+    background-color: var(--surface-row-hover);
+    box-shadow: var(--neu-flat);
+  }
+
+  :global([data-style='retro-jp']) .track-row.is-active {
+    background-color: var(--surface-row-active);
+    border-left-color: var(--brand-magenta);
+    box-shadow: var(--neu-flat);
+  }
+
+  :global([data-style='retro-jp']) .track-row.is-selected {
+    background-color: var(--surface-row-active);
+    outline: 1.5px solid var(--brand-magenta);
+    outline-offset: -1.5px;
+  }
+
+  :global([data-style='retro-jp']) .track-row:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='retro-jp']) .row-play-btn {
+    color: var(--brand-magenta);
+  }
+
+  :global([data-style='retro-jp']) .row-play-btn:focus-visible {
+    box-shadow: var(--glow-active);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='retro-jp']) .track-name.is-highlight {
+    color: var(--text-accent);
+  }
+
+  :global([data-style='retro-jp']) .maucx-tag {
+    border-radius: 999px;
+    border: 1px solid var(--brand-magenta);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 1px 7px;
+    color: var(--text-accent);
+  }
+
+  :global([data-style='retro-jp']) .unavailable-tag {
+    border-radius: 999px;
+    border: 1px solid var(--status-warning);
+    background-color: var(--surface-elevated);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    padding: 1px 7px;
+  }
+
+  :global([data-style='retro-jp']) .onboarding-integrated-card,
+  :global([data-style='retro-jp']) .empty-state-card {
+    background-color: var(--surface-elevated);
+    border: var(--border-retro);
+    box-shadow: 3px 3px 0 0 var(--shadow-hard);
+  }
+
+  :global([data-style='retro-jp']) .empty-icon-ring {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    box-shadow: none;
+    border: 1.5px solid var(--divider);
+  }
+
+  :global([data-style='retro-jp']) .action-card {
+    background-color: var(--surface);
+    border: var(--border-retro);
+    border-radius: var(--radius-panel);
+    box-shadow: none;
+  }
+
+  :global([data-style='retro-jp']) .batch-action-bar {
+    background-color: var(--surface-elevated);
+    border: var(--border-retro);
+    box-shadow: 3px 3px 0 0 var(--shadow-hard);
+    border-radius: 999px;
+    padding: var(--space-2) var(--space-4);
+  }
+
+  :global([data-style='retro-jp']) .batch-count-num {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: var(--fs-xs);
+  }
+
+  :global([data-style='retro-jp']) .batch-bar-btn {
+    border: var(--control-border);
+    border-radius: 999px;
+    background-color: var(--surface);
+    box-shadow: none;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    transition:
+      transform var(--dur-press) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  :global([data-style='retro-jp']) .batch-bar-btn:hover {
+    background-color: var(--surface-row-hover);
+    border-color: var(--brand-magenta);
+    transform: translateY(-1px);
+  }
+
+  :global([data-style='retro-jp']) .batch-bar-btn:active {
+    box-shadow: none;
+    transform: translate(1px, 1px);
+  }
+
+  :global([data-style='retro-jp']) .batch-bar-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='retro-jp']) .batch-bar-btn.batch-primary-btn {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='retro-jp']) .batch-bar-btn.batch-primary-btn:hover {
+    background-color: var(--brand-magenta);
+    color: var(--surface);
+    border-color: var(--brand-magenta);
+  }
+</style>
