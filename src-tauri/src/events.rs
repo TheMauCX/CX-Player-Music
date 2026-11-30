@@ -5,7 +5,7 @@ use tauri::Emitter;
 use crate::error::{AppError, AppResult};
 use crate::state::{
     LibraryScanEvent, PackProgressEvent, PlayerErrorEvent, PlayerPositionEvent, PlayerStateEvent,
-    QueueState,
+    QueueState, UpdateProgressEvent,
 };
 
 pub const EVENT_PLAYER_STATE: &str = "player://state";
@@ -18,6 +18,8 @@ pub const EVENT_PACK_PROGRESS: &str = "pack://progress";
 pub const EVENT_ENTER_MINI_MODE: &str = "app://enter-mini-mode";
 /// La ventana mini-player se maximizó o expandió: el frontend vuelve a la vista anterior.
 pub const EVENT_EXIT_MINI_MODE: &str = "app://exit-mini-mode";
+/// Progreso de descarga/instalación del actualizador automático.
+pub const EVENT_UPDATE_PROGRESS: &str = "app://update-progress";
 pub const EVENT_VIZ_BANDS: &str = "viz://bands";
 
 /// Emite el evento `player://state` al cambiar estado, pista o volumen.
@@ -92,5 +94,14 @@ pub fn emit_pack_progress<R: tauri::Runtime>(
     payload: &PackProgressEvent,
 ) -> AppResult<()> {
     app.emit(EVENT_PACK_PROGRESS, payload)
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Emite `app://update-progress` durante la descarga, instalación o reinicio de una actualización.
+pub fn emit_update_progress<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &UpdateProgressEvent,
+) -> AppResult<()> {
+    app.emit(EVENT_UPDATE_PROGRESS, payload)
         .map_err(|e| AppError::Internal(e.to_string()))
 }

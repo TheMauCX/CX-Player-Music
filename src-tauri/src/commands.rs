@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::Manager;
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::audio::AudioCommand;
 use crate::db::{repo_playlists, repo_tracks};
@@ -18,7 +19,7 @@ use crate::state::{
     FolderNode, LyricsData, LyricsSource, PackOperation, PackPhase, PackProgressEvent,
     PlayerErrorEvent, PlayerPositionEvent, PlayerStateEvent, PlayerStatus, Playlist, QueueAddMode,
     QueueState, RepeatMode, Root, RootKind, Settings, SmartPlaylistRules, TrackDetail, TrackLink,
-    TrackPatch, TracksQueryParams, TracksQueryResult,
+    TrackPatch, TracksQueryParams, TracksQueryResult, UpdateInfo, UpdateProgressEvent, UpdateStage,
 };
 
 /// Decodificador base64 ligero sin dependencias externas.
@@ -1672,6 +1673,185 @@ pub fn settings_set(state: tauri::State<'_, AppState>, settings: Settings) -> Ap
     Ok(settings)
 }
 
+// ---------------------------------------------------------------------------
+// Actualizador automático (updater)
+// ---------------------------------------------------------------------------
+
+const UPDATE_PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
+
+/// Calcula el porcentaje entero (`0..=100`) de descarga de una actualización sin desbordamiento.
+pub fn compute_update_percent(downloaded_bytes: u64, total_bytes: Option<u64>) -> Option<u8> {
+    let total = total_bytes?;
+    if total == 0 {
+        return None;
+    }
+    if downloaded_bytes >= total {
+        return Some(100);
+    }
+    let pct = ((downloaded_bytes as u128) * 100) / (total as u128);
+    Some(pct.min(100) as u8)
+}
+
+/// Comprueba si existe una actualización firmada disponible en el endpoint configurado.
+#[tauri::command]
+pub async fn app_check_update<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> AppResult<UpdateInfo> {
+    let current_version = app.package_info().version.to_string();
+    let updater = app
+        .updater()
+        .map_err(|e| AppError::Internal(format!("No se pudo inicializar el actualizador: {e}")))?;
+
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| AppError::Internal(format!("Error al buscar actualizaciones: {e}")))?;
+
+    match update {
+        Some(u) => Ok(UpdateInfo {
+            available: true,
+            current_version,
+            version: Some(u.version),
+            body: u.body,
+            date: u.date.map(|d| d.to_string()),
+        }),
+        None => Ok(UpdateInfo {
+            available: false,
+            current_version,
+            version: None,
+            body: None,
+            date: None,
+        }),
+    }
+}
+
+/// Descarga, verifica e instala la actualización disponible emitiendo `app://update-progress`,
+/// y reinicia la aplicación al finalizar.
+#[tauri::command]
+pub async fn app_install_update<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> AppResult<()> {
+    let updater = app
+        .updater()
+        .map_err(|e| AppError::Internal(format!("No se pudo inicializar el actualizador: {e}")))?;
+
+    let maybe_update = updater.check().await.map_err(|e| {
+        let msg = format!("Error al comprobar la actualización: {e}");
+        let _ = events::emit_update_progress(
+            &app,
+            &UpdateProgressEvent {
+                stage: UpdateStage::Error,
+                downloaded_bytes: 0,
+                total_bytes: None,
+                percent: None,
+                message: Some(msg.clone()),
+            },
+        );
+        AppError::Internal(msg)
+    })?;
+
+    let Some(update) = maybe_update else {
+        return Err(AppError::NotFound(
+            "No hay actualizaciones disponibles para instalar".into(),
+        ));
+    };
+
+    let _ = events::emit_update_progress(
+        &app,
+        &UpdateProgressEvent {
+            stage: UpdateStage::Downloading,
+            downloaded_bytes: 0,
+            total_bytes: None,
+            percent: Some(0),
+            message: None,
+        },
+    );
+
+    let progress_state = Arc::new(Mutex::new((0u64, None::<u64>, Instant::now())));
+    let chunk_state = Arc::clone(&progress_state);
+    let finish_state = Arc::clone(&progress_state);
+    let chunk_app = app.clone();
+    let finish_app = app.clone();
+
+    let install_result = update
+        .download_and_install(
+            move |chunk_length, content_length| {
+                if let Ok(mut guard) = chunk_state.lock() {
+                    let (ref mut downloaded, ref mut total, ref mut last_emit) = *guard;
+                    let is_first = *downloaded == 0;
+                    *downloaded = downloaded.saturating_add(chunk_length as u64);
+                    if let Some(len) = content_length {
+                        *total = Some(len);
+                    }
+                    let pct = compute_update_percent(*downloaded, *total);
+                    let now = Instant::now();
+                    if is_first
+                        || pct == Some(100)
+                        || now.duration_since(*last_emit) >= UPDATE_PROGRESS_THROTTLE
+                    {
+                        *last_emit = now;
+                        let _ = events::emit_update_progress(
+                            &chunk_app,
+                            &UpdateProgressEvent {
+                                stage: UpdateStage::Downloading,
+                                downloaded_bytes: *downloaded,
+                                total_bytes: *total,
+                                percent: pct,
+                                message: None,
+                            },
+                        );
+                    }
+                }
+            },
+            move || {
+                let (downloaded, total) =
+                    finish_state.lock().map(|g| (g.0, g.1)).unwrap_or((0, None));
+                let _ = events::emit_update_progress(
+                    &finish_app,
+                    &UpdateProgressEvent {
+                        stage: UpdateStage::Installing,
+                        downloaded_bytes: downloaded,
+                        total_bytes: total,
+                        percent: Some(100),
+                        message: None,
+                    },
+                );
+            },
+        )
+        .await;
+
+    let (final_downloaded, final_total) = progress_state
+        .lock()
+        .map(|g| (g.0, g.1))
+        .unwrap_or((0, None));
+
+    if let Err(e) = install_result {
+        let msg = format!("Error al descargar o instalar la actualización: {e}");
+        let _ = events::emit_update_progress(
+            &app,
+            &UpdateProgressEvent {
+                stage: UpdateStage::Error,
+                downloaded_bytes: final_downloaded,
+                total_bytes: final_total,
+                percent: compute_update_percent(final_downloaded, final_total),
+                message: Some(msg.clone()),
+            },
+        );
+        return Err(AppError::Internal(msg));
+    }
+
+    let _ = events::emit_update_progress(
+        &app,
+        &UpdateProgressEvent {
+            stage: UpdateStage::Restarting,
+            downloaded_bytes: final_downloaded,
+            total_bytes: final_total,
+            percent: Some(100),
+            message: None,
+        },
+    );
+
+    app.restart()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1852,5 +2032,55 @@ mod tests {
                 height: 720.0,
             }
         );
+    }
+
+    #[test]
+    fn test_compute_update_percent_cases() {
+        assert_eq!(compute_update_percent(0, None), None);
+        assert_eq!(compute_update_percent(500, None), None);
+        assert_eq!(compute_update_percent(0, Some(0)), None);
+        assert_eq!(compute_update_percent(100, Some(0)), None);
+        assert_eq!(compute_update_percent(0, Some(1_000)), Some(0));
+        assert_eq!(compute_update_percent(250, Some(1_000)), Some(25));
+        assert_eq!(compute_update_percent(500, Some(1_000)), Some(50));
+        assert_eq!(compute_update_percent(999, Some(1_000)), Some(99));
+        assert_eq!(compute_update_percent(1_000, Some(1_000)), Some(100));
+        assert_eq!(compute_update_percent(1_500, Some(1_000)), Some(100));
+        // Sin desbordamiento con tamaños u64 grandes
+        assert_eq!(
+            compute_update_percent((u64::MAX - 1) / 2, Some(u64::MAX - 1)),
+            Some(50)
+        );
+    }
+
+    #[test]
+    fn test_update_ipc_types_serialization() {
+        let info = UpdateInfo {
+            available: true,
+            current_version: "1.0.0".to_string(),
+            version: Some("1.1.0".to_string()),
+            body: Some("Mejoras varias".to_string()),
+            date: Some("2026-11-30T00:00:00Z".to_string()),
+        };
+        let info_json = serde_json::to_value(&info).unwrap();
+        assert_eq!(info_json["available"], true);
+        assert_eq!(info_json["currentVersion"], "1.0.0");
+        assert_eq!(info_json["version"], "1.1.0");
+        assert_eq!(info_json["body"], "Mejoras varias");
+        assert_eq!(info_json["date"], "2026-11-30T00:00:00Z");
+
+        let evt = UpdateProgressEvent {
+            stage: UpdateStage::Downloading,
+            downloaded_bytes: 512,
+            total_bytes: Some(1024),
+            percent: Some(50),
+            message: None,
+        };
+        let evt_json = serde_json::to_value(&evt).unwrap();
+        assert_eq!(evt_json["stage"], "downloading");
+        assert_eq!(evt_json["downloadedBytes"], 512);
+        assert_eq!(evt_json["totalBytes"], 1024);
+        assert_eq!(evt_json["percent"], 50);
+        assert!(evt_json["message"].is_null());
     }
 }

@@ -38,6 +38,8 @@ import {
   type TrackPatch,
   type TracksQueryParams,
   type TracksQueryResult,
+  type UpdateInfo,
+  type UpdateProgressEvent,
 } from './types';
 
 export function isTauri(): boolean {
@@ -115,6 +117,15 @@ let mockRoots: Root[] = [...MOCK_ROOTS];
 let mockPlaylists: Playlist[] = [...MOCK_PLAYLISTS];
 let mockSettings: Settings = { ...DEFAULT_SETTINGS };
 let mockVizEnabled = true;
+
+const DEFAULT_MOCK_UPDATE_INFO: UpdateInfo = {
+  available: false,
+  currentVersion: '1.0.0',
+  version: null,
+  body: null,
+  date: null,
+};
+let mockUpdateInfo: UpdateInfo = { ...DEFAULT_MOCK_UPDATE_INFO };
 
 const mockQueue: QueueState = {
   trackIds: MOCK_TRACKS.slice(0, 10).map((t) => t.id),
@@ -1038,6 +1049,58 @@ export async function windowSetMiniMode(enabled: boolean, alwaysOnTop?: boolean)
 }
 
 // ---------------------------------------------------------------------------
+// Actualizador automático (updater)
+// ---------------------------------------------------------------------------
+
+/** Configura la respuesta mock de `appCheckUpdate()` para tests y entorno navegador. */
+export function setMockUpdateInfo(info: UpdateInfo | null): void {
+  mockUpdateInfo = info ? { ...info } : { ...DEFAULT_MOCK_UPDATE_INFO };
+}
+
+export async function appCheckUpdate(): Promise<UpdateInfo> {
+  if (!isTauri()) {
+    return { ...mockUpdateInfo };
+  }
+  return invoke<UpdateInfo>('app_check_update');
+}
+
+export async function appInstallUpdate(): Promise<void> {
+  if (!isTauri()) {
+    const totalBytes = 10_000_000;
+    mockBus.emit<UpdateProgressEvent>(IPC_EVENTS.UPDATE_PROGRESS, {
+      stage: 'downloading',
+      downloadedBytes: 2_500_000,
+      totalBytes,
+      percent: 25,
+      message: null,
+    });
+    mockBus.emit<UpdateProgressEvent>(IPC_EVENTS.UPDATE_PROGRESS, {
+      stage: 'downloading',
+      downloadedBytes: totalBytes,
+      totalBytes,
+      percent: 100,
+      message: null,
+    });
+    mockBus.emit<UpdateProgressEvent>(IPC_EVENTS.UPDATE_PROGRESS, {
+      stage: 'installing',
+      downloadedBytes: totalBytes,
+      totalBytes,
+      percent: 100,
+      message: null,
+    });
+    mockBus.emit<UpdateProgressEvent>(IPC_EVENTS.UPDATE_PROGRESS, {
+      stage: 'restarting',
+      downloadedBytes: totalBytes,
+      totalBytes,
+      percent: 100,
+      message: null,
+    });
+    return;
+  }
+  return invoke<void>('app_install_update');
+}
+
+// ---------------------------------------------------------------------------
 // Ajustes (settings)
 // ---------------------------------------------------------------------------
 
@@ -1151,4 +1214,13 @@ export async function listenCliFiles(cb: (paths: string[]) => void): Promise<Unl
     return mockBus.on<string[]>('os://cli-files', cb);
   }
   return listen<string[]>('os://cli-files', (e) => cb(e.payload));
+}
+
+export async function listenUpdateProgress(
+  cb: (payload: UpdateProgressEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) {
+    return mockBus.on<UpdateProgressEvent>(IPC_EVENTS.UPDATE_PROGRESS, cb);
+  }
+  return listen<UpdateProgressEvent>(IPC_EVENTS.UPDATE_PROGRESS, (e) => cb(e.payload));
 }

@@ -563,6 +563,46 @@ fn test_settings_ui_style_legacy_json_fallback() {
     assert!(!loaded.close_to_tray);
     assert_eq!(loaded.visualizer_mode, VisualizerMode::Off);
     assert_eq!(loaded.rescan_interval_minutes, 60);
+    assert!(loaded.auto_check_updates);
+}
+
+#[test]
+fn test_settings_auto_check_updates_legacy_and_persistence() {
+    let db = Db::open_in_memory().unwrap();
+
+    // JSON anterior al actualizador automático (sin `autoCheckUpdates`) debe resolver a `true`
+    let legacy_json = r#"{
+        "uiStyle": "neumorphic",
+        "theme": "dark",
+        "highContrast": false,
+        "closeToTray": true,
+        "maucxHalo": true,
+        "visualizerMode": "bars",
+        "rescanIntervalMinutes": 30
+    }"#;
+    let parsed: Settings = serde_json::from_str(legacy_json).unwrap();
+    assert!(parsed.auto_check_updates);
+
+    db.write(|conn| repo_tracks::kv_set(conn, "settings", legacy_json))
+        .unwrap();
+    let loaded_legacy = db.read(repo_tracks::get_settings).unwrap();
+    assert!(loaded_legacy.auto_check_updates);
+
+    // Persistencia explícita con `auto_check_updates = false`
+    let disabled = Settings {
+        auto_check_updates: false,
+        ..Default::default()
+    };
+    db.write(|conn| repo_tracks::set_settings(conn, &disabled))
+        .unwrap();
+    let loaded_disabled = db.read(repo_tracks::get_settings).unwrap();
+    assert!(!loaded_disabled.auto_check_updates);
+
+    let raw_json = db
+        .read(|conn| repo_tracks::kv_get(conn, "settings"))
+        .unwrap()
+        .expect("settings key must exist in kv");
+    assert!(raw_json.contains(r#""autoCheckUpdates":false"#));
 }
 
 #[test]

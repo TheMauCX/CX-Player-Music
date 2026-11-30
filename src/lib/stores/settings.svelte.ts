@@ -56,6 +56,10 @@ export class SettingsStore {
     return this.settings.miniPlayerAlwaysOnTop ?? true;
   }
 
+  get autoCheckUpdates(): boolean {
+    return this.settings.autoCheckUpdates ?? true;
+  }
+
   async init(): Promise<void> {
     try {
       await this.load();
@@ -112,6 +116,10 @@ export class SettingsStore {
 
   async setMiniPlayerAlwaysOnTop(miniPlayerAlwaysOnTop: boolean): Promise<void> {
     await this.update({ miniPlayerAlwaysOnTop });
+  }
+
+  async setAutoCheckUpdates(enabled: boolean): Promise<void> {
+    await this.update({ autoCheckUpdates: enabled });
   }
 
   async setAutoBackupDrive(autoBackupDrive: boolean, backupPath?: string | null): Promise<void> {

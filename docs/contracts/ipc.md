@@ -1,6 +1,6 @@
 # Contrato Congelado: Capa IPC y Tipos Compartidos (`ipc.md`)
 
-> **Estado:** CONGELADO (WP01 + Extensión Fase 2 WP16 + Portadas propias de álbum/artista y evento de mini-player, autorizados por el usuario).
+> **Estado:** CONGELADO (WP01 + Extensión Fase 2 WP16 + Portadas propias de álbum/artista y evento de mini-player + Actualizador automático WP30, autorizados por el usuario).
 > **Decisión sobre `tauri-specta`:** **NO se adopta `tauri-specta`**. Los tipos se mantienen sincronizados explícitamente entre `src-tauri/src/{error.rs, state.rs}` (con `#[serde(rename_all = "camelCase")]`) y `src/lib/ipc/types.ts` para evitar fricción de macros con Tauri 2 y dar visibilidad directa a todos los subagentes.
 > **Frontera estricta:** Ningún archivo fuera de `src/lib/ipc/` puede importar `@tauri-apps/*`.
 
@@ -284,6 +284,28 @@ export interface Settings {
   autoBackupDrive: boolean;       // defecto: false
   backupPath: string | null;      // defecto: null
   miniPlayerAlwaysOnTop: boolean; // defecto: true
+  autoCheckUpdates?: boolean;     // defecto: true
+}
+```
+
+### 2.8 Actualizaciones automáticas (`UpdateInfo`, `UpdateStage`, `UpdateProgressEvent`)
+```ts
+export interface UpdateInfo {
+  available: boolean;
+  currentVersion: string;
+  version: string | null;
+  body: string | null;
+  date: string | null;
+}
+
+export type UpdateStage = 'downloading' | 'installing' | 'restarting' | 'error';
+
+export interface UpdateProgressEvent {
+  stage: UpdateStage;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  message?: string | null;
 }
 ```
 
@@ -357,6 +379,8 @@ En Tauri 2 los argumentos de `invoke('cmd', { ... })` se reciben con nombres `ca
 | `window_set_mini_mode` | `{ enabled: boolean, alwaysOnTop?: boolean }` | `void` |
 | `settings_get` | *(sin argumentos)* | `Settings` |
 | `settings_set` | `{ settings: Settings }` | `Settings` |
+| `app_check_update` | *(sin argumentos)* | `UpdateInfo` |
+| `app_install_update` | *(sin argumentos)* | `void` *(progreso por `app://update-progress`; reinicia la app al terminar)* |
 
 ---
 
@@ -373,3 +397,4 @@ En Tauri 2 los argumentos de `invoke('cmd', { ... })` se reciben con nombres `ca
 | `app://enter-mini-mode` | *(sin payload)* | Al minimizar la ventana principal: el backend la restaura como mini-player (320×96, siempre visible según ajustes) y la UI debe mostrar `MiniPlayerView` |
 | `app://exit-mini-mode` | *(sin payload)* | Al maximizar o ampliar la ventana mientras está en mini-player: el backend restaura el tamaño normal y la UI vuelve a la vista previa al mini-player |
 | `pack://progress` | `PackProgressEvent`: `{ operation: 'export' \| 'import', phase: 'working' \| 'done' \| 'error', done: number, total: number, message: string \| null }` | Máximo ~10 Hz durante copia/extracción y una vez al terminar (`done` con el destino, o `error` con el motivo) |
+| `app://update-progress` | `UpdateProgressEvent`: `{ stage: UpdateStage, downloadedBytes: number, totalBytes: number \| null, percent: number \| null, message: string \| null }` | Throttled durante descarga (`downloading`), al iniciar instalación (`installing`), antes de reiniciar (`restarting`) o si ocurre un fallo (`error`) |

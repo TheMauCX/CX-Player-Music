@@ -416,6 +416,8 @@ pub struct Settings {
     pub backup_path: Option<String>,
     #[serde(default = "default_true")]
     pub mini_player_always_on_top: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for Settings {
@@ -435,8 +437,41 @@ impl Default for Settings {
             auto_backup_drive: false,
             backup_path: None,
             mini_player_always_on_top: true,
+            auto_check_updates: true,
         }
     }
+}
+
+/// Información de actualización disponible devuelta por `app_check_update`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub available: bool,
+    pub current_version: String,
+    pub version: Option<String>,
+    pub body: Option<String>,
+    pub date: Option<String>,
+}
+
+/// Etapa del proceso de descarga e instalación de una actualización.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateStage {
+    Downloading,
+    Installing,
+    Restarting,
+    Error,
+}
+
+/// Progreso de una actualización emitido por `app://update-progress`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressEvent {
+    pub stage: UpdateStage,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub percent: Option<u8>,
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,6 +1,14 @@
 <script lang="ts">
-  import type { LibraryScanEvent, Root, Settings, UiStyle, VisualizerMode } from '../lib/ipc/types';
-  import { pickFolderDialog } from '../lib/ipc';
+  import type {
+    LibraryScanEvent,
+    Root,
+    Settings,
+    UiStyle,
+    UpdateInfo,
+    UpdateProgressEvent,
+    VisualizerMode,
+  } from '../lib/ipc/types';
+  import { appCheckUpdate, appInstallUpdate, pickFolderDialog } from '../lib/ipc';
   import { libraryStore, playerStore, settingsStore } from '../lib/stores';
   import NeuPanel from '../lib/components/NeuPanel.svelte';
   import NeuButton from '../lib/components/NeuButton.svelte';
@@ -17,11 +25,16 @@
     roots: Root[];
     isScanning?: boolean;
     scanProgress?: LibraryScanEvent | null;
+    updateInfo?: UpdateInfo | null;
+    updateProgress?: UpdateProgressEvent | null;
+    isUpdating?: boolean;
     onUpdateSettings?: (patch: Partial<Settings>) => void;
     onAddLocalRoot?: () => Promise<void>;
     onAddDriveRoot?: () => Promise<void>;
     onRemoveRoot?: (id: number) => Promise<void>;
     onRescanRoot?: (id?: number) => Promise<void>;
+    onUpdateFound?: (info: UpdateInfo) => void;
+    onInstallUpdate?: () => Promise<void>;
     onClose?: () => void;
   }
 
@@ -30,11 +43,16 @@
     roots = [],
     isScanning = false,
     scanProgress = null,
+    updateInfo = null,
+    updateProgress = null,
+    isUpdating = false,
     onUpdateSettings,
     onAddLocalRoot,
     onAddDriveRoot,
     onRemoveRoot,
     onRescanRoot,
+    onUpdateFound,
+    onInstallUpdate,
     onClose,
   }: Props = $props();
 
@@ -188,6 +206,97 @@
       await onAddDriveRoot?.();
     } finally {
       isAdding = false;
+    }
+  }
+
+  // Actualizaciones automáticas (WP30)
+  type UpdateCheckState = 'idle' | 'checking' | 'up-to-date' | 'available' | 'error';
+  let updateCheckState = $state<UpdateCheckState>('idle');
+  let localUpdateInfo = $state<UpdateInfo | null>(null);
+  let updateErrorMsg = $state<string | null>(null);
+  let localInstalling = $state(false);
+
+  function formatVersionTag(version: string | null | undefined): string {
+    if (!version) return 'v1.0.0';
+    return version.startsWith('v') || version.startsWith('V') ? version : `v${version}`;
+  }
+
+  const effectiveUpdateInfo = $derived(localUpdateInfo ?? updateInfo ?? null);
+  const installedVersionLabel = $derived(formatVersionTag(effectiveUpdateInfo?.currentVersion));
+  const availableVersionLabel = $derived(
+    effectiveUpdateInfo?.version ? formatVersionTag(effectiveUpdateInfo.version) : '',
+  );
+  const updateStage = $derived(updateProgress?.stage ?? null);
+  const isUpdateBusy = $derived(
+    isUpdating ||
+      localInstalling ||
+      updateStage === 'downloading' ||
+      updateStage === 'installing' ||
+      updateStage === 'restarting',
+  );
+  const updateStageLabel = $derived.by(() => {
+    if (updateStage === 'downloading') return 'Descargando…';
+    if (updateStage === 'installing') return 'Instalando…';
+    if (updateStage === 'restarting') return 'Reiniciando…';
+    if (updateStage === 'error') {
+      return updateProgress?.message?.trim() || 'No se pudo completar la actualización.';
+    }
+    return isUpdateBusy ? 'Descargando…' : '';
+  });
+  const updatePercent = $derived.by(() => {
+    if (updateStage === 'installing' || updateStage === 'restarting') return 100;
+    if (typeof updateProgress?.percent === 'number' && Number.isFinite(updateProgress.percent)) {
+      return Math.min(100, Math.max(0, Math.round(updateProgress.percent)));
+    }
+    return null;
+  });
+  const isUpdateIndeterminate = $derived(
+    isUpdateBusy &&
+      (updateStage === null || (updateStage === 'downloading' && updatePercent === null)),
+  );
+  const showUpdateStatusBox = $derived(
+    updateCheckState !== 'idle' ||
+      Boolean(effectiveUpdateInfo?.available) ||
+      isUpdateBusy ||
+      updateProgress !== null,
+  );
+
+  function toggleAutoCheckUpdates(checked: boolean) {
+    void settingsStore.setAutoCheckUpdates(checked);
+  }
+
+  async function handleCheckUpdates() {
+    if (updateCheckState === 'checking' || isUpdateBusy) return;
+    updateCheckState = 'checking';
+    updateErrorMsg = null;
+    try {
+      const info = await appCheckUpdate();
+      localUpdateInfo = info;
+      onUpdateFound?.(info);
+      updateCheckState = info.available ? 'available' : 'up-to-date';
+    } catch {
+      updateCheckState = 'error';
+      updateErrorMsg =
+        'No se pudieron buscar actualizaciones. Comprueba tu conexión a internet e inténtalo de nuevo.';
+    }
+  }
+
+  async function handleInstallUpdateNow() {
+    if (isUpdateBusy) return;
+    updateErrorMsg = null;
+    if (onInstallUpdate) {
+      await onInstallUpdate();
+      return;
+    }
+    localInstalling = true;
+    try {
+      await appInstallUpdate();
+    } catch {
+      updateCheckState = 'error';
+      updateErrorMsg =
+        'No se pudo descargar o instalar la actualización. Comprueba tu conexión e inténtalo de nuevo.';
+    } finally {
+      localInstalling = false;
     }
   }
 </script>
@@ -765,7 +874,161 @@
       </NeuPanel>
     </section>
 
-    <!-- 6. Sección Acerca de — Firma de marca con pie obligatorio "made by MauCX" (§0.1, §4.6) -->
+    <!-- 6. Actualizaciones automáticas (WP30) -->
+    <section class="settings-section">
+      <NeuPanel variant="raised" padding="md">
+        <div class="section-title-wrap">
+          <Icon name="download" size={20} />
+          <h2 class="section-title">Actualizaciones</h2>
+        </div>
+
+        <div class="settings-rows-group">
+          <div class="setting-row">
+            <div class="setting-text">
+              <span class="setting-name">Buscar actualizaciones al iniciar</span>
+              <span class="setting-hint">
+                Comprueba en segundo plano si hay una nueva versión disponible al abrir CX Player
+              </span>
+            </div>
+            <NeuToggle
+              checked={settings.autoCheckUpdates ?? settingsStore.autoCheckUpdates}
+              ariaLabel="Buscar actualizaciones al iniciar"
+              onchange={toggleAutoCheckUpdates}
+            />
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-text">
+              <span class="setting-name">Comprobar versión de CX Player</span>
+              <span class="setting-hint">
+                Versión instalada: <span class="mono-text">{installedVersionLabel}</span>
+              </span>
+            </div>
+            <NeuButton
+              variant="default"
+              size="sm"
+              disabled={updateCheckState === 'checking' || isUpdateBusy}
+              onclick={handleCheckUpdates}
+              ariaLabel="Buscar actualizaciones"
+            >
+              <Icon name="refresh" size={14} />
+              <span>
+                {updateCheckState === 'checking' ? 'Comprobando…' : 'Buscar actualizaciones'}
+              </span>
+            </NeuButton>
+          </div>
+        </div>
+
+        {#if showUpdateStatusBox}
+          <div
+            class="update-status-box"
+            class:is-error={updateCheckState === 'error' || updateStage === 'error'}
+            class:is-available={Boolean(effectiveUpdateInfo?.available) &&
+              updateCheckState !== 'checking'}
+            role="status"
+            aria-live="polite"
+          >
+            {#if updateCheckState === 'checking'}
+              <div class="update-status-row">
+                <span class="update-status-icon is-spinning">
+                  <Icon name="refresh" size={15} />
+                </span>
+                <span class="update-status-title">Comprobando…</span>
+              </div>
+            {:else if isUpdateBusy}
+              <div class="update-status-row">
+                <div class="update-status-lead">
+                  <span class="update-status-icon is-spinning">
+                    <Icon name="refresh" size={15} />
+                  </span>
+                  <span class="update-status-title">
+                    {availableVersionLabel
+                      ? `Nueva versión ${availableVersionLabel} disponible`
+                      : 'Actualizando CX Player'}
+                  </span>
+                  <span class="update-status-stage">{updateStageLabel}</span>
+                </div>
+                {#if updatePercent !== null}
+                  <span class="update-status-percent mono-text">{updatePercent}%</span>
+                {/if}
+              </div>
+              <div
+                class="update-bar"
+                role="progressbar"
+                aria-label="Progreso de descarga e instalación"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={updatePercent ?? undefined}
+              >
+                <div
+                  class="update-bar-fill"
+                  class:is-indeterminate={isUpdateIndeterminate}
+                  style:width={isUpdateIndeterminate ? undefined : `${updatePercent ?? 0}%`}
+                ></div>
+              </div>
+            {:else if updateCheckState === 'error' || updateStage === 'error'}
+              <div class="update-status-row">
+                <div class="update-status-lead">
+                  <span class="update-status-icon is-error">
+                    <Icon name="alert-triangle" size={15} />
+                  </span>
+                  <span class="update-status-title is-error">
+                    {updateErrorMsg ?? updateStageLabel}
+                  </span>
+                </div>
+                {#if effectiveUpdateInfo?.available}
+                  <NeuButton
+                    variant="accent"
+                    size="sm"
+                    onclick={handleInstallUpdateNow}
+                    ariaLabel="Instalar ahora"
+                  >
+                    <Icon name="download" size={14} />
+                    <span>Instalar ahora</span>
+                  </NeuButton>
+                {/if}
+              </div>
+            {:else if effectiveUpdateInfo?.available}
+              <div class="update-status-row">
+                <div class="update-status-lead">
+                  <span class="update-status-icon">
+                    <Icon name="download" size={15} />
+                  </span>
+                  <span class="update-status-title">
+                    Nueva versión {availableVersionLabel} disponible
+                  </span>
+                </div>
+                <NeuButton
+                  variant="accent"
+                  size="sm"
+                  onclick={handleInstallUpdateNow}
+                  ariaLabel="Instalar ahora"
+                >
+                  <Icon name="download" size={14} />
+                  <span>Instalar ahora</span>
+                </NeuButton>
+              </div>
+              {#if effectiveUpdateInfo.body?.trim()}
+                <p class="update-status-notes">{effectiveUpdateInfo.body.trim()}</p>
+              {/if}
+            {:else if updateCheckState === 'up-to-date'}
+              <div class="update-status-row">
+                <div class="update-status-lead">
+                  <span class="update-status-icon">
+                    <Icon name="check" size={15} />
+                  </span>
+                  <span class="update-status-title">
+                    Estás en la última versión ({installedVersionLabel})
+                  </span>
+                </div>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </NeuPanel>
+    </section>
+
+    <!-- 7. Sección Acerca de — Firma de marca con pie obligatorio "made by MauCX" (§0.1, §4.6) -->
     <section class="settings-section about-section">
       <NeuPanel variant="inset" padding="md">
         <div class="about-card">
@@ -773,7 +1036,7 @@
           <div class="about-info">
             <div class="about-title-row">
               <h3 class="about-title">CX Player</h3>
-              <span class="version-tag">v1.0.0</span>
+              <span class="version-tag">{installedVersionLabel}</span>
             </div>
             <p class="about-desc">
               Reproductor personal de audio para Windows con sonido de alta fidelidad, organización
@@ -1203,6 +1466,123 @@
   }
 
   /* Sección Acerca de */
+  .update-status-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    margin-top: var(--space-4);
+    border-radius: var(--radius-control);
+    background-color: var(--surface);
+    box-shadow: var(--neu-inset);
+  }
+
+  .update-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  .update-status-lead {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    flex: 1;
+    flex-wrap: wrap;
+  }
+
+  .update-status-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-accent);
+    flex-shrink: 0;
+  }
+
+  .update-status-icon.is-error {
+    color: var(--status-danger);
+  }
+
+  .update-status-icon.is-spinning :global(.neu-icon) {
+    animation: settings-update-spin 1.6s linear infinite;
+  }
+
+  @keyframes settings-update-spin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .update-status-title {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    color: var(--text-primary);
+  }
+
+  .update-status-title.is-error {
+    color: var(--status-danger);
+  }
+
+  .update-status-stage {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    color: var(--text-accent);
+  }
+
+  .update-status-percent {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .update-status-notes {
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .update-bar {
+    height: 6px;
+    border-radius: var(--radius-round);
+    background-color: var(--divider);
+    overflow: hidden;
+    position: relative;
+  }
+
+  .update-bar-fill {
+    height: 100%;
+    background-color: var(--brand-magenta);
+    border-radius: var(--radius-round);
+    transition: width var(--dur-fast) var(--ease-out);
+  }
+
+  .update-bar-fill.is-indeterminate {
+    width: 30%;
+    position: absolute;
+    animation: settings-update-indeterminate 1.4s ease-in-out infinite alternate;
+  }
+
+  @keyframes settings-update-indeterminate {
+    0% {
+      left: 0%;
+    }
+    100% {
+      left: 70%;
+    }
+  }
+
   .about-card {
     display: flex;
     align-items: center;
@@ -1279,6 +1659,10 @@
     border: 1px solid var(--border-contrast);
   }
 
+  :global([data-contrast='high']) .update-status-box {
+    border: 1px solid var(--border-contrast);
+  }
+
   /* Retro JP: panel de instrumentos con selectores en cápsula y separadores arquitectónicos */
   :global([data-style='retro-jp']) .settings-header {
     background-color: var(--surface-elevated);
@@ -1319,7 +1703,8 @@
   :global([data-style='retro-jp']) .settings-scan-banner-wrap,
   :global([data-style='retro-jp']) .empty-roots-box,
   :global([data-style='retro-jp']) .root-card,
-  :global([data-style='retro-jp']) .pack-status {
+  :global([data-style='retro-jp']) .pack-status,
+  :global([data-style='retro-jp']) .update-status-box {
     box-shadow: none;
     border: var(--border-retro);
     background-color: var(--surface);
@@ -1398,9 +1783,36 @@
     box-shadow: var(--glow-active);
   }
 
-  :global([data-style='retro-jp']) .pack-bar {
+  :global([data-style='retro-jp']) .pack-bar,
+  :global([data-style='retro-jp']) .update-bar {
     border: 1px solid var(--divider);
     background-color: var(--surface-elevated);
+  }
+
+  :global([data-style='retro-jp']) .update-status-box.is-available {
+    border-color: var(--brand-magenta);
+  }
+
+  :global([data-style='retro-jp']) .update-status-box.is-error {
+    border-color: var(--status-danger);
+  }
+
+  :global([data-style='retro-jp']) .update-status-percent {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 1px 8px;
+    border-radius: 999px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .update-status-icon.is-spinning :global(.neu-icon),
+    .update-bar-fill.is-indeterminate {
+      animation: none;
+    }
+
+    .update-bar-fill {
+      transition: none;
+    }
   }
 
   :global([data-style='retro-jp']) .backup-status-banner {

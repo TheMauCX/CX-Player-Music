@@ -248,6 +248,7 @@ export interface Settings {
   autoBackupDrive?: boolean;
   backupPath?: string | null;
   miniPlayerAlwaysOnTop?: boolean;
+  autoCheckUpdates?: boolean;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = {
@@ -265,6 +266,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   autoBackupDrive: false,
   backupPath: null,
   miniPlayerAlwaysOnTop: true,
+  autoCheckUpdates: true,
 };
 
 export interface PlayerStateEvent {
@@ -309,6 +311,24 @@ export interface PackProgressEvent {
   message: string | null;
 }
 
+export interface UpdateInfo {
+  available: boolean;
+  currentVersion: string;
+  version: string | null;
+  body: string | null;
+  date: string | null;
+}
+
+export type UpdateStage = 'downloading' | 'installing' | 'restarting' | 'error';
+
+export interface UpdateProgressEvent {
+  stage: UpdateStage;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  message?: string | null;
+}
+
 export const IPC_EVENTS = {
   PLAYER_STATE: 'player://state',
   PLAYER_POSITION: 'player://position',
@@ -319,4 +339,5 @@ export const IPC_EVENTS = {
   PACK_PROGRESS: 'pack://progress',
   ENTER_MINI_MODE: 'app://enter-mini-mode',
   EXIT_MINI_MODE: 'app://exit-mini-mode',
+  UPDATE_PROGRESS: 'app://update-progress',
 } as const;

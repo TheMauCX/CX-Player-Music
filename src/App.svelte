@@ -1,8 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { DEFAULT_DATE_FILTER, resolveDateRange, type DateFilterState } from './lib/date-filter';
-  import type { SortDir, SortKey, TrackDetail, TrackRow } from './lib/ipc/types';
+  import type {
+    SortDir,
+    SortKey,
+    TrackDetail,
+    TrackRow,
+    UpdateInfo,
+    UpdateProgressEvent,
+  } from './lib/ipc/types';
   import {
+    appCheckUpdate,
+    appInstallUpdate,
     tracksQuery,
     trackSetFavorite,
     windowSetMiniMode,
@@ -10,6 +19,7 @@
     listenCliFiles,
     listenEnterMiniMode,
     listenExitMiniMode,
+    listenUpdateProgress,
   } from './lib/ipc';
   import {
     libraryStore,
@@ -20,6 +30,7 @@
   } from './lib/stores';
 
   import TopBar from './lib/components/TopBar.svelte';
+  import UpdateBanner from './lib/components/UpdateBanner.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import QueueDrawer from './lib/components/QueueDrawer.svelte';
@@ -73,6 +84,12 @@
   let failedTrackIds = $state<Set<number>>(new Set());
   let offlineNotice = $state<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Actualizador automático (WP30)
+  let updateInfo = $state<UpdateInfo | null>(null);
+  let updateProgress = $state<UpdateProgressEvent | null>(null);
+  let updateDismissed = $state(false);
+  let isUpdating = $state(false);
 
   const AUDIO_EXTENSIONS = new Set([
     'mp3',
@@ -171,12 +188,15 @@
     void playerStore.init();
     void queueStore.init();
     void playlistsStore.init();
-    void settingsStore.init();
+    const settingsInitPromise = settingsStore.init();
 
+    let disposed = false;
+    let updateCheckTimer: ReturnType<typeof setTimeout> | null = null;
     let unlistenDrop: (() => void) | undefined;
     let unlistenCli: (() => void) | undefined;
     let unlistenMini: (() => void) | undefined;
     let unlistenExitMini: (() => void) | undefined;
+    let unlistenUpdateProgress: (() => void) | undefined;
 
     void listenFileDrop((paths) => {
       void handleDroppedPaths(paths);
@@ -212,15 +232,48 @@
       unlistenExitMini = un;
     });
 
+    // Progreso de descarga e instalación del actualizador automático
+    void listenUpdateProgress((payload) => {
+      updateProgress = payload;
+      if (payload.stage === 'error') {
+        isUpdating = false;
+      }
+    }).then((un) => {
+      if (disposed) {
+        un();
+      } else {
+        unlistenUpdateProgress = un;
+      }
+    });
+
+    // Comprobación silenciosa al iniciar tras un delay no bloqueante (~2.5s)
+    updateCheckTimer = setTimeout(() => {
+      void settingsInitPromise
+        .then(async () => {
+          if (disposed || !settingsStore.autoCheckUpdates) return;
+          const info = await appCheckUpdate();
+          if (!disposed && info.available) {
+            updateInfo = info;
+            updateDismissed = false;
+          }
+        })
+        .catch(() => {
+          // Silencioso si no hay conexión o falla el comprobador de actualizaciones
+        });
+    }, 2500);
+
     return () => {
+      disposed = true;
       libraryStore.destroy();
       playerStore.destroy();
       queueStore.destroy();
       if (noticeTimer) clearTimeout(noticeTimer);
+      if (updateCheckTimer) clearTimeout(updateCheckTimer);
       if (unlistenDrop) unlistenDrop();
       if (unlistenCli) unlistenCli();
       if (unlistenMini) unlistenMini();
       if (unlistenExitMini) unlistenExitMini();
+      if (unlistenUpdateProgress) unlistenUpdateProgress();
     };
   });
 
@@ -666,6 +719,43 @@
       await playerStore.loadTrackDetail(updated.id);
     }
   }
+
+  function handleUpdateFound(info: UpdateInfo) {
+    updateInfo = info;
+    if (info.available) {
+      updateDismissed = false;
+    }
+  }
+
+  async function handleInstallUpdate() {
+    if (isUpdating) return;
+    isUpdating = true;
+    updateDismissed = false;
+    updateProgress = {
+      stage: 'downloading',
+      downloadedBytes: 0,
+      totalBytes: null,
+      percent: null,
+      message: null,
+    };
+    try {
+      await appInstallUpdate();
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'No se pudo descargar o instalar la actualización.';
+      updateProgress = {
+        stage: 'error',
+        downloadedBytes: 0,
+        totalBytes: null,
+        percent: null,
+        message,
+      };
+    } finally {
+      isUpdating = false;
+    }
+  }
 </script>
 
 <svelte:window onkeydown={handleWindowKeyDown} />
@@ -736,6 +826,16 @@
       <!-- Barra superior: Logo, buscador inset (debounce 120ms), switches, ajustes -->
       <TopBar {searchQuery} {activeView} onSearch={handleSearch} onNavigate={handleNavigate} />
 
+      <!-- Banner discreto de actualización disponible (solo vista principal, nunca en mini-player) -->
+      <UpdateBanner
+        {updateInfo}
+        progress={updateProgress}
+        isInstalling={isUpdating}
+        dismissed={updateDismissed}
+        onInstall={handleInstallUpdate}
+        onDismiss={() => (updateDismissed = true)}
+      />
+
       <!-- Centro: Sidebar + Contenido activo (Biblioteca o Ajustes) -->
       <div class="app-body">
         <Sidebar
@@ -765,11 +865,16 @@
               roots={libraryStore.roots}
               isScanning={libraryStore.isScanning}
               scanProgress={libraryStore.scanProgress}
+              {updateInfo}
+              {updateProgress}
+              {isUpdating}
               onUpdateSettings={(patch) => settingsStore.update(patch)}
               onAddLocalRoot={handleAddLocalFolder}
               onAddDriveRoot={handleAddDriveFolder}
               onRemoveRoot={handleRemoveRoot}
               onRescanRoot={handleRescanRoot}
+              onUpdateFound={handleUpdateFound}
+              onInstallUpdate={handleInstallUpdate}
               onClose={() => handleNavigate('library')}
             />
           {:else if activeNav === 'albums' && !selectedAlbum}
