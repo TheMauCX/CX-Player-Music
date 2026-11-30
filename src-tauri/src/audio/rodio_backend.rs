@@ -20,6 +20,11 @@ use super::source::{build_track_source, TapSink};
 ///
 /// En entornos sin tarjeta de sonido (CI headless) o si `cpal` falla, devuelve un vector vacío sin pánico.
 pub fn list_audio_devices() -> Vec<AudioDeviceInfo> {
+    #[cfg(test)]
+    if std::env::var_os("CI").is_some() {
+        return Vec::new();
+    }
+
     let host = rodio::cpal::default_host();
     let default_name = host.default_output_device().and_then(|dev| dev.name().ok());
 

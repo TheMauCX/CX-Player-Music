@@ -416,9 +416,13 @@ mod tests {
         let wav_path = dir.path().join("smoke.wav");
         write_test_wav(&wav_path, 44_100, 2, 300)?;
 
-        // Si el entorno tiene dispositivo de salida usa RodioBackend; en CI sin audio verifica fallback limpio
-        let spawned = AudioEngine::spawn_default()
-            .or_else(|_| AudioEngine::spawn(|| Ok(HeadlessBackend::default())))?;
+        // Si el entorno tiene dispositivo de salida usa RodioBackend; en CI sin audio evita WASAPI COM y usa HeadlessBackend
+        let spawned = if std::env::var_os("CI").is_some() {
+            AudioEngine::spawn(|| Ok(HeadlessBackend::default()))?
+        } else {
+            AudioEngine::spawn_default()
+                .or_else(|_| AudioEngine::spawn(|| Ok(HeadlessBackend::default())))?
+        };
         let (engine, channels) = spawned;
 
         engine.send(AudioCommand::SetVolume(0.0))?;
