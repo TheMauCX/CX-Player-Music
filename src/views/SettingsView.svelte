@@ -19,6 +19,7 @@
   import StarIndicator from '../lib/components/StarIndicator.svelte';
   import ScanProgressBanner from '../lib/components/ScanProgressBanner.svelte';
   import logoUrl from '../../assets/brand/logo-mark.png';
+  import pkg from '../../package.json';
 
   interface Props {
     settings: Settings;
@@ -217,7 +218,7 @@
   let localInstalling = $state(false);
 
   function formatVersionTag(version: string | null | undefined): string {
-    if (!version) return 'v1.0.0';
+    if (!version) return `v${pkg.version}`;
     return version.startsWith('v') || version.startsWith('V') ? version : `v${version}`;
   }
 

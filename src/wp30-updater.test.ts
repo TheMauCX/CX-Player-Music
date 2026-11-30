@@ -48,7 +48,7 @@ describe('WP30: Auto-Updater IPC, Store y UI', () => {
       const info = await appCheckUpdate();
       expect(info).toEqual({
         available: false,
-        currentVersion: '1.0.0',
+        currentVersion: '1.0.1',
         version: null,
         body: null,
         date: null,

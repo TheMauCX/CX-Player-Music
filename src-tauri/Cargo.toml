@@ -1,6 +1,6 @@
 [package]
 name = "cx-player"
-version = "1.0.0"
+version = "1.0.1"
 description = "CX Player - Reproductor personal de MauCX"
 authors = ["MauCX"]
 edition = "2021"
@@ -26,6 +26,7 @@ thiserror = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 rodio = { version = "0.20", default-features = false, features = ["wav", "mp3"] }
 symphonia = { version = "0.5", default-features = false, features = ["flac", "ogg", "vorbis", "isomp4", "aac", "mp3"] }
+opus-decoder = "0.1"
 ringbuf = "0.4"
 rustfft = "6"
 walkdir = "2"

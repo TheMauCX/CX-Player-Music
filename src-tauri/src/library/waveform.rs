@@ -17,7 +17,7 @@ pub fn compute_waveform_peaks(path: &Path, buckets: usize) -> AppResult<Vec<u8>>
         return Ok(Vec::new());
     }
 
-    // Mismo decodificador que la reproducción: soporta FLAC, OGG, M4A, MP3 y WAV.
+    // Mismo decodificador que la reproducción: soporta FLAC, OGG, OPUS, M4A, MP3 y WAV.
     let samples = decode_file(path)?;
 
     let channels = usize::from(samples.channels().max(1));
@@ -175,6 +175,19 @@ mod flac_waveform_tests {
             .join("tone.flac");
         let peaks = compute_waveform_peaks(&path, 16).expect("debe calcular la forma de onda");
         assert_eq!(peaks.len(), 16);
+        assert!(peaks.iter().any(|&p| p > 0), "la señal no puede ser plana");
+    }
+
+    #[test]
+    fn computes_waveform_for_opus() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("tone.opus");
+        let peaks = compute_waveform_peaks(&path, DEFAULT_WAVEFORM_BUCKETS)
+            .expect("debe calcular la forma de onda para opus");
+        assert_eq!(peaks.len(), DEFAULT_WAVEFORM_BUCKETS);
+        assert_eq!(peaks.iter().copied().max(), Some(255));
         assert!(peaks.iter().any(|&p| p > 0), "la señal no puede ser plana");
     }
 }

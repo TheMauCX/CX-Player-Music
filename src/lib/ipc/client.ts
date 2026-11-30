@@ -7,6 +7,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import pkg from '../../../package.json';
 
 import { MOCK_PLAYLISTS, MOCK_ROOTS, MOCK_TRACKS, queryMockTracks } from '../mock/data';
 import {
@@ -120,7 +121,7 @@ let mockVizEnabled = true;
 
 const DEFAULT_MOCK_UPDATE_INFO: UpdateInfo = {
   available: false,
-  currentVersion: '1.0.0',
+  currentVersion: pkg.version,
   version: null,
   body: null,
   date: null,

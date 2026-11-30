@@ -23,8 +23,8 @@ use super::symphonia_source::SymphoniaSource;
 
 /// Fuente decodificada desde disco convertida a `f32`.
 ///
-/// FLAC, OGG, M4A/AAC y MP3 usan el decodificador propio (`SymphoniaSource`), con seek exacto
-/// y duración correcta; el resto (p. ej. WAV) usa `rodio`.
+/// FLAC, OGG (Vorbis y Opus), OPUS, M4A/AAC y MP3 usan el decodificador propio
+/// (`SymphoniaSource`), con seek exacto y duración correcta; el resto (p. ej. WAV) usa `rodio`.
 pub enum DecodedSource {
     Symphonia(SymphoniaSource),
     Rodio(SamplesConverter<Decoder<BufReader<File>>, f32>),
@@ -90,7 +90,7 @@ impl Source for DecodedSource {
 pub type TrackSource = SampleTap<ControlledSource<DecodedSource>>;
 
 /// Extensiones que decodifica `SymphoniaSource`.
-const SYMPHONIA_EXTENSIONS: [&str; 7] = ["flac", "ogg", "oga", "m4a", "mp4", "aac", "mp3"];
+const SYMPHONIA_EXTENSIONS: [&str; 8] = ["flac", "ogg", "oga", "opus", "m4a", "mp4", "aac", "mp3"];
 
 /// Abre y decodifica `path` sin pánicos ante archivos inaccesibles o corruptos.
 pub fn decode_file(path: &Path) -> AppResult<DecodedSource> {
@@ -389,6 +389,73 @@ mod format_tests {
     #[test]
     fn m4a_aac_decodes_and_supports_seek() {
         assert_decodes_and_seeks("tone.m4a");
+    }
+
+    #[test]
+    fn opus_decodes_and_supports_seek() {
+        assert_decodes_and_seeks("tone.opus");
+
+        let mut source = decode_file(&fixture("tone.opus")).expect("debe decodificar opus");
+        assert_eq!(source.sample_rate(), 48_000);
+        assert_eq!(source.channels(), 2);
+
+        // Verificar que la decodificación completa respeta `pre_skip` (~2,0 s = 192 000 muestras estéreo).
+        let total_samples = source.by_ref().count() as u64;
+        let rate = u64::from(source.sample_rate()) * u64::from(source.channels());
+        assert!(
+            total_samples > rate * 19 / 10 && total_samples < rate * 21 / 10,
+            "opus muestras totales inesperadas: {total_samples}"
+        );
+
+        // Avanzar y buscar hacia atrás para verificar pre-roll y seek exacto en ambos sentidos.
+        let mut source = decode_file(&fixture("tone.opus")).expect("debe decodificar opus");
+        let _ = source.by_ref().take(24_000).count();
+        source
+            .try_seek(Duration::from_millis(200))
+            .expect("seek atrás en opus");
+        let remaining = source.by_ref().count() as u64;
+        // Quedan ~1,8 s de audio tras volver a 200 ms.
+        assert!(
+            remaining > rate * 15 / 10 && remaining < rate * 20 / 10,
+            "opus seek atrás: muestras restantes {remaining}"
+        );
+    }
+
+    #[test]
+    fn opus_with_ogg_extension_decodes_and_corrupt_opus_returns_audio_error() {
+        let dir = std::env::temp_dir().join(format!(
+            "cx_opus_ext_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("crear dir temporal");
+
+        // Un archivo `.ogg` que contiene una pista Ogg Opus debe decodificarse normalmente.
+        let ogg_opus = dir.join("stream.ogg");
+        std::fs::copy(fixture("tone.opus"), &ogg_opus).expect("copiar fixture opus como .ogg");
+        let mut source =
+            decode_file(&ogg_opus).expect("debe decodificar Ogg Opus con extensión .ogg");
+        assert_eq!(source.sample_rate(), 48_000);
+        let dur = source.total_duration().expect("debe informar duración");
+        assert!((1_850..=2_150).contains(&(dur.as_millis() as i64)));
+        assert!(source.next().is_some());
+
+        // Un archivo `.opus` corrupto debe fallar limpiamente con AppError::Audio (sin pánico).
+        let corrupt = dir.join("corrupt.opus");
+        std::fs::write(&corrupt, b"OggS_CORRUPT_NOT_VALID_OPUS_DATA_123456")
+            .expect("escribir corrupto");
+        let err = decode_file(&corrupt)
+            .err()
+            .expect("debe fallar en archivo corrupto");
+        assert!(
+            matches!(err, AppError::Audio(_)),
+            "se esperaba AppError::Audio, fue {err:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

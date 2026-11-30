@@ -4,6 +4,7 @@ pub mod analyzer;
 pub mod backend;
 pub mod engine;
 pub mod headless;
+pub mod opus_decoder;
 pub mod rodio_backend;
 pub mod source;
 pub mod symphonia_source;

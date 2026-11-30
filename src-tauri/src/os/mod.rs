@@ -229,6 +229,12 @@ mod tests {
             "song.ogg"
         )));
         assert!(crate::library::tags::is_supported_audio(Path::new(
+            "song.opus"
+        )));
+        assert!(crate::library::tags::is_supported_audio(Path::new(
+            "SONG.OPUS"
+        )));
+        assert!(crate::library::tags::is_supported_audio(Path::new(
             "song.wav"
         )));
         assert!(crate::library::tags::is_supported_audio(Path::new(

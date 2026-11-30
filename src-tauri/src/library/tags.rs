@@ -57,6 +57,27 @@ fn parse_replaygain_db(raw: &str) -> Option<f64> {
     cleaned.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+fn parse_r128_gain_db(raw: &str) -> Option<f64> {
+    // RFC 7845 §5.2.1: R128_TRACK_GAIN es un entero Q7.8 (1/256 dB) relativo a -23 LUFS.
+    // +5.0 dB alinea la referencia EBU R128 (-23 LUFS) con ReplayGain (-18 LUFS).
+    let trimmed = raw.trim();
+    if let Ok(q78) = trimmed.parse::<i16>() {
+        return Some(f64::from(q78) / 256.0 + 5.0);
+    }
+    parse_replaygain_db(trimmed)
+}
+
+fn read_replaygain_from_tag(tag: &lofty::tag::Tag) -> Option<f64> {
+    tag.get_string(&ItemKey::ReplayGainTrackGain)
+        .or_else(|| tag.get_string(&ItemKey::Unknown("REPLAYGAIN_TRACK_GAIN".to_string())))
+        .or_else(|| tag.get_string(&ItemKey::Unknown("replaygain_track_gain".to_string())))
+        .and_then(parse_replaygain_db)
+        .or_else(|| {
+            tag.get_string(&ItemKey::Unknown("R128_TRACK_GAIN".to_string()))
+                .and_then(parse_r128_gain_db)
+        })
+}
+
 /// Lee las propiedades y etiquetas de audio usando `lofty`.
 pub fn read_audio_metadata(path: &Path) -> AppResult<AudioMetadata> {
     let tagged_file = Probe::open(path)
@@ -73,7 +94,11 @@ pub fn read_audio_metadata(path: &Path) -> AppResult<AudioMetadata> {
             None
         }
     };
-    let sample_rate = props.sample_rate().map(|sr| sr as i32);
+    let sample_rate = props
+        .sample_rate()
+        .filter(|&sr| sr > 0)
+        .map(|sr| sr as i32)
+        .or_else(|| (tagged_file.file_type() == FileType::Opus).then_some(48_000));
     let bitrate = props.audio_bitrate().map(|br| br as i32);
 
     let codec = match tagged_file.file_type() {
@@ -152,12 +177,7 @@ pub fn read_audio_metadata(path: &Path) -> AppResult<AudioMetadata> {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        metadata.replaygain_db = tag
-            .get_string(&ItemKey::ReplayGainTrackGain)
-            .or_else(|| tag.get_string(&ItemKey::Unknown("REPLAYGAIN_TRACK_GAIN".to_string())))
-            .or_else(|| tag.get_string(&ItemKey::Unknown("replaygain_track_gain".to_string())))
-            .or_else(|| tag.get_string(&ItemKey::Unknown("R128_TRACK_GAIN".to_string())))
-            .and_then(parse_replaygain_db);
+        metadata.replaygain_db = read_replaygain_from_tag(tag);
 
         metadata.embedded_picture = tag
             .pictures()
@@ -187,13 +207,7 @@ pub fn read_audio_metadata(path: &Path) -> AppResult<AudioMetadata> {
 
     if metadata.replaygain_db.is_none() {
         for tag in tagged_file.tags() {
-            if let Some(rg) = tag
-                .get_string(&ItemKey::ReplayGainTrackGain)
-                .or_else(|| tag.get_string(&ItemKey::Unknown("REPLAYGAIN_TRACK_GAIN".to_string())))
-                .or_else(|| tag.get_string(&ItemKey::Unknown("replaygain_track_gain".to_string())))
-                .or_else(|| tag.get_string(&ItemKey::Unknown("R128_TRACK_GAIN".to_string())))
-                .and_then(parse_replaygain_db)
-            {
+            if let Some(rg) = read_replaygain_from_tag(tag) {
                 metadata.replaygain_db = Some(rg);
                 break;
             }
@@ -554,5 +568,96 @@ mod flac_tests {
         );
         let ms = meta.duration_ms.expect("debe traer duración");
         assert!((900..=1_100).contains(&ms), "duración {ms} ms");
+    }
+
+    #[test]
+    fn writes_and_reads_tags_cover_and_links_on_opus() {
+        let fixture_opus = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("tone.opus");
+        let temp_opus = std::env::temp_dir().join(format!(
+            "cx_opus_tag_test_{}_{}.opus",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::copy(&fixture_opus, &temp_opus).expect("copiar fixture opus");
+
+        let links = vec![
+            TrackLink {
+                platform: "youtube".to_string(),
+                url: "https://youtube.com/watch?v=opus123".to_string(),
+            },
+            TrackLink {
+                platform: "bandcamp".to_string(),
+                url: "https://maucx.bandcamp.com/track/opus-test".to_string(),
+            },
+        ];
+
+        let patch = TrackPatch {
+            title: Some(Some("Señal Opus".to_string())),
+            artist: Some(Some("MauCX".to_string())),
+            album: Some(Some("Opus Sessions".to_string())),
+            album_artist: Some(Some("MauCX".to_string())),
+            genre: Some(Some("Electronic".to_string())),
+            year: Some(Some(2026)),
+            track_no: Some(Some(3)),
+            disc_no: Some(Some(1)),
+            replaygain_db: Some(Some(-4.25)),
+            ..Default::default()
+        };
+
+        write_tags_to_file(&temp_opus, &patch, Some(&links))
+            .expect("write_tags_to_file en opus debe funcionar");
+
+        // Crear una imagen PNG mínima para incrustar como portada Vorbis (METADATA_BLOCK_PICTURE).
+        let mut img_buf = Vec::new();
+        let img = image::RgbImage::new(4, 4);
+        img.write_to(
+            &mut std::io::Cursor::new(&mut img_buf),
+            image::ImageFormat::Png,
+        )
+        .expect("generar png");
+        write_cover_to_file(&temp_opus, &img_buf)
+            .expect("write_cover_to_file en opus debe funcionar");
+
+        let read = read_audio_metadata(&temp_opus).expect("read_audio_metadata en opus");
+        assert_eq!(read.codec.as_deref(), Some("opus"));
+        assert_eq!(read.sample_rate, Some(48_000));
+        assert_eq!(read.title.as_deref(), Some("Señal Opus"));
+        assert_eq!(read.artist.as_deref(), Some("MauCX"));
+        assert_eq!(read.album.as_deref(), Some("Opus Sessions"));
+        assert_eq!(read.album_artist.as_deref(), Some("MauCX"));
+        assert_eq!(read.genre.as_deref(), Some("Electronic"));
+        assert_eq!(read.year, Some(2026));
+        assert_eq!(read.track_no, Some(3));
+        assert_eq!(read.disc_no, Some(1));
+        assert!(
+            (read.replaygain_db.unwrap_or(0.0) - (-4.25)).abs() < 1e-2,
+            "ReplayGain inesperado: {:?}",
+            read.replaygain_db
+        );
+        assert_eq!(read.links.len(), 2);
+        assert_eq!(read.links[0].platform, "youtube");
+        assert_eq!(read.links[0].url, "https://youtube.com/watch?v=opus123");
+        assert_eq!(read.links[1].platform, "bandcamp");
+        assert!(
+            read.embedded_picture
+                .as_ref()
+                .is_some_and(|bytes| !bytes.is_empty()),
+            "debe persistir la portada embebida en .opus"
+        );
+        let dur_ms = read.duration_ms.expect("debe informar duración en .opus");
+        assert!((1_850..=2_150).contains(&dur_ms), "duración {dur_ms} ms");
+
+        // El archivo .opus editado debe seguir siendo decodificable tras escribir tags y portada.
+        let decoded = crate::audio::source::decode_file(&temp_opus)
+            .expect("el .opus modificado debe seguir decodificándose");
+        assert_eq!(rodio::Source::sample_rate(&decoded), 48_000);
+
+        let _ = std::fs::remove_file(&temp_opus);
     }
 }
