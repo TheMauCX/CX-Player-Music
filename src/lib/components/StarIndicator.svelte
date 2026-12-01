@@ -74,4 +74,17 @@
     color: var(--brand-magenta);
     filter: drop-shadow(0 0 0 var(--brand-magenta));
   }
+
+  /* B&W: estrella afilada monocroma sin resplandor */
+  :global([data-style='bw']) .star-indicator {
+    color: var(--text-secondary);
+  }
+  :global([data-style='bw']) .star-indicator.is-active {
+    color: var(--brand-magenta);
+    filter: none;
+    animation: none;
+  }
+  :global([data-style='bw']) .star-svg {
+    stroke-linejoin: miter;
+  }
 </style>

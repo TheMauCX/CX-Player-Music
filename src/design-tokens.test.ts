@@ -154,6 +154,59 @@ describe('Contrato de Sistema de Diseño y Tokens WCAG 2.1', () => {
     });
   });
 
+  describe.each([
+    ['B&W Oscuro', "[data-style='bw'][data-theme='dark']"],
+    ['B&W Claro', "[data-style='bw'][data-theme='light']"],
+  ] as const)('%s (WCAG 2.1)', (_name, selector) => {
+    const tok = (v: string) => extractToken(tokensCss, selector, v);
+    const surface = tok('--surface');
+    const elevated = tok('--surface-elevated');
+
+    it('Texto primario >= 4.5:1 y > 11:1', () => {
+      const r = getContrastRatio(tok('--text-primary'), surface);
+      expect(r).toBeGreaterThanOrEqual(4.5);
+      expect(r).toBeGreaterThan(11.0);
+    });
+
+    it('Texto secundario >= 4.5:1 sobre superficie y elevada', () => {
+      expect(getContrastRatio(tok('--text-secondary'), surface)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(tok('--text-secondary'), elevated)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('Texto atenuado >= 4.5:1', () => {
+      expect(getContrastRatio(tok('--text-muted'), surface)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('Acento de texto >= 4.5:1 y acento UI >= 3.0:1', () => {
+      const accent = selector.includes('dark') ? '--brand-magenta-soft' : '--brand-magenta-ink';
+      expect(getContrastRatio(tok(accent), surface)).toBeGreaterThanOrEqual(4.5);
+      expect(getContrastRatio(tok('--brand-magenta'), surface)).toBeGreaterThanOrEqual(3.0);
+    });
+
+    it('Texto sobre --surface-contrast >= 4.5:1', () => {
+      expect(
+        getContrastRatio(tok('--text-on-contrast'), tok('--surface-contrast')),
+      ).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it('Es 100 % acromático', () => {
+      for (const v of [
+        '--surface',
+        '--surface-elevated',
+        '--surface-contrast',
+        '--text-on-contrast',
+        '--text-primary',
+        '--text-secondary',
+        '--text-muted',
+        '--brand-magenta',
+        '--status-warning',
+      ]) {
+        const [r, g, b] = hexToRgb(tok(v));
+        expect(r === g && g === b).toBe(true);
+      }
+    });
+  });
+
   describe('Estilo neumorphic intacto', () => {
     it('Los tokens retro-jp no sobrescriben :root', () => {
       const rootBlock = tokensCss.slice(tokensCss.indexOf(':root'), tokensCss.indexOf('}'));

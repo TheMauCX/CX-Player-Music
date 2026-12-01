@@ -269,4 +269,43 @@
   :global([data-style='retro-jp']) .inner-button:focus-visible {
     box-shadow: var(--glow-active);
   }
+
+  /* B&W: anillo wireframe fino y nucleo invertido (el glifo conserva su centrado optico) */
+  :global([data-style='bw']) .ring-bg {
+    stroke-width: 1;
+    stroke: var(--text-secondary);
+  }
+  :global([data-style='bw']) .ring-progress {
+    stroke-width: 3;
+    stroke-linecap: butt;
+    stroke: var(--brand-magenta);
+    transition: none;
+  }
+  :global([data-style='bw']) .inner-button {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border: 1px solid var(--surface-contrast);
+    transition: none;
+  }
+  :global([data-style='bw']) .inner-button::before,
+  :global([data-style='bw']) .inner-button::after {
+    display: none;
+  }
+  :global([data-style='bw']) .inner-button:hover:not(:disabled),
+  :global([data-style='bw']) .inner-button:active:not(:disabled),
+  :global([data-style='bw']) .is-playing .inner-button,
+  :global([data-style='bw']) .is-loading .inner-button {
+    background-color: var(--surface);
+    color: var(--text-primary);
+    border-color: var(--text-primary);
+  }
+  :global([data-style='bw']) .inner-button:disabled {
+    background-color: transparent;
+    color: var(--text-muted);
+    border-color: var(--divider);
+    opacity: 1;
+  }
+  :global([data-style='bw']) .inner-button:focus-visible {
+    box-shadow: var(--glow-active);
+  }
 </style>

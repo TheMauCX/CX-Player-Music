@@ -72,4 +72,20 @@
   :global([data-style='retro-jp']) .neu-panel.variant-flat {
     background-color: var(--surface);
   }
+
+  /* B&W: marco editorial sin sombras */
+  :global([data-style='bw']) .neu-panel {
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-panel);
+    background-color: var(--surface-elevated);
+    box-shadow: none;
+    transition: none;
+  }
+  :global([data-style='bw']) .neu-panel.variant-inset {
+    background-color: var(--surface);
+    border-color: var(--text-secondary);
+  }
+  :global([data-style='bw']) .neu-panel.variant-flat {
+    background-color: var(--surface);
+  }
 </style>

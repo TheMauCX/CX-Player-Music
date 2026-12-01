@@ -1,5 +1,6 @@
 //! Módulo de biblioteca local y en la nube.
 
+pub mod catalog;
 pub mod covers;
 pub mod lyrics;
 pub mod pack;

@@ -1723,4 +1723,284 @@
     color: var(--surface);
     border-color: var(--brand-magenta);
   }
+
+  /* B&W: filas SIEMPRE planas (--neu-flat), rejilla 1px, cabeceras editoriales e inversión binaria */
+  :global([data-style='bw']) .offline-alert-banner {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-bottom: 1px solid var(--divider);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  :global([data-style='bw']) .alert-icon {
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .library-header {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .library-title {
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.1;
+    -webkit-text-stroke: var(--outline-stroke-width, 1.15px) var(--text-primary);
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .library-title {
+    -webkit-text-stroke: 0px transparent;
+    -webkit-text-fill-color: var(--text-primary);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .track-count-badge {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .columns-header {
+    background-color: var(--surface-elevated);
+    border-bottom: 1px solid var(--divider);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .col-num,
+  :global([data-style='bw']) .col-year,
+  :global([data-style='bw']) .col-plays,
+  :global([data-style='bw']) .col-duration,
+  :global([data-style='bw']) .col-date {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :global([data-style='bw']) .col-btn {
+    transition: none;
+  }
+
+  :global([data-style='bw']) .col-btn:hover {
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  :global([data-style='bw']) .col-btn:focus-visible {
+    box-shadow: var(--glow-active);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .track-row {
+    box-shadow: var(--neu-flat);
+    border-bottom: 1px solid var(--divider);
+    border-left: 3px solid transparent;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .track-row:hover {
+    background-color: var(--surface-row-hover);
+    box-shadow: var(--neu-flat);
+  }
+
+  :global([data-style='bw']) .track-row.is-active {
+    background-color: var(--surface-row-active);
+    border-left-color: var(--surface-contrast);
+    box-shadow: var(--neu-flat);
+  }
+
+  :global([data-style='bw']) .track-row.is-selected {
+    background-color: var(--surface-row-active);
+    outline: 1px solid var(--border-contrast);
+    outline-offset: -1px;
+    box-shadow: var(--neu-flat);
+  }
+
+  :global([data-style='bw']) .track-row.is-reorder-target {
+    background-color: var(--surface-row-active);
+    outline: 1px dashed var(--border-contrast);
+    box-shadow: var(--neu-flat);
+  }
+
+  :global([data-style='bw']) .track-row:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .row-play-btn {
+    color: var(--text-primary);
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .row-play-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    transform: none;
+  }
+
+  :global([data-style='bw']) .row-play-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .track-name.is-highlight {
+    color: var(--text-primary);
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='bw']) .maucx-tag {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--surface-contrast);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 1px 6px;
+  }
+
+  :global([data-style='bw']) .unavailable-tag {
+    border-radius: var(--radius-sm);
+    border: 1px dashed var(--text-secondary);
+    background-color: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    padding: 1px 6px;
+  }
+
+  :global([data-style='bw']) .fav-btn {
+    border-radius: var(--radius-sm);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .fav-btn:hover,
+  :global([data-style='bw']) .fav-btn.is-active {
+    color: var(--text-primary);
+    transform: none;
+  }
+
+  :global([data-style='bw']) .fav-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .action-icon-btn,
+  :global([data-style='bw']) .context-trigger-btn {
+    border-radius: var(--radius-sm);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .action-icon-btn:not(:disabled):hover,
+  :global([data-style='bw']) .action-icon-btn.remove-btn:hover,
+  :global([data-style='bw']) .context-trigger-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .action-icon-btn:focus-visible,
+  :global([data-style='bw']) .context-trigger-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .onboarding-integrated-card,
+  :global([data-style='bw']) .empty-state-card {
+    background-color: var(--surface-elevated);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-panel);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .empty-icon-ring {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    box-shadow: none;
+    border: 1px solid var(--surface-contrast);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .action-card {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-panel);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .card-icon,
+  :global([data-style='bw']) .card-icon.drive-accent {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .batch-action-bar {
+    background-color: var(--surface-elevated);
+    border: 1px solid var(--border-contrast);
+    border-radius: var(--radius-panel);
+    box-shadow: none;
+    padding: var(--space-2) var(--space-4);
+  }
+
+  :global([data-style='bw']) .batch-count-num {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-xs);
+  }
+
+  :global([data-style='bw']) .batch-bar-btn {
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-control);
+    background-color: var(--surface);
+    box-shadow: none;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .batch-bar-btn:hover,
+  :global([data-style='bw']) .batch-bar-btn.clear-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    transform: none;
+  }
+
+  :global([data-style='bw']) .batch-bar-btn:active {
+    box-shadow: none;
+    transform: none;
+  }
+
+  :global([data-style='bw']) .batch-bar-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .batch-bar-btn.batch-primary-btn {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .batch-bar-btn.batch-primary-btn:hover {
+    background-color: var(--surface);
+    color: var(--text-primary);
+    border-color: var(--border-contrast);
+  }
 </style>

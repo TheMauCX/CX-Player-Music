@@ -472,4 +472,45 @@
   :global([data-style='retro-jp']) .menu-item-btn:focus-visible {
     box-shadow: var(--glow-active);
   }
+
+  /* B&W: menu editorial con marco 1px e inversion binaria en hover */
+  :global([data-style='bw']) .context-menu-card,
+  :global([data-style='bw']) .submenu-card {
+    box-shadow: none;
+    border: 1px solid var(--text-primary);
+    border-radius: var(--radius-panel);
+    background-color: var(--surface);
+    animation: none;
+  }
+  :global([data-style='bw']) .menu-item-btn,
+  :global([data-style='bw']) .submenu-item-btn {
+    border-radius: 0;
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    transition: none;
+  }
+  :global([data-style='bw']) .menu-item-btn:hover,
+  :global([data-style='bw']) .submenu-item-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+  :global([data-style='bw']) .menu-item-btn:hover .item-icon,
+  :global([data-style='bw']) .menu-item-btn:hover .submenu-arrow,
+  :global([data-style='bw']) .submenu-item-btn:hover .pl-count,
+  :global([data-style='bw']) .submenu-item-btn:hover .playlist-dot {
+    color: var(--text-on-contrast);
+  }
+  :global([data-style='bw']) .playlist-dot {
+    border-radius: 0;
+  }
+  :global([data-style='bw']) .submenu-item-btn:hover .playlist-dot {
+    background-color: var(--text-on-contrast);
+  }
+  :global([data-style='bw']) .menu-item-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+  :global([data-style='bw']) .edit-action:hover {
+    color: var(--text-on-contrast);
+  }
 </style>

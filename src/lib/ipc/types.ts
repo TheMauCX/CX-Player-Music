@@ -229,9 +229,12 @@ export interface BackupRestoreResult {
   updatedTracks: number;
 }
 
-export type UiStyle = 'neumorphic' | 'retro-jp';
+export type UiStyle = 'neumorphic' | 'retro-jp' | 'bw';
 export type ThemeMode = 'dark' | 'light';
 export type VisualizerMode = 'bars' | 'smile_curve' | 'off';
+
+export const DEFAULT_CATALOG_URL =
+  'https://github.com/TheMauCX/CX-Music-Catalog/releases/latest/download/catalog.json';
 
 export interface Settings {
   uiStyle?: UiStyle;
@@ -249,6 +252,9 @@ export interface Settings {
   backupPath?: string | null;
   miniPlayerAlwaysOnTop?: boolean;
   autoCheckUpdates?: boolean;
+  catalogUrl?: string | null;
+  catalogAutoSync?: boolean;
+  catalogDestDir?: string | null;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = {
@@ -267,6 +273,9 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   backupPath: null,
   miniPlayerAlwaysOnTop: true,
   autoCheckUpdates: true,
+  catalogUrl: null,
+  catalogAutoSync: true,
+  catalogDestDir: null,
 };
 
 export interface PlayerStateEvent {
@@ -329,6 +338,59 @@ export interface UpdateProgressEvent {
   message?: string | null;
 }
 
+export interface CatalogTrackEntry {
+  key: string;
+  url: string;
+  sha256: string;
+  size: number;
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  links?: TrackLink[];
+  lyricsUrl?: string | null;
+}
+
+export interface CatalogCoverEntry {
+  kind: 'album' | 'artist';
+  name: string;
+  file: string;
+  url: string;
+  sha256: string;
+}
+
+export interface CatalogManifest {
+  format: string;
+  version: number;
+  id: string;
+  name: string;
+  updatedAt: number;
+  tracks: CatalogTrackEntry[];
+  covers?: CatalogCoverEntry[];
+}
+
+export interface CatalogCheckResult {
+  manifestName: string;
+  updatedAt: number;
+  totalTracks: number;
+  newOrUpdatedTracks: number;
+  pendingBytes: number;
+  pendingKeys: string[];
+  upToDate: boolean;
+}
+
+export type CatalogSyncPhase = 'checking' | 'downloading' | 'applying' | 'done' | 'error';
+
+export interface CatalogSyncProgressEvent {
+  phase: CatalogSyncPhase;
+  doneFiles: number;
+  totalFiles: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  currentFile: string | null;
+  addedTracks: number;
+  message: string | null;
+}
+
 export const IPC_EVENTS = {
   PLAYER_STATE: 'player://state',
   PLAYER_POSITION: 'player://position',
@@ -340,4 +402,5 @@ export const IPC_EVENTS = {
   ENTER_MINI_MODE: 'app://enter-mini-mode',
   EXIT_MINI_MODE: 'app://exit-mini-mode',
   UPDATE_PROGRESS: 'app://update-progress',
+  CATALOG_SYNC: 'catalog://sync',
 } as const;

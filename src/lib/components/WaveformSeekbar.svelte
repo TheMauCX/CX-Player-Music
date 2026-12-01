@@ -374,4 +374,51 @@
     background-color: var(--surface-contrast);
     color: var(--text-on-contrast);
   }
+
+  /* B&W: ondas monocromas wireframe, playhead de regla editorial */
+  :global([data-style='bw']) .waveform-seekbar {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: 0;
+  }
+  :global([data-style='bw']) .waveform-seekbar:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+  :global([data-style='bw']) .waveform-bar {
+    border-radius: 0;
+    max-width: 2px;
+    background-color: var(--text-secondary);
+    opacity: 1;
+    transition: none;
+  }
+  :global([data-style='bw']) .waveform-bar.is-played {
+    background-color: var(--brand-magenta);
+  }
+  :global([data-style='bw']) .ab-loop-range {
+    border-radius: 0;
+    border-left: 1px solid var(--text-primary);
+    border-right: 1px solid var(--text-primary);
+  }
+  :global([data-style='bw']) .ab-loop-range.is-active {
+    box-shadow: none;
+    outline: 1px solid var(--text-primary);
+  }
+  :global([data-style='bw']) .playhead-handle {
+    border-radius: 0;
+    box-shadow: none;
+    background-color: var(--surface-contrast);
+    border: 1px solid var(--surface);
+  }
+  :global([data-style='bw']) .marker-a,
+  :global([data-style='bw']) .marker-b {
+    background-color: var(--text-primary);
+  }
+  :global([data-style='bw']) .marker-tag {
+    border-radius: 0;
+    box-shadow: none;
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border: 1px solid var(--surface);
+  }
 </style>

@@ -160,4 +160,30 @@
   :global([data-style='retro-jp']) .neu-toggle-track:focus-visible {
     box-shadow: var(--glow-active);
   }
+
+  /* B&W: interruptor rectangular; el bloque interior se invierte al activarse */
+  :global([data-style='bw']) .neu-toggle-track {
+    border-radius: 0;
+    box-shadow: none;
+    border: var(--control-border);
+    background-color: transparent;
+    transition: none;
+  }
+  :global([data-style='bw']) .neu-toggle-track.is-checked {
+    background-color: var(--surface-contrast);
+    border-color: var(--surface-contrast);
+  }
+  :global([data-style='bw']) .toggle-thumb {
+    border-radius: 0;
+    box-shadow: none;
+    background-color: var(--text-primary);
+    transition: none;
+  }
+  :global([data-style='bw']) .neu-toggle-track.is-checked .toggle-thumb {
+    background-color: var(--text-on-contrast);
+    box-shadow: none;
+  }
+  :global([data-style='bw']) .neu-toggle-track:focus-visible {
+    box-shadow: var(--glow-active);
+  }
 </style>

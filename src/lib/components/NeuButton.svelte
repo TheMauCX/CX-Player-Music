@@ -203,4 +203,50 @@
   :global([data-style='retro-jp']) .neu-button:focus-visible {
     box-shadow: var(--glow-active);
   }
+
+  /* B&W: bloque rectangular afilado con inversion binaria instantanea */
+  :global([data-style='bw']) .neu-button {
+    border: var(--control-border);
+    border-radius: var(--radius-control);
+    background-color: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    transition: none;
+  }
+  :global([data-style='bw']) .neu-button::before,
+  :global([data-style='bw']) .neu-button::after {
+    display: none;
+  }
+  :global([data-style='bw']) .neu-button:hover:not(:disabled),
+  :global([data-style='bw']) .neu-button:active:not(:disabled) {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+  :global([data-style='bw']) .variant-accent {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+  :global([data-style='bw']) .variant-accent:hover:not(:disabled),
+  :global([data-style='bw']) .variant-accent:active:not(:disabled) {
+    background-color: transparent;
+    color: var(--text-primary);
+    border-color: var(--text-primary);
+  }
+  :global([data-style='bw']) .variant-ghost {
+    border-color: transparent;
+  }
+  :global([data-style='bw']) .neu-button:disabled {
+    background-color: transparent;
+    color: var(--text-muted);
+    border-style: dashed;
+    opacity: 1;
+  }
+  :global([data-style='bw']) .neu-button:focus-visible {
+    box-shadow: var(--glow-active);
+  }
 </style>

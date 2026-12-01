@@ -96,6 +96,7 @@
   --shadow-hard: var(--shadow-dark);
   --border-retro: 1px solid transparent;
   --control-border: 1px solid transparent;
+  --outline-stroke-width: 0px;
   --retro-cream: #f7ece6;
   --retro-champagne: #caa07d;
   --retro-amber: #f0b45a;
@@ -225,12 +226,91 @@
   --control-border: 2px solid var(--border-contrast);
 }
 
+/* 5. Editorial Brutalista Monocromo (data-style='bw') - Oscuro (defecto) */
+[data-style='bw'],
+[data-style='bw'][data-theme='dark'] {
+  --surface: #080808;
+  --surface-elevated: #111111;
+  --surface-contrast: #ffffff;
+  --text-on-contrast: #080808;
+  --surface-row-hover: #161616;
+  --surface-row-active: #1f1f1f;
+  --surface-overlay: rgba(8, 8, 8, 0.88);
+  --text-primary: #ffffff;
+  --text-secondary: #b8b8b8;
+  --text-muted: #8a8a8a;
+  --brand-magenta: #ffffff;
+  --brand-magenta-glow: rgba(255, 255, 255, 0.34);
+  --brand-magenta-subtle: rgba(255, 255, 255, 0.12);
+  --brand-magenta-ink: #0a0a0a;
+  --brand-magenta-soft: #ffffff;
+  --text-accent: var(--brand-magenta-soft);
+  --divider: rgba(255, 255, 255, 0.22);
+  --border-contrast: #ffffff;
+  --shadow-hard: #ffffff;
+  --shadow-light: #111111;
+  --shadow-dark: #000000;
+  --status-danger: #ffffff;
+  --status-warning: #d4d4d4;
+  --border-retro: 1px solid var(--divider);
+  --control-border: 1px solid var(--divider);
+
+  --neu-raised: 0 0 0 1px var(--divider);
+  --neu-raised-sm: 0 0 0 1px var(--divider);
+  --neu-inset: inset 0 0 0 1px var(--text-secondary);
+  --glow-active: 0 0 0 2px var(--brand-magenta);
+
+  --radius-sm: 0px;
+  --radius-control: 2px;
+  --radius-panel: 0px;
+  --radius-round: 50%;
+  --font-sans: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Space Grotesk', var(--font-sans);
+  --outline-stroke-width: 1.15px;
+}
+
+/* B&W - Claro */
+[data-style='bw'][data-theme='light'] {
+  --surface: #f5f5f5;
+  --surface-elevated: #eaeaea;
+  --surface-contrast: #0a0a0a;
+  --text-on-contrast: #f5f5f5;
+  --surface-row-hover: #e4e4e4;
+  --surface-row-active: #dadada;
+  --surface-overlay: rgba(10, 10, 10, 0.62);
+  --text-primary: #0a0a0a;
+  --text-secondary: #474747;
+  --text-muted: #636363;
+  --brand-magenta: #0a0a0a;
+  --brand-magenta-glow: rgba(10, 10, 10, 0.24);
+  --brand-magenta-subtle: rgba(10, 10, 10, 0.08);
+  --brand-magenta-ink: #0a0a0a;
+  --brand-magenta-soft: #0a0a0a;
+  --text-accent: var(--brand-magenta-ink);
+  --divider: rgba(10, 10, 10, 0.22);
+  --border-contrast: #0a0a0a;
+  --shadow-hard: #0a0a0a;
+  --shadow-light: #ffffff;
+  --shadow-dark: #cfcfcf;
+  --status-danger: #0a0a0a;
+  --status-warning: #2e2e2e;
+}
+
+/* B&W - contraste reforzado */
+[data-style='bw'][data-contrast='high'] {
+  --divider: var(--border-contrast);
+  --border-retro: 2px solid var(--border-contrast);
+  --control-border: 2px solid var(--border-contrast);
+  --outline-stroke-width: 0px;
+}
+
 /* 1. Movimiento reducido */
 @media (prefers-reduced-motion: reduce) {
   :root,
   [data-theme='dark'],
   [data-theme='light'],
-  [data-style='retro-jp'] {
+  [data-style='retro-jp'],
+  [data-style='bw'] {
     --dur-press: 0ms;
     --dur-fast: 0ms;
     --dur-normal: 0ms;
@@ -263,4 +343,13 @@ body {
   font-family: var(--font-display);
   font-weight: var(--fw-regular);
   letter-spacing: 0.02em;
+}
+
+[data-style='bw'] h1,
+[data-style='bw'] h2,
+[data-style='bw'] h3 {
+  font-family: var(--font-display);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.03em;
+  text-transform: uppercase;
 }

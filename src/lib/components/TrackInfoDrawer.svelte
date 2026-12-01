@@ -1425,4 +1425,209 @@
     border: 1.5px solid var(--status-danger);
     border-radius: var(--radius-sm);
   }
+
+  /* B&W: drawer editorial 0px con borde 1px, chips invertidos y campos wireframe */
+  :global([data-style='bw']) .track-info-overlay {
+    background-color: var(--surface-overlay);
+    backdrop-filter: none;
+  }
+
+  :global([data-style='bw']) .track-info-panel {
+    background-color: var(--surface-elevated);
+    border-left: 1px solid var(--border-contrast);
+    border-radius: var(--radius-panel);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .drawer-header {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .header-title-box {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .drawer-title {
+    font-family: var(--font-display);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: -0.02em;
+  }
+
+  :global([data-style='bw']) .drawer-footer {
+    background-color: var(--surface);
+    border-top: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .section-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.08em;
+    padding-bottom: var(--space-1);
+    border-bottom: 1px solid var(--divider);
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .cover-dropzone {
+    background-color: var(--surface);
+    border: 1px dashed var(--divider);
+    border-radius: var(--radius-panel);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .cover-dropzone.is-dragging {
+    border-style: solid;
+    border-color: var(--border-contrast);
+    background-color: var(--surface-row-active);
+  }
+
+  :global([data-style='bw']) .cover-thumb-frame {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-elevated);
+  }
+
+  :global([data-style='bw']) .cover-placeholder {
+    color: var(--text-muted);
+  }
+
+  :global([data-style='bw']) .neu-picker-trigger {
+    border-radius: var(--radius-control);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface-elevated);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .neu-picker-trigger:hover {
+    transform: none;
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .cover-modified-badge {
+    display: inline-block;
+    width: fit-content;
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  :global([data-style='bw']) .neu-input,
+  :global([data-style='bw']) .neu-textarea {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-sm);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .neu-input:focus,
+  :global([data-style='bw']) .neu-input:focus-visible,
+  :global([data-style='bw']) .neu-textarea:focus,
+  :global([data-style='bw']) .neu-textarea:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .neu-select {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-control);
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+  }
+
+  :global([data-style='bw']) .neu-select:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .tag-chip {
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+    border: 1px solid var(--surface-contrast);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    font-family: var(--font-mono);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  :global([data-style='bw']) .remove-tag-btn {
+    color: var(--text-on-contrast);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .remove-tag-btn:hover {
+    background-color: var(--surface);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .remove-tag-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .link-entry-card {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='bw']) .platform-chip {
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 7px;
+  }
+
+  :global([data-style='bw']) .write-file-section {
+    border-top: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .neu-checkbox:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .drive-sync-warning {
+    background-color: var(--surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-contrast);
+    border-left-width: 3px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    line-height: 1.5;
+  }
+
+  :global([data-style='bw']) .error-text,
+  :global([data-style='bw']) .field-error-msg {
+    color: var(--status-danger);
+    font-family: var(--font-mono);
+  }
+
+  :global([data-style='bw']) .save-error-banner {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border: 1px solid var(--surface-contrast);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+  }
 </style>

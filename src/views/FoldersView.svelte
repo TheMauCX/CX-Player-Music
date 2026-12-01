@@ -525,4 +525,162 @@
     border: var(--border-retro);
     background-color: var(--surface-elevated);
   }
+
+  /* B&W: rejilla editorial 1px, filas SIEMPRE planas (--neu-flat) y contadores mono */
+  :global([data-style='bw']) .folders-header {
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .view-title {
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.1;
+    -webkit-text-stroke: var(--outline-stroke-width, 1.15px) var(--text-primary);
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .view-title {
+    -webkit-text-stroke: 0px transparent;
+    -webkit-text-fill-color: var(--text-primary);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .count-badge {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .neu-search-input {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface-elevated);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+  }
+
+  :global([data-style='bw']) .neu-search-input:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .clear-search-btn {
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .clear-search-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .clear-search-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .folders-list {
+    gap: 0;
+    border-top: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .folder-card {
+    box-shadow: var(--neu-flat);
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid var(--divider);
+    border-left: 3px solid transparent;
+    border-radius: var(--radius-sm);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .folder-card:hover {
+    transform: none;
+    background-color: var(--surface-row-hover);
+    border-left-color: var(--surface-contrast);
+    box-shadow: var(--neu-flat);
+  }
+
+  :global([data-style='bw']) .folder-card:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .folder-icon-frame {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface-elevated);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .folder-icon-frame.is-drive {
+    border-color: var(--border-contrast);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .kind-badge {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--divider);
+    background-color: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 10px;
+  }
+
+  :global([data-style='bw']) .kind-badge.is-drive {
+    background-color: var(--surface-contrast);
+    border-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .track-count-badge {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--divider);
+    background-color: var(--surface-elevated);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :global([data-style='bw']) .play-folder-btn {
+    box-shadow: none;
+    border: 1px solid var(--surface-contrast);
+    border-radius: var(--radius-control);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .play-folder-btn:hover {
+    background-color: var(--surface);
+    border-color: var(--border-contrast);
+    color: var(--text-primary);
+    transform: none;
+  }
+
+  :global([data-style='bw']) .play-folder-btn:active {
+    transform: none;
+  }
+
+  :global([data-style='bw']) .play-folder-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .empty-icon-ring {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-elevated);
+    color: var(--text-primary);
+  }
 </style>

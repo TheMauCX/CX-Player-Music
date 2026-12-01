@@ -14,6 +14,8 @@ import {
 } from '../ipc';
 import type { BackupRestoreResult, Settings, ThemeMode, UiStyle, VisualizerMode } from '../ipc';
 
+const UI_STYLE_CYCLE: readonly UiStyle[] = ['neumorphic', 'retro-jp', 'bw'];
+
 export class SettingsStore {
   settings = $state<Settings>({ ...DEFAULT_SETTINGS });
 
@@ -56,8 +58,24 @@ export class SettingsStore {
     return this.settings.miniPlayerAlwaysOnTop ?? true;
   }
 
+  get current(): Settings {
+    return this.settings;
+  }
+
   get autoCheckUpdates(): boolean {
     return this.settings.autoCheckUpdates ?? true;
+  }
+
+  get catalogUrl(): string | null {
+    return this.settings.catalogUrl ?? null;
+  }
+
+  get catalogAutoSync(): boolean {
+    return this.settings.catalogAutoSync ?? true;
+  }
+
+  get catalogDestDir(): string | null {
+    return this.settings.catalogDestDir ?? null;
   }
 
   async init(): Promise<void> {
@@ -70,7 +88,14 @@ export class SettingsStore {
 
   async load(): Promise<void> {
     const s = await settingsGet();
-    this.settings = { ...s, uiStyle: s.uiStyle ?? 'neumorphic' };
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...s,
+      uiStyle: s.uiStyle ?? 'neumorphic',
+      catalogUrl: s.catalogUrl ?? null,
+      catalogAutoSync: s.catalogAutoSync ?? true,
+      catalogDestDir: s.catalogDestDir ?? null,
+    };
     this.applyThemeToDOM();
   }
 
@@ -80,7 +105,14 @@ export class SettingsStore {
       ...partial,
     };
     const saved = await settingsSet(next);
-    this.settings = { ...saved, uiStyle: saved.uiStyle ?? 'neumorphic' };
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...saved,
+      uiStyle: saved.uiStyle ?? 'neumorphic',
+      catalogUrl: saved.catalogUrl ?? null,
+      catalogAutoSync: saved.catalogAutoSync ?? true,
+      catalogDestDir: saved.catalogDestDir ?? null,
+    };
     this.applyThemeToDOM();
   }
 
@@ -89,7 +121,8 @@ export class SettingsStore {
   }
 
   async toggleUiStyle(): Promise<void> {
-    const nextStyle: UiStyle = this.uiStyle === 'neumorphic' ? 'retro-jp' : 'neumorphic';
+    const idx = UI_STYLE_CYCLE.indexOf(this.uiStyle);
+    const nextStyle: UiStyle = UI_STYLE_CYCLE[(idx + 1) % UI_STYLE_CYCLE.length];
     await this.setUiStyle(nextStyle);
   }
 
@@ -120,6 +153,20 @@ export class SettingsStore {
 
   async setAutoCheckUpdates(enabled: boolean): Promise<void> {
     await this.update({ autoCheckUpdates: enabled });
+  }
+
+  async setCatalogUrl(catalogUrl: string | null): Promise<void> {
+    const trimmed = catalogUrl?.trim() ?? '';
+    await this.update({ catalogUrl: trimmed.length > 0 ? trimmed : null });
+  }
+
+  async setCatalogAutoSync(catalogAutoSync: boolean): Promise<void> {
+    await this.update({ catalogAutoSync });
+  }
+
+  async setCatalogDestDir(catalogDestDir: string | null): Promise<void> {
+    const trimmed = catalogDestDir?.trim() ?? '';
+    await this.update({ catalogDestDir: trimmed.length > 0 ? trimmed : null });
   }
 
   async setAutoBackupDrive(autoBackupDrive: boolean, backupPath?: string | null): Promise<void> {

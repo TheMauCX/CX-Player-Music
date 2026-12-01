@@ -391,4 +391,50 @@
       transition: none;
     }
   }
+
+  /* B&W: cabecera editorial con filete 1px y etiquetas mono */
+  :global([data-style='bw']) .update-banner {
+    background-color: var(--surface-elevated);
+    border-bottom: 1px solid var(--text-primary);
+    animation: none;
+  }
+  :global([data-style='bw']) .update-icon-badge {
+    border-radius: 0;
+    box-shadow: none;
+    border: 1px solid var(--text-primary);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+  :global([data-style='bw']) .update-icon-badge.is-error {
+    background-color: transparent;
+    border-style: dashed;
+    color: var(--status-danger);
+  }
+  :global([data-style='bw']) .update-title,
+  :global([data-style='bw']) .update-stage {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+  :global([data-style='bw']) .update-percent {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 1px 8px;
+    border-radius: 0;
+  }
+  :global([data-style='bw']) .update-progress-track {
+    height: 4px;
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: transparent;
+    border-radius: 0;
+  }
+  :global([data-style='bw']) .update-progress-fill {
+    background-color: var(--brand-magenta);
+    border-radius: 0;
+    transition: none;
+  }
+  :global([data-style='bw'][data-contrast='high']) .update-banner {
+    border-bottom: 2px solid var(--border-contrast);
+  }
 </style>

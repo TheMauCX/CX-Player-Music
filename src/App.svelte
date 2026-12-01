@@ -31,6 +31,7 @@
 
   import TopBar from './lib/components/TopBar.svelte';
   import UpdateBanner from './lib/components/UpdateBanner.svelte';
+  import CatalogBanner from './lib/components/CatalogBanner.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import QueueDrawer from './lib/components/QueueDrawer.svelte';
@@ -192,6 +193,7 @@
 
     let disposed = false;
     let updateCheckTimer: ReturnType<typeof setTimeout> | null = null;
+    let catalogCheckTimer: ReturnType<typeof setTimeout> | null = null;
     let unlistenDrop: (() => void) | undefined;
     let unlistenCli: (() => void) | undefined;
     let unlistenMini: (() => void) | undefined;
@@ -262,6 +264,28 @@
         });
     }, 2500);
 
+    // Comprobación silenciosa del catálogo oficial tras ~1.8s (y auto-sync si está activo)
+    catalogCheckTimer = setTimeout(() => {
+      void settingsInitPromise
+        .then(async () => {
+          if (disposed) return;
+          const check = await libraryStore.checkCatalog(settingsStore.current.catalogUrl ?? null, {
+            silent: true,
+          });
+          if (disposed || !check) return;
+          const pendingCount = check.newOrUpdatedTracks;
+          if (settingsStore.current.catalogAutoSync !== false && pendingCount > 0) {
+            await libraryStore.syncCatalog({
+              urlOverride: settingsStore.current.catalogUrl ?? null,
+              destDirOverride: settingsStore.current.catalogDestDir ?? null,
+            });
+          }
+        })
+        .catch(() => {
+          // Silencioso si no hay conexión o falla el catálogo al iniciar
+        });
+    }, 1800);
+
     return () => {
       disposed = true;
       libraryStore.destroy();
@@ -269,6 +293,7 @@
       queueStore.destroy();
       if (noticeTimer) clearTimeout(noticeTimer);
       if (updateCheckTimer) clearTimeout(updateCheckTimer);
+      if (catalogCheckTimer) clearTimeout(catalogCheckTimer);
       if (unlistenDrop) unlistenDrop();
       if (unlistenCli) unlistenCli();
       if (unlistenMini) unlistenMini();
@@ -474,6 +499,8 @@
   $effect(() => {
     void libraryStore.scanProgress?.phase;
     void libraryStore.pack?.phase;
+    void libraryStore.catalogProgress?.phase;
+    void libraryStore.catalogSyncState;
     void loadTracks();
     void loadCounts();
   });
@@ -817,13 +844,18 @@
         onToggleFavorite={handleToggleFavorite}
         onToggleQueue={() => (isQueueOpen = !isQueueOpen)}
         onEditTrack={handleEditTrack}
+        onToggleVisualizer={() =>
+          void settingsStore.setVisualizerMode(
+            settingsStore.visualizerMode === 'bars' ? 'smile_curve' : 'bars',
+          )}
+        onOpenSettings={() => handleNavigate('settings')}
         onClose={() => handleNavigate('library')}
       />
     </div>
   {:else}
     <!-- Layout Principal de CX Player (§4.6) -->
     <div class="app-shell">
-      <!-- Barra superior: Logo, buscador inset (debounce 120ms), switches, ajustes -->
+      <!-- Barra superior: Logo, buscador inset (debounce 120ms), switches -->
       <TopBar {searchQuery} {activeView} onSearch={handleSearch} onNavigate={handleNavigate} />
 
       <!-- Banner discreto de actualización disponible (solo vista principal, nunca en mini-player) -->
@@ -835,6 +867,9 @@
         onInstall={handleInstallUpdate}
         onDismiss={() => (updateDismissed = true)}
       />
+
+      <!-- Banner discreto de catálogo remoto sincronizable (WP37) -->
+      <CatalogBanner />
 
       <!-- Centro: Sidebar + Contenido activo (Biblioteca o Ajustes) -->
       <div class="app-body">
@@ -1208,6 +1243,42 @@
 
   :global([data-style='retro-jp'][data-contrast='high']) .collection-filter-bar,
   :global([data-style='retro-jp'][data-contrast='high']) .showcase-nav-bar {
+    border-bottom: 2px solid var(--border-contrast);
+  }
+
+  /* B&W: ajustes de shell wireframe 1px y cabeceras editoriales */
+  :global([data-style='bw']) .collection-filter-bar {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .collection-filter-tag {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border: 1px solid var(--surface-contrast);
+    border-radius: var(--radius-sm);
+    padding: 3px 10px;
+  }
+
+  :global([data-style='bw']) .showcase-nav-bar {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .showcase-notice {
+    font-family: var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .collection-filter-bar,
+  :global([data-style='bw'][data-contrast='high']) .showcase-nav-bar {
     border-bottom: 2px solid var(--border-contrast);
   }
 </style>

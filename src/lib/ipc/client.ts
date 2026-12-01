@@ -18,6 +18,8 @@ import {
   type ArtistSummary,
   type AudioDeviceInfo,
   type BackupRestoreResult,
+  type CatalogCheckResult,
+  type CatalogSyncProgressEvent,
   type FolderNode,
   type LibraryScanEvent,
   type LinkPlatform,
@@ -39,6 +41,7 @@ import {
   type TrackPatch,
   type TracksQueryParams,
   type TracksQueryResult,
+  type UiStyle,
   type UpdateInfo,
   type UpdateProgressEvent,
 } from './types';
@@ -127,6 +130,19 @@ const DEFAULT_MOCK_UPDATE_INFO: UpdateInfo = {
   date: null,
 };
 let mockUpdateInfo: UpdateInfo = { ...DEFAULT_MOCK_UPDATE_INFO };
+
+const DEFAULT_MOCK_CATALOG_CHECK: CatalogCheckResult = {
+  manifestName: "CX's Originals — MauCX",
+  updatedAt: 1733000000,
+  totalTracks: 12,
+  newOrUpdatedTracks: 0,
+  pendingBytes: 0,
+  pendingKeys: [],
+  upToDate: true,
+};
+let mockCatalogCheckResult: CatalogCheckResult = { ...DEFAULT_MOCK_CATALOG_CHECK, pendingKeys: [] };
+let mockCatalogCheckError: string | null = null;
+let mockCatalogSyncError: string | null = null;
 
 const mockQueue: QueueState = {
   trackIds: MOCK_TRACKS.slice(0, 10).map((t) => t.id),
@@ -1105,12 +1121,19 @@ export async function appInstallUpdate(): Promise<void> {
 // Ajustes (settings)
 // ---------------------------------------------------------------------------
 
+function normalizeUiStyle(style: UiStyle | undefined): UiStyle {
+  if (style === 'neumorphic' || style === 'retro-jp' || style === 'bw') {
+    return style;
+  }
+  return 'neumorphic';
+}
+
 export async function settingsGet(): Promise<Settings> {
   if (!isTauri()) {
     return {
       ...DEFAULT_SETTINGS,
       ...mockSettings,
-      uiStyle: mockSettings.uiStyle ?? 'neumorphic',
+      uiStyle: normalizeUiStyle(mockSettings.uiStyle),
     };
   }
   return invoke<Settings>('settings_get');
@@ -1121,7 +1144,7 @@ export async function settingsSet(settings: Settings): Promise<Settings> {
     mockSettings = {
       ...DEFAULT_SETTINGS,
       ...settings,
-      uiStyle: settings.uiStyle ?? 'neumorphic',
+      uiStyle: normalizeUiStyle(settings.uiStyle),
     };
     return { ...mockSettings };
   }
@@ -1224,4 +1247,166 @@ export async function listenUpdateProgress(
     return mockBus.on<UpdateProgressEvent>(IPC_EVENTS.UPDATE_PROGRESS, cb);
   }
   return listen<UpdateProgressEvent>(IPC_EVENTS.UPDATE_PROGRESS, (e) => cb(e.payload));
+}
+
+// ---------------------------------------------------------------------------
+// Catálogo remoto sincronizable (WP36 / WP37)
+// ---------------------------------------------------------------------------
+
+export interface CatalogSyncOptions {
+  urlOverride?: string | null;
+  destDirOverride?: string | null;
+}
+
+/** Configura el resultado mock de `catalogCheck()` para pruebas y modo navegador. */
+export function setMockCatalogCheckResult(result: CatalogCheckResult | null): void {
+  mockCatalogCheckResult = result
+    ? { ...result, pendingKeys: [...result.pendingKeys] }
+    : { ...DEFAULT_MOCK_CATALOG_CHECK, pendingKeys: [] };
+}
+
+/** Configura errores simulados para `catalogCheck()` / `catalogSync()` en modo mock. */
+export function setMockCatalogErrors(opts: {
+  checkError?: string | null;
+  syncError?: string | null;
+}): void {
+  if (opts.checkError !== undefined) mockCatalogCheckError = opts.checkError;
+  if (opts.syncError !== undefined) mockCatalogSyncError = opts.syncError;
+}
+
+/** Restablece el estado mock del catálogo remoto. */
+export function resetMockCatalog(): void {
+  mockCatalogCheckResult = { ...DEFAULT_MOCK_CATALOG_CHECK, pendingKeys: [] };
+  mockCatalogCheckError = null;
+  mockCatalogSyncError = null;
+}
+
+export async function catalogCheck(urlOverride?: string | null): Promise<CatalogCheckResult> {
+  if (!isTauri()) {
+    if (mockCatalogCheckError) {
+      throw new Error(mockCatalogCheckError);
+    }
+    return {
+      ...mockCatalogCheckResult,
+      pendingKeys: [...mockCatalogCheckResult.pendingKeys],
+    };
+  }
+  return invoke<CatalogCheckResult>('catalog_check', {
+    url: urlOverride ?? null,
+  });
+}
+
+export async function catalogSync(options?: CatalogSyncOptions): Promise<void> {
+  if (!isTauri()) {
+    if (mockCatalogSyncError) {
+      mockBus.emit<CatalogSyncProgressEvent>(IPC_EVENTS.CATALOG_SYNC, {
+        phase: 'error',
+        doneFiles: 0,
+        totalFiles: mockCatalogCheckResult.newOrUpdatedTracks,
+        downloadedBytes: 0,
+        totalBytes: mockCatalogCheckResult.pendingBytes,
+        currentFile: null,
+        addedTracks: 0,
+        message: mockCatalogSyncError,
+      });
+      throw new Error(mockCatalogSyncError);
+    }
+
+    const keys =
+      mockCatalogCheckResult.pendingKeys.length > 0
+        ? [...mockCatalogCheckResult.pendingKeys]
+        : Array.from(
+            { length: mockCatalogCheckResult.newOrUpdatedTracks },
+            (_, idx) => `Originals/track-${idx + 1}.m4a`,
+          );
+    const totalFiles = keys.length;
+    const totalBytes =
+      mockCatalogCheckResult.pendingBytes > 0
+        ? mockCatalogCheckResult.pendingBytes
+        : totalFiles * 4_200_000;
+
+    mockBus.emit<CatalogSyncProgressEvent>(IPC_EVENTS.CATALOG_SYNC, {
+      phase: 'checking',
+      doneFiles: 0,
+      totalFiles,
+      downloadedBytes: 0,
+      totalBytes,
+      currentFile: null,
+      addedTracks: 0,
+      message: null,
+    });
+
+    if (totalFiles > 0) {
+      const perFileBytes = Math.floor(totalBytes / totalFiles);
+      for (let i = 0; i < totalFiles; i++) {
+        const downloadedBytes = i + 1 === totalFiles ? totalBytes : perFileBytes * (i + 1);
+        mockBus.emit<CatalogSyncProgressEvent>(IPC_EVENTS.CATALOG_SYNC, {
+          phase: 'downloading',
+          doneFiles: i + 1,
+          totalFiles,
+          downloadedBytes,
+          totalBytes,
+          currentFile: keys[i],
+          addedTracks: i,
+          message: null,
+        });
+      }
+
+      mockBus.emit<CatalogSyncProgressEvent>(IPC_EVENTS.CATALOG_SYNC, {
+        phase: 'applying',
+        doneFiles: totalFiles,
+        totalFiles,
+        downloadedBytes: totalBytes,
+        totalBytes,
+        currentFile: null,
+        addedTracks: totalFiles,
+        message: 'Indexando pistas en la biblioteca…',
+      });
+
+      const destPath =
+        options?.destDirOverride?.trim() || 'C:\\Users\\MauCX\\AppData\\Local\\CXPlayer\\catalog';
+      if (!mockRoots.some((r) => r.path === destPath)) {
+        mockRoots.push({
+          id: Date.now(),
+          path: destPath,
+          kind: 'local',
+          addedAt: Math.floor(Date.now() / 1000),
+        });
+      }
+    }
+
+    mockCatalogCheckResult = {
+      ...mockCatalogCheckResult,
+      newOrUpdatedTracks: 0,
+      pendingBytes: 0,
+      pendingKeys: [],
+      upToDate: true,
+    };
+
+    mockBus.emit<CatalogSyncProgressEvent>(IPC_EVENTS.CATALOG_SYNC, {
+      phase: 'done',
+      doneFiles: totalFiles,
+      totalFiles,
+      downloadedBytes: totalBytes,
+      totalBytes,
+      currentFile: null,
+      addedTracks: totalFiles,
+      message: totalFiles > 0 ? `${totalFiles} pistas sincronizadas` : 'Catálogo al día',
+    });
+    return;
+  }
+
+  return invoke<void>('catalog_sync', {
+    url: options?.urlOverride ?? null,
+    destDir: options?.destDirOverride ?? null,
+  });
+}
+
+export async function onCatalogSync(
+  cb: (event: CatalogSyncProgressEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) {
+    return mockBus.on<CatalogSyncProgressEvent>(IPC_EVENTS.CATALOG_SYNC, cb);
+  }
+  return listen<CatalogSyncProgressEvent>(IPC_EVENTS.CATALOG_SYNC, (e) => cb(e.payload));
 }

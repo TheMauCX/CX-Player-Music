@@ -150,7 +150,7 @@
     {
       type: 'command',
       id: 'settings:toggle-ui-style',
-      label: 'Alternar Estilo Visual (Neumorfismo CX / Retro JP)',
+      label: 'Alternar Estilo Visual (Neumorfismo / Retro JP / B&W)',
       category: 'Ajustes',
       icon: 'sliders',
       action: () => onAction('settings:toggle-ui-style'),

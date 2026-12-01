@@ -589,4 +589,193 @@
     border: var(--border-retro);
     background-color: var(--surface-elevated);
   }
+
+  /* B&W: tarjetas wireframe 0px con borde 1px e inversión binaria en hover */
+  :global([data-style='bw']) .albums-header {
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .view-title {
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.1;
+    -webkit-text-stroke: var(--outline-stroke-width, 1.15px) var(--text-primary);
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .view-title {
+    -webkit-text-stroke: 0px transparent;
+    -webkit-text-fill-color: var(--text-primary);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .count-badge {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .neu-search-input {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface-elevated);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+  }
+
+  :global([data-style='bw']) .neu-search-input:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .clear-search-btn {
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .clear-search-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .clear-search-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .album-card {
+    background-color: var(--surface-elevated);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-panel);
+    box-shadow: none;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .album-card:hover {
+    transform: none;
+    background-color: var(--surface-contrast);
+    border-color: var(--surface-contrast);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .album-card:hover .album-name {
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .album-card:hover .album-artist {
+    color: var(--text-on-contrast);
+    opacity: 0.85;
+  }
+
+  :global([data-style='bw']) .album-card:hover .album-meta-row {
+    color: var(--text-on-contrast);
+    opacity: 0.78;
+  }
+
+  :global([data-style='bw']) .album-card:hover .album-info {
+    border-top-color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .album-card:hover .album-year {
+    background-color: transparent;
+    border-color: var(--text-on-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .album-card:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .album-cover-frame {
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+  }
+
+  :global([data-style='bw']) .cover-edit-btn {
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+    border: 1px solid var(--border-contrast);
+    background-color: var(--surface);
+    color: var(--text-primary);
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+
+  :global([data-style='bw']) .cover-edit-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .cover-edit-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .floating-play-btn {
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+    border: 1px solid var(--surface);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    transform: none;
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+
+  :global([data-style='bw']) .album-card:hover .floating-play-btn,
+  :global([data-style='bw']) .album-card:focus-within .floating-play-btn {
+    opacity: 1;
+    transform: none;
+  }
+
+  :global([data-style='bw']) .floating-play-btn:hover {
+    background-color: var(--surface);
+    color: var(--text-primary);
+    border-color: var(--border-contrast);
+    transform: none;
+  }
+
+  :global([data-style='bw']) .floating-play-btn:active {
+    transform: none;
+  }
+
+  :global([data-style='bw']) .floating-play-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .album-info {
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .album-meta-row {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+  }
+
+  :global([data-style='bw']) .album-year {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    padding: 0 5px;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .empty-icon-ring {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-elevated);
+    color: var(--text-primary);
+  }
 </style>

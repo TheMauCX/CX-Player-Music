@@ -45,10 +45,11 @@ describe('WP30: Auto-Updater IPC, Store y UI', () => {
     it('Declara IPC_EVENTS.UPDATE_PROGRESS y devuelve estado sin actualización por defecto', async () => {
       expect(IPC_EVENTS.UPDATE_PROGRESS).toBe('app://update-progress');
 
+      const pkg = JSON.parse(readWorkspaceFile('package.json')) as { version: string };
       const info = await appCheckUpdate();
       expect(info).toEqual({
         available: false,
-        currentVersion: '1.0.1',
+        currentVersion: pkg.version,
         version: null,
         body: null,
         date: null,

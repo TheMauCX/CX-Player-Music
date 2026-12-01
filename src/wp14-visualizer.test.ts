@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error fs is provided by node runtime in vitest
+import * as fs from 'node:fs';
+// @ts-expect-error path is provided by node runtime in vitest
+import * as path from 'node:path';
+import { render } from 'svelte/server';
 
-import {
+declare const process: { cwd: () => string };
+
+import VisualizerCanvas, {
   normalizeBands64,
   readVisualizerThemeColors,
   shouldEnableVisualizer,
@@ -95,5 +102,50 @@ describe('WP14: Visualizador espectral FFT 64 bandas y control de consumo', () =
     releaseKick();
     expect(getActiveVizConsumersCount()).toBe(0);
     expect(getMockVizEnabled()).toBe(false);
+  });
+
+  it('VisualizerCanvas renders interactive button when ontoggle prop is provided', () => {
+    const withToggle = render(VisualizerCanvas, {
+      props: {
+        mode: 'bars',
+        isPlaying: true,
+        ontoggle: () => {},
+      },
+    });
+    expect(withToggle.body).toContain('<button');
+    expect(withToggle.body).toContain('type="button"');
+    expect(withToggle.body).toContain('visualizer-canvas-wrap');
+    expect(withToggle.body).toContain('is-interactive');
+    expect(withToggle.body).toContain('aria-label="Alternar tipo de visualizador espectral"');
+    expect(withToggle.body).toContain('title="Clic para cambiar tipo de visualizador"');
+    expect(withToggle.body).toContain('data-mode="bars"');
+
+    const withoutToggle = render(VisualizerCanvas, {
+      props: {
+        mode: 'smile_curve',
+        isPlaying: false,
+      },
+    });
+    expect(withoutToggle.body).not.toContain('<button');
+    expect(withoutToggle.body).toContain('<div');
+    expect(withoutToggle.body).toContain('aria-hidden="true"');
+    expect(withoutToggle.body).toContain('data-mode="smile_curve"');
+
+    const whenOff = render(VisualizerCanvas, {
+      props: {
+        mode: 'off',
+        ontoggle: () => {},
+      },
+    });
+    expect(whenOff.body).not.toContain('<canvas');
+
+    const vizSource = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/lib/components/VisualizerCanvas.svelte'),
+      'utf-8',
+    );
+    expect(vizSource).toContain('ontoggle?: () => void;');
+    expect(vizSource).toContain('onclick={ontoggle}');
+    expect(vizSource).toContain('cursor: pointer;');
+    expect(vizSource).toContain('box-shadow: var(--glow-active);');
   });
 });

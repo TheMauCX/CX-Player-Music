@@ -176,4 +176,32 @@
   :global([data-style='retro-jp']) .neu-icon-button:focus-visible {
     box-shadow: var(--glow-active);
   }
+
+  /* B&W: marco wireframe cuadrado con inversion binaria */
+  :global([data-style='bw']) .neu-icon-button {
+    border: var(--control-border);
+    border-radius: var(--radius-control);
+    background-color: transparent;
+    color: var(--text-primary);
+    transition: none;
+  }
+  :global([data-style='bw']) .neu-icon-button::before,
+  :global([data-style='bw']) .neu-icon-button::after {
+    display: none;
+  }
+  :global([data-style='bw']) .neu-icon-button:hover:not(:disabled),
+  :global([data-style='bw']) .neu-icon-button:active:not(:disabled),
+  :global([data-style='bw']) .neu-icon-button.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+  :global([data-style='bw']) .neu-icon-button:disabled {
+    color: var(--text-muted);
+    border-style: dashed;
+    opacity: 1;
+  }
+  :global([data-style='bw']) .neu-icon-button:focus-visible {
+    box-shadow: var(--glow-active);
+  }
 </style>

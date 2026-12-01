@@ -76,23 +76,27 @@ describe('WP25 — Arquitectura Multi-Estilo (UiStyle + ThemeMode)', () => {
     expect(freshStore.theme).toBe('light');
   });
 
-  it('alterna y persiste entre neumorphic y retro-jp', async () => {
+  it('cicla y persiste entre neumorphic, retro-jp y bw', async () => {
     expect(settingsStore.uiStyle).toBe('neumorphic');
 
-    await settingsStore.setUiStyle('retro-jp');
+    await settingsStore.toggleUiStyle();
     expect(settingsStore.uiStyle).toBe('retro-jp');
     expect((await settingsGet()).uiStyle).toBe('retro-jp');
+
+    await settingsStore.toggleUiStyle();
+    expect(settingsStore.uiStyle).toBe('bw');
+    expect((await settingsGet()).uiStyle).toBe('bw');
 
     await settingsStore.toggleUiStyle();
     expect(settingsStore.uiStyle).toBe('neumorphic');
     expect((await settingsGet()).uiStyle).toBe('neumorphic');
 
-    await settingsStore.toggleUiStyle();
-    expect(settingsStore.uiStyle).toBe('retro-jp');
-    expect((await settingsGet()).uiStyle).toBe('retro-jp');
+    await settingsStore.setUiStyle('bw');
+    expect(settingsStore.uiStyle).toBe('bw');
+    expect((await settingsGet()).uiStyle).toBe('bw');
   });
 
-  it('mantiene dark/light como eje independiente dentro de cada estilo', async () => {
+  it('mantiene dark/light como eje independiente dentro de cada estilo (neumorphic, retro-jp y bw)', async () => {
     // 1. Neumorphic: dark -> light
     await settingsStore.setUiStyle('neumorphic');
     await settingsStore.setTheme('dark');
@@ -117,7 +121,24 @@ describe('WP25 — Arquitectura Multi-Estilo (UiStyle + ThemeMode)', () => {
     expect(settingsStore.uiStyle).toBe('retro-jp');
     expect(settingsStore.theme).toBe('light');
 
-    // 4. Volver a Neumorphic conserva polaridad light y persiste ambos ejes
+    // 4. Cambiar a B&W conserva polaridad light y permite alternar dark/light
+    await settingsStore.setUiStyle('bw');
+    expect(settingsStore.uiStyle).toBe('bw');
+    expect(settingsStore.theme).toBe('light');
+
+    await settingsStore.setTheme('dark');
+    expect(settingsStore.uiStyle).toBe('bw');
+    expect(settingsStore.theme).toBe('dark');
+    expect((await settingsGet()).uiStyle).toBe('bw');
+    expect((await settingsGet()).theme).toBe('dark');
+
+    await settingsStore.toggleTheme();
+    expect(settingsStore.uiStyle).toBe('bw');
+    expect(settingsStore.theme).toBe('light');
+    expect((await settingsGet()).uiStyle).toBe('bw');
+    expect((await settingsGet()).theme).toBe('light');
+
+    // 5. Volver a Neumorphic conserva polaridad light y persiste ambos ejes
     await settingsStore.setUiStyle('neumorphic');
     const persisted = await settingsGet();
     expect(persisted.uiStyle).toBe('neumorphic');
@@ -143,14 +164,24 @@ describe('WP25 — Arquitectura Multi-Estilo (UiStyle + ThemeMode)', () => {
     expect(mockDoc.documentElement.getAttribute('data-style')).toBe('retro-jp');
     expect(mockDoc.documentElement.getAttribute('data-theme')).toBe('light');
 
-    // Alternar estilo -> Neumorphic Light
+    // Alternar estilo -> B&W Light
     await store.toggleUiStyle();
-    expect(mockDoc.documentElement.getAttribute('data-style')).toBe('neumorphic');
+    expect(mockDoc.documentElement.getAttribute('data-style')).toBe('bw');
     expect(mockDoc.documentElement.getAttribute('data-theme')).toBe('light');
 
-    // Alternar tema -> Neumorphic Dark
+    // Alternar tema -> B&W Dark
     await store.toggleTheme();
+    expect(mockDoc.documentElement.getAttribute('data-style')).toBe('bw');
+    expect(mockDoc.documentElement.getAttribute('data-theme')).toBe('dark');
+
+    // Alternar estilo -> Neumorphic Dark
+    await store.toggleUiStyle();
     expect(mockDoc.documentElement.getAttribute('data-style')).toBe('neumorphic');
     expect(mockDoc.documentElement.getAttribute('data-theme')).toBe('dark');
+
+    // Alternar tema -> Neumorphic Light
+    await store.toggleTheme();
+    expect(mockDoc.documentElement.getAttribute('data-style')).toBe('neumorphic');
+    expect(mockDoc.documentElement.getAttribute('data-theme')).toBe('light');
   });
 });

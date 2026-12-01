@@ -382,4 +382,69 @@
     background-color: var(--surface-elevated);
     border: 1px solid var(--divider);
   }
+
+  /* B&W: marco editorial 0px con borde 1px y tarjetas wireframe monocromas */
+  :global([data-style='bw']) .onboarding-overlay {
+    backdrop-filter: none;
+  }
+
+  :global([data-style='bw']) .onboarding-card {
+    background-color: var(--surface-elevated);
+    border: 1px solid var(--border-contrast);
+    box-shadow: none;
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='bw']) .icon-ring {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    box-shadow: none;
+    border: 1px solid var(--surface-contrast);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .onboarding-title {
+    font-family: var(--font-display);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: -0.02em;
+  }
+
+  :global([data-style='bw']) .onboarding-scan-wrap {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='bw']) .source-card {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-panel);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .source-icon {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-elevated);
+  }
+
+  :global([data-style='bw']) .local-icon,
+  :global([data-style='bw']) .drive-icon {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .source-title {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .source-desc code {
+    color: var(--text-primary);
+    background-color: var(--surface-elevated);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+  }
 </style>

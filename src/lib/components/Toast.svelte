@@ -273,4 +273,54 @@
   :global([data-style='retro-jp']) .close-button:focus-visible {
     box-shadow: var(--glow-active);
   }
+
+  /* B&W: ficha invertida 1px, etiquetas mono */
+  :global([data-style='bw']) .neu-toast-card {
+    box-shadow: none;
+    border: 1px solid var(--surface-contrast);
+    border-radius: var(--radius-panel);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    animation: none;
+  }
+  :global([data-style='bw']) .neu-toast-card .toast-message {
+    color: var(--text-on-contrast);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  :global([data-style='bw']) .neu-toast-card .close-button {
+    color: var(--text-on-contrast);
+    border-radius: 0;
+  }
+  :global([data-style='bw']) .neu-toast-card .progress-track {
+    background-color: transparent;
+    border-top: 1px solid var(--text-on-contrast);
+    height: 4px;
+  }
+  :global([data-style='bw']) .neu-toast-card .progress-fill {
+    background-color: var(--text-on-contrast);
+  }
+  :global([data-style='bw']) .undo-button {
+    box-shadow: none;
+    border: 1px solid var(--text-on-contrast);
+    border-radius: 0;
+    background-color: transparent;
+    color: var(--text-on-contrast);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    transition: none;
+  }
+  :global([data-style='bw']) .undo-button:hover,
+  :global([data-style='bw']) .undo-button:active {
+    background-color: var(--text-on-contrast);
+    color: var(--surface-contrast);
+    box-shadow: none;
+    transform: none;
+  }
+  :global([data-style='bw']) .undo-button:focus-visible,
+  :global([data-style='bw']) .close-button:focus-visible {
+    box-shadow: var(--glow-active);
+  }
 </style>

@@ -183,4 +183,47 @@
   :global([data-style='retro-jp'][data-contrast='high']) .theme-segment.is-active {
     border: 2px solid var(--brand-magenta);
   }
+
+  /* B&W: conmutador rectangular afilado 1px con inversión binaria sin relieve blando */
+  :global([data-style='bw']) .theme-switch-container {
+    background-color: var(--surface);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+  }
+
+  :global([data-style='bw']) .theme-segment {
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 5px var(--space-3);
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .theme-segment:hover:not(.is-active),
+  :global([data-style='bw']) .theme-segment.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .theme-segment:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .theme-switch-container {
+    border: 2px solid var(--border-contrast);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .theme-segment.is-active {
+    border: 2px solid var(--border-contrast);
+  }
 </style>

@@ -535,6 +535,54 @@ fn test_kv_and_settings() {
 }
 
 #[test]
+fn test_settings_ui_style_bw_persistence_and_serde() {
+    let db = Db::open_in_memory().unwrap();
+
+    // Serialización y deserialización directa de UiStyle::Bw -> "bw"
+    assert_eq!(serde_json::to_string(&UiStyle::Bw).unwrap(), r#""bw""#);
+    assert_eq!(
+        serde_json::from_str::<UiStyle>(r#""bw""#).unwrap(),
+        UiStyle::Bw
+    );
+
+    // Persistencia en SQLite (kv) con polaridad oscura y clara
+    for theme in [ThemeMode::Dark, ThemeMode::Light] {
+        let bw_settings = Settings {
+            ui_style: UiStyle::Bw,
+            theme,
+            ..Default::default()
+        };
+        db.write(|conn| repo_tracks::set_settings(conn, &bw_settings))
+            .unwrap();
+
+        let loaded = db.read(repo_tracks::get_settings).unwrap();
+        assert_eq!(loaded.ui_style, UiStyle::Bw);
+        assert_eq!(loaded.theme, theme);
+
+        let raw_json = db
+            .read(|conn| repo_tracks::kv_get(conn, "settings"))
+            .unwrap()
+            .expect("settings key must exist in kv");
+        assert!(raw_json.contains(r#""uiStyle":"bw""#));
+    }
+
+    // Deserialización explícita desde JSON externo
+    let bw_json = r#"{
+        "uiStyle": "bw",
+        "theme": "light",
+        "highContrast": true,
+        "closeToTray": true,
+        "maucxHalo": false,
+        "visualizerMode": "bars",
+        "rescanIntervalMinutes": 30
+    }"#;
+    let parsed: Settings = serde_json::from_str(bw_json).unwrap();
+    assert_eq!(parsed.ui_style, UiStyle::Bw);
+    assert_eq!(parsed.theme, ThemeMode::Light);
+    assert!(parsed.high_contrast);
+}
+
+#[test]
 fn test_settings_ui_style_legacy_json_fallback() {
     let db = Db::open_in_memory().unwrap();
     // JSON legado anterior a WP25 (sin el campo `uiStyle`)
@@ -603,6 +651,53 @@ fn test_settings_auto_check_updates_legacy_and_persistence() {
         .unwrap()
         .expect("settings key must exist in kv");
     assert!(raw_json.contains(r#""autoCheckUpdates":false"#));
+}
+
+#[test]
+fn test_settings_catalog_legacy_and_persistence() {
+    let db = Db::open_in_memory().unwrap();
+
+    // JSON anterior a WP36 (sin catalogUrl, catalogAutoSync, catalogDestDir)
+    let legacy_json = r#"{
+        "uiStyle": "neumorphic",
+        "theme": "dark",
+        "highContrast": false,
+        "closeToTray": true,
+        "maucxHalo": true,
+        "visualizerMode": "bars",
+        "rescanIntervalMinutes": 30
+    }"#;
+    let parsed: Settings = serde_json::from_str(legacy_json).unwrap();
+    assert_eq!(parsed.catalog_url, None);
+    assert!(parsed.catalog_auto_sync);
+    assert_eq!(parsed.catalog_dest_dir, None);
+
+    db.write(|conn| repo_tracks::kv_set(conn, "settings", legacy_json))
+        .unwrap();
+    let loaded_legacy = db.read(repo_tracks::get_settings).unwrap();
+    assert_eq!(loaded_legacy.catalog_url, None);
+    assert!(loaded_legacy.catalog_auto_sync);
+    assert_eq!(loaded_legacy.catalog_dest_dir, None);
+
+    // Persistencia con valores personalizados y camelCase
+    let custom = Settings {
+        catalog_url: Some("https://example.com/catalog.json".to_string()),
+        catalog_auto_sync: false,
+        catalog_dest_dir: Some("D:/Music/Catalog".to_string()),
+        ..Default::default()
+    };
+    db.write(|conn| repo_tracks::set_settings(conn, &custom))
+        .unwrap();
+    let loaded_custom = db.read(repo_tracks::get_settings).unwrap();
+    assert_eq!(loaded_custom, custom);
+
+    let raw_json = db
+        .read(|conn| repo_tracks::kv_get(conn, "settings"))
+        .unwrap()
+        .expect("settings key must exist in kv");
+    assert!(raw_json.contains(r#""catalogUrl":"https://example.com/catalog.json""#));
+    assert!(raw_json.contains(r#""catalogAutoSync":false"#));
+    assert!(raw_json.contains(r#""catalogDestDir":"D:/Music/Catalog""#));
 }
 
 #[test]

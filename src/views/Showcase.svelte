@@ -33,11 +33,15 @@
   }
 
   // Previsualización rápida de estilo visual (data-style)
-  let previewStyle = $state<'neumorphic' | 'retro-jp'>(
-    document.documentElement.dataset.style === 'retro-jp' ? 'retro-jp' : 'neumorphic',
+  let previewStyle = $state<'neumorphic' | 'retro-jp' | 'bw'>(
+    document.documentElement.dataset.style === 'retro-jp'
+      ? 'retro-jp'
+      : document.documentElement.dataset.style === 'bw'
+        ? 'bw'
+        : 'neumorphic',
   );
 
-  function selectStyle(style: 'neumorphic' | 'retro-jp') {
+  function selectStyle(style: 'neumorphic' | 'retro-jp' | 'bw') {
     previewStyle = style;
     document.documentElement.dataset.style = style;
   }
@@ -47,6 +51,8 @@
     { style: 'neumorphic', theme: 'light', label: 'Neumorfismo · Claro' },
     { style: 'retro-jp', theme: 'dark', label: 'Retro JP · Oscuro' },
     { style: 'retro-jp', theme: 'light', label: 'Retro JP · Claro' },
+    { style: 'bw', theme: 'dark', label: 'B&W · Oscuro' },
+    { style: 'bw', theme: 'light', label: 'B&W · Claro' },
   ] as const;
 
   // Toggle play/pause
@@ -99,6 +105,14 @@
         >
           Retro JP
         </NeuButton>
+        <NeuButton
+          size="sm"
+          variant={previewStyle === 'bw' ? 'accent' : 'default'}
+          onclick={() => selectStyle('bw')}
+          ariaLabel="Estilo B&W"
+        >
+          B&amp;W
+        </NeuButton>
       </div>
       <ThemeSwitch />
     </div>
@@ -137,6 +151,13 @@
               <span class="block-cream">Crema</span>
               <span class="block-capsule">Cápsula</span>
             </div>
+            {#if cell.style === 'bw'}
+              <div class="bw-glyphs" data-testid="bw-sample">
+                <span class="bw-glyph-invert">&gt;&gt; late</span>
+                <span class="bw-glyph-frame">◆ again</span>
+                <span class="bw-glyph-frame">09:12:35</span>
+              </div>
+            {/if}
           </div>
         {/each}
       </div>
@@ -859,5 +880,77 @@
     padding: 2px var(--space-2);
     border-radius: var(--radius-control);
     color: var(--text-secondary);
+  }
+
+  /* B&W: muestra editorial brutalista */
+  .bw-glyphs {
+    display: flex;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  .bw-glyphs span {
+    padding: var(--space-1) var(--space-3);
+    border: 1px solid var(--divider);
+    border-radius: 0;
+  }
+
+  .bw-glyph-invert {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  .bw-glyph-frame {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .showcase-header {
+    border-bottom: 1px solid var(--text-primary);
+  }
+
+  :global([data-style='bw']) .brand-title,
+  .style-cell[data-style='bw'] .cell-title {
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.1;
+    -webkit-text-stroke: var(--outline-stroke-width, 1.15px) var(--text-primary);
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .brand-title,
+  :global([data-contrast='high']) .style-cell[data-style='bw'] .cell-title {
+    -webkit-text-stroke: 0px transparent;
+    -webkit-text-fill-color: var(--text-primary);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .tracklist-row {
+    box-shadow: var(--neu-flat);
+    border: 1px solid transparent;
+  }
+
+  :global([data-style='bw']) .tracklist-row.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .track-col-badge {
+    border: 1px solid var(--divider);
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-control);
+  }
+
+  :global([data-style='bw']) .style-cell {
+    border: 1px solid var(--divider);
   }
 </style>

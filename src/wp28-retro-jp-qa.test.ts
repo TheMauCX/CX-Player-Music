@@ -223,6 +223,10 @@ describe('WP28 QA Integral Multi-Tema (Neumorphic + Retro JP)', () => {
       expect(mockDoc.documentElement.getAttribute('data-contrast')).toBe('high');
 
       await settingsStore.toggleUiStyle();
+      expect(mockDoc.documentElement.getAttribute('data-style')).toBe('bw');
+      expect(mockDoc.documentElement.getAttribute('data-contrast')).toBe('high');
+
+      await settingsStore.toggleUiStyle();
       expect(mockDoc.documentElement.getAttribute('data-style')).toBe('neumorphic');
       expect(mockDoc.documentElement.getAttribute('data-contrast')).toBe('high');
 

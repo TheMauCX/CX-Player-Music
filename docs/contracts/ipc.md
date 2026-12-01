@@ -265,7 +265,7 @@ export interface BackupRestoreResult {
 
 ### 2.7 Ajustes (`Settings`)
 ```ts
-export type UiStyle = 'neumorphic' | 'retro-jp';
+export type UiStyle = 'neumorphic' | 'retro-jp' | 'bw';
 export type ThemeMode = 'dark' | 'light';
 export type VisualizerMode = 'bars' | 'smile_curve' | 'off';
 
@@ -285,6 +285,9 @@ export interface Settings {
   backupPath: string | null;      // defecto: null
   miniPlayerAlwaysOnTop: boolean; // defecto: true
   autoCheckUpdates?: boolean;     // defecto: true
+  catalogUrl?: string | null;     // defecto: null (usa DEFAULT_CATALOG_URL oficial)
+  catalogAutoSync?: boolean;      // defecto: true (sincroniza pistas nuevas al iniciar)
+  catalogDestDir?: string | null; // defecto: null (usa carpeta catalog/ en appDataDir)
 }
 ```
 
@@ -306,6 +309,62 @@ export interface UpdateProgressEvent {
   totalBytes: number | null;
   percent: number | null;
   message?: string | null;
+}
+```
+
+### 2.9 Catálogo remoto sincronizable (`CatalogManifest`, `CatalogCheckResult`, `CatalogSyncProgressEvent`)
+```ts
+export interface CatalogTrackEntry {
+  key: string;                  // ruta relativa segura bajo music/, ej. "Originals/pista.m4a"
+  url: string;                  // URL HTTPS directa del audio
+  sha256: string;               // SHA-256 hex minúsculas (64 caracteres)
+  size: number;                 // bytes exactos del archivo
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  links?: TrackLink[];
+  lyricsUrl?: string | null;
+}
+
+export interface CatalogCoverEntry {
+  kind: 'album' | 'artist';
+  name: string;
+  file: string;
+  url: string;
+  sha256: string;
+}
+
+export interface CatalogManifest {
+  format: string;               // 'cx-music-catalog'
+  version: number;              // 1
+  id: string;                   // identificador seguro de carpeta, ej. 'maucx-originals'
+  name: string;                 // nombre visible, ej. "CX's Originals — MauCX"
+  updatedAt: number;            // Unix timestamp (segundos)
+  tracks: CatalogTrackEntry[];
+  covers?: CatalogCoverEntry[];
+}
+
+export interface CatalogCheckResult {
+  manifestName: string;
+  updatedAt: number;
+  totalTracks: number;
+  newOrUpdatedTracks: number;
+  pendingBytes: number;
+  pendingKeys: string[];
+  upToDate: boolean;
+}
+
+export type CatalogSyncPhase = 'checking' | 'downloading' | 'applying' | 'done' | 'error';
+
+export interface CatalogSyncProgressEvent {
+  phase: CatalogSyncPhase;
+  doneFiles: number;
+  totalFiles: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  currentFile: string | null;
+  addedTracks: number;
+  message: string | null;
 }
 ```
 
@@ -381,6 +440,8 @@ En Tauri 2 los argumentos de `invoke('cmd', { ... })` se reciben con nombres `ca
 | `settings_set` | `{ settings: Settings }` | `Settings` |
 | `app_check_update` | *(sin argumentos)* | `UpdateInfo` |
 | `app_install_update` | *(sin argumentos)* | `void` *(progreso por `app://update-progress`; reinicia la app al terminar)* |
+| `catalog_check` | `{ url?: string \| null }` | `CatalogCheckResult` |
+| `catalog_sync` | `{ url?: string \| null, destDir?: string \| null }` | `void` *(asíncrono: progreso por `catalog://sync` y `library://scan`)* |
 
 ---
 
@@ -398,3 +459,4 @@ En Tauri 2 los argumentos de `invoke('cmd', { ... })` se reciben con nombres `ca
 | `app://exit-mini-mode` | *(sin payload)* | Al maximizar o ampliar la ventana mientras está en mini-player: el backend restaura el tamaño normal y la UI vuelve a la vista previa al mini-player |
 | `pack://progress` | `PackProgressEvent`: `{ operation: 'export' \| 'import', phase: 'working' \| 'done' \| 'error', done: number, total: number, message: string \| null }` | Máximo ~10 Hz durante copia/extracción y una vez al terminar (`done` con el destino, o `error` con el motivo) |
 | `app://update-progress` | `UpdateProgressEvent`: `{ stage: UpdateStage, downloadedBytes: number, totalBytes: number \| null, percent: number \| null, message: string \| null }` | Throttled durante descarga (`downloading`), al iniciar instalación (`installing`), antes de reiniciar (`restarting`) o si ocurre un fallo (`error`) |
+| `catalog://sync` | `CatalogSyncProgressEvent`: `{ phase: CatalogSyncPhase, doneFiles: number, totalFiles: number, downloadedBytes: number, totalBytes: number, currentFile: string \| null, addedTracks: number, message: string \| null }` | Throttled durante descargas de pistas nuevas y una vez al cerrar en `'done'` o `'error'` |

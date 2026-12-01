@@ -12,14 +12,15 @@ use crate::audio::AudioCommand;
 use crate::db::{repo_playlists, repo_tracks};
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::events;
-use crate::library::{covers, pack, scanner, tags};
+use crate::library::{catalog, covers, pack, scanner, tags};
 use crate::queue::QueueManager;
 use crate::state::{
     AbLoop, AlbumSummary, AppState, ArtistSummary, AudioDeviceInfo, BackupRestoreResult,
-    FolderNode, LyricsData, LyricsSource, PackOperation, PackPhase, PackProgressEvent,
-    PlayerErrorEvent, PlayerPositionEvent, PlayerStateEvent, PlayerStatus, Playlist, QueueAddMode,
-    QueueState, RepeatMode, Root, RootKind, Settings, SmartPlaylistRules, TrackDetail, TrackLink,
-    TrackPatch, TracksQueryParams, TracksQueryResult, UpdateInfo, UpdateProgressEvent, UpdateStage,
+    CatalogCheckResult, CatalogSyncProgressEvent, FolderNode, LyricsData, LyricsSource,
+    PackOperation, PackPhase, PackProgressEvent, PlayerErrorEvent, PlayerPositionEvent,
+    PlayerStateEvent, PlayerStatus, Playlist, QueueAddMode, QueueState, RepeatMode, Root, RootKind,
+    Settings, SmartPlaylistRules, TrackDetail, TrackLink, TrackPatch, TracksQueryParams,
+    TracksQueryResult, UpdateInfo, UpdateProgressEvent, UpdateStage,
 };
 
 /// Decodificador base64 ligero sin dependencias externas.
@@ -1850,6 +1851,76 @@ pub async fn app_install_update<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> 
     );
 
     app.restart()
+}
+
+// ---------------------------------------------------------------------------
+// Catálogo remoto sincronizable (WP36)
+// ---------------------------------------------------------------------------
+
+/// Comprueba si existen pistas nuevas o actualizadas en el catálogo remoto sin mutar la biblioteca.
+#[tauri::command]
+pub async fn catalog_check<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    url: Option<String>,
+) -> AppResult<CatalogCheckResult> {
+    let settings = state.db.read(repo_tracks::get_settings).unwrap_or_default();
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("cx_player_data"));
+    catalog::check_catalog(url.as_deref(), &settings, &app_data_dir).await
+}
+
+/// Inicia en segundo plano la sincronización incremental del catálogo remoto, emitiendo
+/// `catalog://sync` y `library://scan`. Evita ejecuciones concurrentes mediante `catalog_sync_lock`.
+#[tauri::command]
+pub fn catalog_sync<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    url: Option<String>,
+    dest_dir: Option<String>,
+) -> AppResult<()> {
+    let Ok(lock_guard) = Arc::clone(&state.catalog_sync_lock).try_lock_owned() else {
+        return Ok(());
+    };
+
+    let db = Arc::clone(&state.db);
+    let cache_dir = state.cache_dir.clone();
+    let cancel = Arc::clone(&state.scan_cancel);
+    cancel.store(false, Ordering::Relaxed);
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("cx_player_data"));
+
+    tauri::async_runtime::spawn(async move {
+        let _guard = lock_guard;
+        let throttle = Arc::new(Mutex::new(events::CatalogSyncThrottle::new()));
+        let progress_app = app.clone();
+        let scan_app = app.clone();
+        let throttle_cb = Arc::clone(&throttle);
+
+        let _ = catalog::sync_catalog(
+            db,
+            &app_data_dir,
+            &cache_dir,
+            cancel,
+            url.as_deref(),
+            dest_dir.as_deref(),
+            move |evt: CatalogSyncProgressEvent| {
+                if let Ok(mut guard) = throttle_cb.lock() {
+                    let _ = events::emit_catalog_sync_throttled(&progress_app, &mut guard, &evt);
+                }
+            },
+            move |scan_evt| {
+                let _ = events::emit_library_scan(&scan_app, &scan_evt);
+            },
+        )
+        .await;
+    });
+
+    Ok(())
 }
 
 #[cfg(test)]

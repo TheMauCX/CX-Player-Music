@@ -254,4 +254,38 @@
   :global([data-style='retro-jp']) .neu-slider-container:focus-visible .slider-thumb {
     box-shadow: var(--glow-active);
   }
+
+  /* B&W: riel fino de regla editorial, thumb rectangular vertical */
+  :global([data-style='bw']) .slider-track {
+    height: 2px;
+    box-shadow: none;
+    border-radius: 0;
+    background-color: var(--divider);
+    overflow: visible;
+  }
+  :global([data-style='bw']) .track-fill {
+    border-radius: 0;
+    background-color: var(--brand-magenta);
+    transition: none;
+  }
+  :global([data-style='bw']) .slider-thumb {
+    width: 8px;
+    height: 22px;
+    border-radius: 0;
+    background-color: var(--surface-contrast);
+    border: 1px solid var(--surface);
+    box-shadow: none;
+    transition: none;
+  }
+  :global([data-style='bw']) .is-dragging .slider-thumb {
+    transform: translateY(-50%);
+    background-color: var(--surface);
+    border-color: var(--text-primary);
+  }
+  :global([data-style='bw']) .thumb-eye-pupil {
+    display: none;
+  }
+  :global([data-style='bw']) .neu-slider-container:focus-visible .slider-thumb {
+    box-shadow: var(--glow-active);
+  }
 </style>

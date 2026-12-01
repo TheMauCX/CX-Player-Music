@@ -603,4 +603,99 @@
     box-shadow: var(--glow-active);
     border-color: var(--brand-magenta);
   }
+
+  /* B&W: marco editorial 0px, bordes 1px e inversión binaria en línea activa y pestañas */
+  :global([data-style='bw']) .lyrics-panel-shell {
+    background-color: var(--surface-elevated);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='bw']) .lyrics-header {
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .lyrics-panel-heading {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  :global([data-style='bw']) .source-tag {
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 2px 7px;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .lyric-line-btn {
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .lyric-line-btn:hover {
+    background-color: var(--surface-row-hover);
+    color: var(--text-primary);
+    border-color: var(--divider);
+  }
+
+  :global([data-style='bw']) .lyric-line-btn.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    box-shadow: none;
+    transform: none;
+  }
+
+  :global([data-style='bw']) .lyric-line-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .editor-tabs {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-control);
+    padding: 2px;
+    gap: 2px;
+  }
+
+  :global([data-style='bw']) .editor-tab-btn {
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .editor-tab-btn:hover {
+    background-color: var(--surface-row-hover);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .editor-tab-btn.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .editor-tab-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .lyrics-textarea {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .lyrics-textarea:focus,
+  :global([data-style='bw']) .lyrics-textarea:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
 </style>

@@ -1,12 +1,13 @@
 <script lang="ts">
-  import type {
-    LibraryScanEvent,
-    Root,
-    Settings,
-    UiStyle,
-    UpdateInfo,
-    UpdateProgressEvent,
-    VisualizerMode,
+  import {
+    DEFAULT_CATALOG_URL,
+    type LibraryScanEvent,
+    type Root,
+    type Settings,
+    type UiStyle,
+    type UpdateInfo,
+    type UpdateProgressEvent,
+    type VisualizerMode,
   } from '../lib/ipc/types';
   import { appCheckUpdate, appInstallUpdate, pickFolderDialog } from '../lib/ipc';
   import { libraryStore, playerStore, settingsStore } from '../lib/stores';
@@ -300,6 +301,112 @@
       localInstalling = false;
     }
   }
+
+  // Catálogo oficial sincronizable (WP37)
+  let catalogAdvancedOpen = $state(false);
+  let catalogUrlDraft = $state('');
+
+  $effect(() => {
+    catalogUrlDraft = settings.catalogUrl ?? '';
+  });
+
+  const catalogStatus = $derived(libraryStore.catalogStatus);
+  const catalogSyncState = $derived(libraryStore.catalogSyncState);
+  const catalogProgress = $derived(libraryStore.catalogProgress);
+  const catalogError = $derived(libraryStore.catalogError);
+  const isCatalogChecking = $derived(catalogSyncState === 'checking');
+  const isCatalogSyncing = $derived(catalogSyncState === 'syncing');
+  const isCatalogBusy = $derived(isCatalogChecking || isCatalogSyncing);
+
+  const catalogPercent = $derived.by(() => {
+    if (!isCatalogSyncing || !catalogProgress) return null;
+    if (catalogProgress.phase === 'applying') return 100;
+    if (catalogProgress.totalBytes > 0) {
+      return Math.min(
+        100,
+        Math.max(
+          0,
+          Math.round((catalogProgress.downloadedBytes / catalogProgress.totalBytes) * 100),
+        ),
+      );
+    }
+    if (catalogProgress.totalFiles > 0) {
+      return Math.min(
+        100,
+        Math.max(0, Math.round((catalogProgress.doneFiles / catalogProgress.totalFiles) * 100)),
+      );
+    }
+    return null;
+  });
+
+  const catalogBadgeLabel = $derived.by(() => {
+    if (isCatalogChecking) return 'Comprobando…';
+    if (isCatalogSyncing) {
+      const done = catalogProgress?.doneFiles ?? 0;
+      const total = catalogProgress?.totalFiles ?? catalogStatus?.newOrUpdatedTracks ?? 0;
+      return total > 0 ? `Sincronizando ${done}/${total}` : 'Sincronizando…';
+    }
+    if (catalogSyncState === 'error') return 'Error';
+    if (catalogStatus) {
+      if (!catalogStatus.upToDate && catalogStatus.newOrUpdatedTracks > 0) {
+        const count = catalogStatus.newOrUpdatedTracks;
+        return count === 1 ? '1 pista nueva' : `${count} pistas nuevas`;
+      }
+      return 'Al día';
+    }
+    if (catalogSyncState === 'done') return 'Al día';
+    return 'Sin comprobar';
+  });
+
+  const catalogBadgeTone = $derived.by<'neutral' | 'accent' | 'error'>(() => {
+    if (catalogSyncState === 'error') return 'error';
+    if (
+      isCatalogSyncing ||
+      Boolean(catalogStatus && !catalogStatus.upToDate && catalogStatus.newOrUpdatedTracks > 0)
+    ) {
+      return 'accent';
+    }
+    return 'neutral';
+  });
+
+  function toggleCatalogAutoSync(checked: boolean) {
+    void settingsStore.setCatalogAutoSync(checked);
+  }
+
+  async function handleCheckCatalog() {
+    await libraryStore.checkCatalog(settings.catalogUrl ?? null);
+  }
+
+  async function handleSyncCatalog() {
+    await libraryStore.syncCatalog({
+      urlOverride: settings.catalogUrl ?? null,
+      destDirOverride: settings.catalogDestDir ?? null,
+    });
+  }
+
+  function handleCommitCatalogUrl() {
+    void settingsStore.setCatalogUrl(catalogUrlDraft);
+  }
+
+  function handleResetCatalogUrl() {
+    catalogUrlDraft = '';
+    void settingsStore.setCatalogUrl(null);
+  }
+
+  async function handlePickCatalogDestDir() {
+    try {
+      const folder = await pickFolderDialog();
+      if (folder) {
+        await settingsStore.setCatalogDestDir(folder);
+      }
+    } catch (err) {
+      console.error('Error al seleccionar carpeta de destino del catálogo:', err);
+    }
+  }
+
+  function handleResetCatalogDestDir() {
+    void settingsStore.setCatalogDestDir(null);
+  }
 </script>
 
 <div class="settings-shell">
@@ -517,6 +624,183 @@
             </button>
           </div>
         </div>
+
+        <!-- Sub-bloque: Catálogo Oficial Sincronizable (WP37) -->
+        <div class="catalog-sync-block sub-row">
+          <div class="catalog-sync-header">
+            <div class="setting-text">
+              <div class="catalog-title-row">
+                <span class="setting-name">Catálogo Oficial Sincronizable</span>
+                <span
+                  class="catalog-status-badge"
+                  class:is-accent={catalogBadgeTone === 'accent'}
+                  class:is-error={catalogBadgeTone === 'error'}
+                  role="status"
+                >
+                  {catalogBadgeLabel}
+                </span>
+              </div>
+              <span class="setting-hint">
+                Sincroniza automáticamente nuevas pistas, portadas y letras publicadas en el
+                catálogo oficial de CX Player.
+              </span>
+            </div>
+
+            <div class="catalog-sync-actions">
+              <NeuButton
+                variant="default"
+                size="sm"
+                disabled={isCatalogBusy}
+                onclick={handleCheckCatalog}
+                ariaLabel="Buscar pistas nuevas en el catálogo oficial"
+              >
+                <Icon name="refresh" size={14} />
+                <span>{isCatalogChecking ? 'Buscando…' : 'Buscar pistas nuevas'}</span>
+              </NeuButton>
+              <NeuButton
+                variant="accent"
+                size="sm"
+                disabled={isCatalogBusy}
+                onclick={handleSyncCatalog}
+                ariaLabel="Sincronizar catálogo oficial ahora"
+              >
+                <Icon name="download" size={14} />
+                <span>{isCatalogSyncing ? 'Sincronizando…' : 'Sincronizar ahora'}</span>
+              </NeuButton>
+            </div>
+          </div>
+
+          <div class="setting-row catalog-autosync-row">
+            <div class="setting-text">
+              <span class="setting-name">Sincronizar automáticamente al iniciar</span>
+              <span class="setting-hint">
+                Comprueba y descarga pistas nuevas en segundo plano al abrir CX Player
+              </span>
+            </div>
+            <NeuToggle
+              checked={settings.catalogAutoSync ?? settingsStore.catalogAutoSync}
+              ariaLabel="Sincronizar automáticamente al iniciar"
+              onchange={toggleCatalogAutoSync}
+            />
+          </div>
+
+          {#if isCatalogSyncing || catalogSyncState === 'error'}
+            <div
+              class="catalog-sync-status"
+              class:is-error={catalogSyncState === 'error'}
+              role="status"
+              aria-live="polite"
+            >
+              {#if isCatalogSyncing}
+                <div class="catalog-sync-status-row">
+                  <span class="catalog-sync-status-text">
+                    {catalogProgress?.currentFile
+                      ? `Descargando ${catalogProgress.currentFile}`
+                      : catalogProgress?.phase === 'applying'
+                        ? 'Aplicando pistas en la biblioteca…'
+                        : 'Sincronizando catálogo…'}
+                  </span>
+                  {#if catalogPercent !== null}
+                    <span class="catalog-sync-percent mono-text">{catalogPercent}%</span>
+                  {/if}
+                </div>
+                <div
+                  class="catalog-sync-bar"
+                  role="progressbar"
+                  aria-label="Progreso de sincronización del catálogo"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={catalogPercent ?? undefined}
+                >
+                  <div
+                    class="catalog-sync-bar-fill"
+                    class:is-indeterminate={catalogPercent === null}
+                    style:width={catalogPercent === null ? undefined : `${catalogPercent}%`}
+                  ></div>
+                </div>
+              {:else if catalogSyncState === 'error'}
+                <div class="catalog-sync-status-row">
+                  <span class="catalog-sync-error-text">
+                    {catalogError ?? 'No se pudo completar la sincronización del catálogo.'}
+                  </span>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          <div class="catalog-advanced-wrap">
+            <button
+              type="button"
+              class="catalog-advanced-toggle"
+              aria-expanded={catalogAdvancedOpen}
+              onclick={() => (catalogAdvancedOpen = !catalogAdvancedOpen)}
+            >
+              <Icon name={catalogAdvancedOpen ? 'caret-down' : 'caret-right'} size={13} />
+              <span>Opciones avanzadas</span>
+            </button>
+
+            {#if catalogAdvancedOpen}
+              <div class="catalog-advanced-panel">
+                <div class="catalog-field-group">
+                  <label class="catalog-field-label" for="catalog-url-input">
+                    URL del catálogo
+                  </label>
+                  <div class="catalog-field-row">
+                    <input
+                      id="catalog-url-input"
+                      type="url"
+                      class="catalog-input mono-text"
+                      placeholder={DEFAULT_CATALOG_URL}
+                      bind:value={catalogUrlDraft}
+                      onchange={handleCommitCatalogUrl}
+                      aria-label="URL del catálogo"
+                    />
+                    <NeuButton
+                      variant="default"
+                      size="sm"
+                      disabled={!settings.catalogUrl && !catalogUrlDraft}
+                      onclick={handleResetCatalogUrl}
+                      ariaLabel="Restablecer URL del catálogo a oficial"
+                    >
+                      <span>Restablecer a oficial</span>
+                    </NeuButton>
+                  </div>
+                </div>
+
+                <div class="catalog-field-group">
+                  <span class="catalog-field-label">Carpeta de destino</span>
+                  <div class="catalog-field-row">
+                    <span class="catalog-dest-path mono-text">
+                      {settings.catalogDestDir
+                        ? settings.catalogDestDir
+                        : 'Carpeta por defecto (datos de la aplicación)'}
+                    </span>
+                    <div class="catalog-field-actions">
+                      <NeuButton
+                        variant="default"
+                        size="sm"
+                        onclick={handlePickCatalogDestDir}
+                        ariaLabel="Elegir carpeta de destino del catálogo"
+                      >
+                        <Icon name="folder" size={14} />
+                        <span>Elegir carpeta…</span>
+                      </NeuButton>
+                      <NeuButton
+                        variant="ghost"
+                        size="sm"
+                        disabled={!settings.catalogDestDir}
+                        onclick={handleResetCatalogDestDir}
+                        ariaLabel="Restablecer carpeta de destino por defecto"
+                      >
+                        <span>Restablecer por defecto</span>
+                      </NeuButton>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            {/if}
+          </div>
+        </div>
       </NeuPanel>
     </section>
 
@@ -646,13 +930,13 @@
             />
           </div>
 
-          <!-- Estilo visual (Neumorfismo CX / Retro JP) -->
+          <!-- Estilo visual (Neumorfismo CX / Retro JP / B&W) -->
           <div class="setting-row">
             <div class="setting-text">
               <span class="setting-name">Estilo visual</span>
               <span class="setting-hint">
-                Elige entre el neumorfismo táctil CX y la consola Retro JP (compatible con Luz y
-                Sombra)
+                Elige entre el neumorfismo táctil CX, la consola Retro JP y el modo editorial
+                B&amp;W (compatible con Luz y Sombra)
               </span>
             </div>
 
@@ -676,6 +960,16 @@
                 onclick={() => handleSetUiStyle('retro-jp')}
               >
                 Retro JP
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={currentUiStyle === 'bw'}
+                class="pill-choice"
+                class:is-active={currentUiStyle === 'bw'}
+                onclick={() => handleSetUiStyle('bw')}
+              >
+                B&amp;W
               </button>
             </div>
           </div>
@@ -1403,6 +1697,227 @@
     white-space: nowrap;
   }
 
+  /* Catálogo Oficial Sincronizable (WP37) */
+  .catalog-sync-block {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin-top: var(--space-3);
+  }
+
+  .catalog-sync-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
+    flex-wrap: wrap;
+  }
+
+  .catalog-title-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .catalog-status-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    background-color: var(--divider);
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .catalog-status-badge.is-accent {
+    background-color: var(--brand-magenta-subtle);
+    color: var(--text-accent);
+  }
+
+  .catalog-status-badge.is-error {
+    background-color: var(--surface);
+    color: var(--status-danger);
+    box-shadow: var(--neu-inset);
+  }
+
+  .catalog-sync-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+
+  .catalog-autosync-row {
+    border-bottom: none;
+    padding: var(--space-1) 0;
+  }
+
+  .catalog-sync-status {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-radius: var(--radius-control);
+    background-color: var(--surface);
+    box-shadow: var(--neu-inset);
+  }
+
+  .catalog-sync-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .catalog-sync-status-text {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .catalog-sync-error-text {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    color: var(--status-danger);
+  }
+
+  .catalog-sync-percent {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+
+  .catalog-sync-bar {
+    height: 6px;
+    border-radius: var(--radius-round);
+    background-color: var(--divider);
+    overflow: hidden;
+    position: relative;
+  }
+
+  .catalog-sync-bar-fill {
+    height: 100%;
+    background-color: var(--brand-magenta);
+    border-radius: var(--radius-round);
+    transition: width var(--dur-fast) var(--ease-out);
+  }
+
+  .catalog-sync-bar-fill.is-indeterminate {
+    width: 30%;
+    position: absolute;
+    animation: settings-update-indeterminate 1.4s ease-in-out infinite alternate;
+  }
+
+  .catalog-advanced-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .catalog-advanced-toggle {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    padding: var(--space-1) 0;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+
+  .catalog-advanced-toggle:hover {
+    color: var(--text-primary);
+  }
+
+  .catalog-advanced-toggle:focus-visible {
+    box-shadow: var(--glow-active);
+    border-radius: var(--radius-sm);
+  }
+
+  .catalog-advanced-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-control);
+    background-color: var(--surface);
+    box-shadow: var(--neu-inset);
+  }
+
+  .catalog-field-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .catalog-field-label {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    color: var(--text-secondary);
+  }
+
+  .catalog-field-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .catalog-field-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .catalog-input {
+    flex: 1;
+    min-width: 220px;
+    background-color: var(--surface);
+    color: var(--text-primary);
+    box-shadow: var(--neu-inset);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-control);
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--fs-xs);
+    outline: none;
+    box-sizing: border-box;
+  }
+
+  .catalog-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .catalog-input:focus {
+    box-shadow: var(--glow-active);
+  }
+
+  .catalog-dest-path {
+    flex: 1;
+    min-width: 180px;
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* Backup group */
   .backup-actions-group {
     display: flex;
@@ -1660,7 +2175,10 @@
     border: 1px solid var(--border-contrast);
   }
 
-  :global([data-contrast='high']) .update-status-box {
+  :global([data-contrast='high']) .update-status-box,
+  :global([data-contrast='high']) .catalog-sync-status,
+  :global([data-contrast='high']) .catalog-advanced-panel,
+  :global([data-contrast='high']) .catalog-input {
     border: 1px solid var(--border-contrast);
   }
 
@@ -1705,11 +2223,53 @@
   :global([data-style='retro-jp']) .empty-roots-box,
   :global([data-style='retro-jp']) .root-card,
   :global([data-style='retro-jp']) .pack-status,
-  :global([data-style='retro-jp']) .update-status-box {
+  :global([data-style='retro-jp']) .update-status-box,
+  :global([data-style='retro-jp']) .catalog-sync-status,
+  :global([data-style='retro-jp']) .catalog-advanced-panel {
     box-shadow: none;
     border: var(--border-retro);
     background-color: var(--surface);
     border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='retro-jp']) .catalog-status-badge {
+    border-radius: 999px;
+    border: 1px solid var(--divider);
+    background-color: var(--surface-elevated);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  :global([data-style='retro-jp']) .catalog-status-badge.is-accent {
+    border-color: var(--brand-magenta);
+    background-color: var(--brand-magenta-subtle);
+    color: var(--text-accent);
+  }
+
+  :global([data-style='retro-jp']) .catalog-status-badge.is-error {
+    box-shadow: none;
+    border-color: var(--status-danger);
+    color: var(--status-danger);
+  }
+
+  :global([data-style='retro-jp']) .catalog-input {
+    box-shadow: none;
+    border: var(--control-border);
+    border-color: var(--text-secondary);
+    background-color: var(--surface-elevated);
+    border-radius: 999px;
+  }
+
+  :global([data-style='retro-jp']) .catalog-input:focus,
+  :global([data-style='retro-jp']) .catalog-input:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--brand-magenta);
+  }
+
+  :global([data-style='retro-jp']) .catalog-advanced-toggle {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
   }
 
   :global([data-style='retro-jp']) .root-badge {
@@ -1785,7 +2345,8 @@
   }
 
   :global([data-style='retro-jp']) .pack-bar,
-  :global([data-style='retro-jp']) .update-bar {
+  :global([data-style='retro-jp']) .update-bar,
+  :global([data-style='retro-jp']) .catalog-sync-bar {
     border: 1px solid var(--divider);
     background-color: var(--surface-elevated);
   }
@@ -1807,11 +2368,13 @@
 
   @media (prefers-reduced-motion: reduce) {
     .update-status-icon.is-spinning :global(.neu-icon),
-    .update-bar-fill.is-indeterminate {
+    .update-bar-fill.is-indeterminate,
+    .catalog-sync-bar-fill.is-indeterminate {
       animation: none;
     }
 
-    .update-bar-fill {
+    .update-bar-fill,
+    .catalog-sync-bar-fill {
       transition: none;
     }
   }
@@ -1840,5 +2403,266 @@
     font-family: var(--font-mono);
     font-style: normal;
     letter-spacing: 0.06em;
+  }
+
+  /* B&W: paneles editoriales en rejilla 1px, selectores afilados 0px-2px e inversión binaria */
+  :global([data-style='bw']) .settings-header {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .settings-main-title {
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.1;
+    -webkit-text-stroke: var(--outline-stroke-width, 1.15px) var(--text-primary);
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .settings-main-title {
+    -webkit-text-stroke: 0px transparent;
+    -webkit-text-fill-color: var(--text-primary);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .section-heading-row {
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--divider);
+    margin-bottom: var(--space-3);
+  }
+
+  :global([data-style='bw']) .section-title-wrap {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .section-title {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  :global([data-style='bw']) .setting-row {
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .setting-row:last-child {
+    border-bottom: none;
+  }
+
+  :global([data-style='bw']) .sub-row {
+    border-top: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .settings-scan-banner-wrap,
+  :global([data-style='bw']) .empty-roots-box,
+  :global([data-style='bw']) .root-card,
+  :global([data-style='bw']) .pack-status,
+  :global([data-style='bw']) .update-status-box,
+  :global([data-style='bw']) .catalog-sync-status,
+  :global([data-style='bw']) .catalog-advanced-panel {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='bw']) .catalog-status-badge {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--divider);
+    background-color: var(--surface-elevated);
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .catalog-status-badge.is-accent {
+    border-color: var(--surface-contrast);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .catalog-status-badge.is-error {
+    box-shadow: none;
+    border-color: var(--border-contrast);
+    border-style: dashed;
+    color: var(--status-danger);
+  }
+
+  :global([data-style='bw']) .catalog-input {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-control);
+  }
+
+  :global([data-style='bw']) .catalog-input:focus,
+  :global([data-style='bw']) .catalog-input:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .catalog-advanced-toggle {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .root-icon {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .root-badge {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--divider);
+    background-color: var(--surface-elevated);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .root-badge.is-drive {
+    border-color: var(--surface-contrast);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .root-action-btn {
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .root-action-btn:hover,
+  :global([data-style='bw']) .root-action-btn.is-danger:hover {
+    border-color: var(--surface-contrast);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    transform: none;
+  }
+
+  :global([data-style='bw']) .root-action-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .neu-select {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-control);
+    font-family: var(--font-mono);
+  }
+
+  :global([data-style='bw']) .neu-select:focus,
+  :global([data-style='bw']) .neu-select:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .pills-selector {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-control);
+    padding: 2px;
+    gap: 2px;
+  }
+
+  :global([data-style='bw']) .pills-selector[role='radiogroup'] {
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .pill-choice {
+    border-radius: var(--radius-sm);
+    padding: var(--space-1) var(--space-3);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .pill-choice:hover {
+    background-color: var(--surface-row-hover);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .pill-choice.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    box-shadow: none;
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='bw']) .pill-choice:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .pack-bar,
+  :global([data-style='bw']) .update-bar,
+  :global([data-style='bw']) .catalog-sync-bar {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--divider);
+    background-color: var(--surface-elevated);
+  }
+
+  :global([data-style='bw']) .pack-bar-fill,
+  :global([data-style='bw']) .update-bar-fill,
+  :global([data-style='bw']) .catalog-sync-bar-fill {
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .update-status-box.is-available {
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .update-status-box.is-error {
+    border-color: var(--border-contrast);
+    border-style: dashed;
+  }
+
+  :global([data-style='bw']) .update-status-percent {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .backup-status-banner {
+    border: 1px solid var(--border-contrast);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  :global([data-style='bw']) .about-logo {
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .version-tag {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 1px 6px;
+    border-radius: var(--radius-sm);
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='bw']) .made-by-signature {
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-style: normal;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
   }
 </style>

@@ -321,4 +321,76 @@
     border: 2px solid var(--border-contrast);
     border-left: 4px solid var(--brand-magenta);
   }
+
+  /* B&W: tarjeta compacta 320x96 afilada, borde 1px de alto contraste y botón invertir */
+  :global([data-style='bw']) .mini-view-shell {
+    background-color: var(--surface);
+  }
+
+  :global([data-style='bw']) .mini-player-card {
+    background-color: var(--surface);
+    border: 1px solid var(--border-contrast);
+    border-radius: var(--radius-sm);
+    padding: var(--space-2) var(--space-3);
+    gap: var(--space-2);
+  }
+
+  :global([data-style='bw']) .mini-cover {
+    border-radius: var(--radius-sm);
+    background-color: var(--surface);
+    box-shadow: none;
+    border: 1px solid var(--border-contrast);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .mini-title {
+    font-family: var(--font-display);
+    font-weight: var(--fw-bold);
+    color: var(--text-primary);
+    letter-spacing: -0.02em;
+    text-transform: uppercase;
+  }
+
+  :global([data-style='bw']) .mini-artist {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .mini-loading-tag {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-radius: var(--radius-sm);
+    padding: 1px 5px;
+  }
+
+  :global([data-style='bw']) .mini-expand-btn {
+    top: 5px;
+    right: 5px;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid var(--border-contrast);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .mini-expand-btn:hover {
+    background-color: var(--surface);
+    color: var(--text-primary);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .mini-expand-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .mini-player-card {
+    border: 2px solid var(--border-contrast);
+  }
 </style>

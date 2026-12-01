@@ -10,4 +10,5 @@ Thumbs.db
 
 # Archivos locales / paquetes de canciones (nunca al repositorio)
 *.zip
+/Ids releases/
 .claude/

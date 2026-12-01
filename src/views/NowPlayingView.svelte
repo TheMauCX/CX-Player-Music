@@ -36,6 +36,8 @@
     onToggleFavorite?: (trackId: number) => void;
     onToggleQueue?: () => void;
     onEditTrack?: (trackId: number) => void;
+    onToggleVisualizer?: () => void;
+    onOpenSettings?: () => void;
     onClose?: () => void;
   }
 
@@ -61,6 +63,8 @@
     onToggleFavorite,
     onToggleQueue,
     onEditTrack,
+    onToggleVisualizer,
+    onOpenSettings,
     onClose,
   }: Props = $props();
 
@@ -173,6 +177,15 @@
   const discRadius = 132;
   const discCircumference = 2 * Math.PI * discRadius;
   const ringDashOffset = $derived(discCircumference * (1 - progressRatio));
+
+  // Sello radial dentado wireframe (16 puntas) exclusivo para el estilo B&W
+  const bwSealPoints = Array.from({ length: 32 }, (_, idx) => {
+    const angle = (idx * Math.PI) / 16 - Math.PI / 2;
+    const r = idx % 2 === 0 ? 126 : 117;
+    const x = (140 + r * Math.cos(angle)).toFixed(1);
+    const y = (140 + r * Math.sin(angle)).toFixed(1);
+    return `${x},${y}`;
+  }).join(' ');
 
   function resolvePlatformIcon(platform: string, url: string): IconName {
     const normalized = platform.trim().toLowerCase();
@@ -375,6 +388,10 @@
           <Icon name={track.favorite ? 'heart-fill' : 'heart'} size={16} />
         </NeuIconButton>
       {/if}
+
+      <NeuIconButton size="sm" ariaLabel="Ajustes de CX Player" onclick={onOpenSettings}>
+        <Icon name="gear" size={16} />
+      </NeuIconButton>
     </div>
   </header>
 
@@ -431,6 +448,27 @@
                   <line class="tele-crosshair" x1="262" y1="140" x2="274" y2="140" />
                 </svg>
 
+                <!-- Marco wireframe con marcas técnicas y sello radial afilado (visible únicamente en bw) -->
+                <svg class="bw-wireframe-frame" viewBox="0 0 280 280" aria-hidden="true">
+                  <rect class="bw-frame-outline" x="10" y="10" width="260" height="260" />
+                  <circle class="bw-frame-reticle" cx="140" cy="140" r="109" />
+                  <polygon
+                    class="bw-wireframe-seal"
+                    class:is-orbiting={isPlaying}
+                    points={bwSealPoints}
+                  />
+                  <!-- Esquinas de registro técnico -->
+                  <path class="bw-corner-mark" d="M 4 20 L 4 4 L 20 4" />
+                  <path class="bw-corner-mark" d="M 260 4 L 276 4 L 276 20" />
+                  <path class="bw-corner-mark" d="M 4 260 L 4 276 L 20 276" />
+                  <path class="bw-corner-mark" d="M 260 276 L 276 276 L 276 260" />
+                  <!-- Retícula cardinal -->
+                  <line class="bw-crosshair" x1="140" y1="2" x2="140" y2="18" />
+                  <line class="bw-crosshair" x1="140" y1="262" x2="140" y2="278" />
+                  <line class="bw-crosshair" x1="2" y1="140" x2="18" y2="140" />
+                  <line class="bw-crosshair" x1="262" y1="140" x2="278" y2="140" />
+                </svg>
+
                 {#if artworkSrc}
                   <!-- Portada del álbum recortada en círculo dentro del anillo de progreso -->
                   <img class="vinyl-cover" src={artworkSrc} alt="Portada de la pista" />
@@ -452,7 +490,20 @@
           </div>
 
           <!-- Visualizador espectral FFT en tiempo real (64 bandas, WP14) -->
-          <VisualizerCanvas mode={visualizerMode} {isPlaying} />
+          {#if visualizerMode === 'off' && onToggleVisualizer}
+            <button
+              type="button"
+              class="viz-off-pill"
+              onclick={onToggleVisualizer}
+              aria-label="Activar visualizador espectral"
+              title="Clic para activar visualizador espectral"
+            >
+              <Icon name="sliders" size={13} />
+              <span>Activar visualizador</span>
+            </button>
+          {:else}
+            <VisualizerCanvas mode={visualizerMode} {isPlaying} ontoggle={onToggleVisualizer} />
+          {/if}
         </div>
       {:else}
         <!-- Panel de letras sincronizadas y editor -->
@@ -889,6 +940,35 @@
     gap: var(--space-5);
     flex-shrink: 0;
     width: 100%;
+  }
+
+  .viz-off-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    border-radius: var(--radius-control);
+    border: 1px solid var(--divider);
+    outline: none;
+    background-color: var(--surface);
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
+  }
+
+  .viz-off-pill:hover {
+    color: var(--text-primary);
+    background-color: var(--surface-row-hover);
+  }
+
+  .viz-off-pill:focus-visible {
+    box-shadow: var(--glow-active);
   }
 
   .disc-wrapper {
@@ -1519,8 +1599,13 @@
     border: 1px solid var(--border-contrast);
   }
 
-  /* Elementos exclusivos de telemetría Retro JP (ocultos en neumorphic) */
+  :global([data-contrast='high']) .viz-off-pill {
+    border-color: var(--border-contrast);
+  }
+
+  /* Elementos exclusivos de telemetría Retro JP y marco wireframe B&W (ocultos en neumorphic) */
   .retro-telemetry-ring,
+  .bw-wireframe-frame,
   .telemetry-codec-row {
     display: none;
   }
@@ -1545,6 +1630,20 @@
     font-size: 17px;
     font-weight: var(--fw-regular);
     letter-spacing: 0.06em;
+  }
+
+  :global([data-style='retro-jp']) .viz-off-pill {
+    background-color: var(--surface-elevated);
+    border-color: var(--divider);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='retro-jp']) .viz-off-pill:hover {
+    border-color: var(--brand-magenta);
+    color: var(--text-primary);
   }
 
   :global([data-style='retro-jp']) .view-mode-tabs {
@@ -1959,6 +2058,492 @@
 
   @media (prefers-reduced-motion: reduce) {
     :global([data-style='retro-jp']) .tele-arc-amber.is-orbiting {
+      animation: none !important;
+      transform: none !important;
+    }
+  }
+
+  /* B&W: marco wireframe con marcas técnicas, tipografía bold editorial, cápsulas 0px e inversión binaria */
+  :global([data-style='bw']) .now-playing-nav {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .signature-text {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  :global([data-style='bw']) .signature-text::before {
+    content: '>>';
+    color: var(--text-muted);
+  }
+
+  :global([data-style='bw']) .signature-text::after {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--text-muted);
+    transform: rotate(45deg);
+    flex-shrink: 0;
+  }
+
+  :global([data-style='bw']) .viz-off-pill {
+    background-color: var(--surface);
+    border-color: var(--divider);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .viz-off-pill:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .view-mode-tabs {
+    background-color: var(--surface);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+  }
+
+  :global([data-style='bw']) .tab-choice-btn {
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .tab-choice-btn:hover:not(.is-active),
+  :global([data-style='bw']) .tab-choice-btn.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .tab-choice-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .maucx-halo {
+    inset: -14px;
+    border-radius: var(--radius-sm);
+    background: none;
+    filter: none;
+    border: 1px dashed var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .vinyl-disc {
+    border-radius: var(--radius-sm);
+    background-color: var(--surface);
+    box-shadow: none;
+    border: 1px solid var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .disc-progress-ring .ring-track {
+    stroke: var(--divider);
+    stroke-width: 1;
+    stroke-dasharray: 2 5;
+  }
+
+  :global([data-style='bw']) .disc-progress-ring .ring-indicator {
+    stroke: var(--brand-magenta);
+    stroke-linecap: butt;
+    stroke-width: 3;
+  }
+
+  :global([data-style='bw']) .bw-wireframe-frame {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  :global([data-style='bw']) .bw-frame-outline {
+    fill: none;
+    stroke: var(--divider);
+    stroke-width: 1;
+  }
+
+  :global([data-style='bw']) .bw-frame-reticle {
+    fill: none;
+    stroke: var(--divider);
+    stroke-width: 1;
+    stroke-dasharray: 3 5;
+  }
+
+  :global([data-style='bw']) .bw-wireframe-seal {
+    fill: none;
+    stroke: var(--text-secondary);
+    stroke-width: 1;
+    stroke-linejoin: miter;
+    transform-origin: 140px 140px;
+  }
+
+  :global([data-style='bw']) .bw-wireframe-seal.is-orbiting {
+    animation: retro-orbit 34s linear infinite;
+  }
+
+  :global([data-style='bw']) .bw-corner-mark {
+    fill: none;
+    stroke: var(--border-contrast);
+    stroke-width: 2;
+    stroke-linecap: square;
+  }
+
+  :global([data-style='bw']) .bw-crosshair {
+    stroke: var(--border-contrast);
+    stroke-width: 1.25;
+  }
+
+  :global([data-style='bw']) .vinyl-cover {
+    inset: 34px;
+    width: calc(100% - 68px);
+    height: calc(100% - 68px);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-contrast);
+    box-sizing: border-box;
+    z-index: 3;
+  }
+
+  :global([data-style='bw']) .vinyl-groove {
+    border-style: solid;
+    border-color: var(--divider);
+  }
+
+  :global([data-style='bw']) .vinyl-center-label {
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    box-shadow: none;
+    border: 1px solid var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .lyrics-view-wrap {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    padding: var(--space-2);
+    box-sizing: border-box;
+  }
+
+  :global([data-style='bw']) .track-hero-title {
+    font-family: var(--font-display);
+    font-size: 36px;
+    font-weight: var(--fw-bold);
+    letter-spacing: -0.04em;
+    line-height: 1.05;
+    text-transform: uppercase;
+  }
+
+  :global([data-style='bw']) .track-hero-artist {
+    font-family: var(--font-mono);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  :global([data-style='bw']) .track-hero-artist::before {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    background-color: var(--text-muted);
+    transform: rotate(45deg);
+    flex-shrink: 0;
+  }
+
+  :global([data-style='bw']) .loading-badge,
+  :global([data-style='bw']) .maucx-creator-badge {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border: 1px solid var(--surface-contrast);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 2px 8px;
+  }
+
+  :global([data-style='bw']) .track-hero-sub {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  :global([data-style='bw']) .track-hero-sub .dot-sep {
+    display: none;
+  }
+
+  :global([data-style='bw']) .track-hero-sub span:not(.dot-sep) {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    padding: 2px 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .telemetry-codec-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+  }
+
+  :global([data-style='bw']) .tele-capsule {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: var(--radius-sm);
+    line-height: 1.2;
+  }
+
+  :global([data-style='bw']) .tele-capsule-cream {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border: 1px solid var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .tele-capsule-champagne {
+    background-color: var(--surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .tele-capsule-amber {
+    background-color: var(--surface-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .tele-capsule-outline {
+    background-color: var(--surface);
+    color: var(--text-secondary);
+    border: 1px dashed var(--divider);
+  }
+
+  :global([data-style='bw']) .platform-links-block,
+  :global([data-style='bw']) .advanced-playback-tools {
+    background-color: var(--surface);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .collapsible-header {
+    border-radius: var(--radius-sm);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .collapsible-header:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .collapsible-title,
+  :global([data-style='bw']) .links-title {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.12em;
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  :global([data-style='bw']) .collapsible-title::before,
+  :global([data-style='bw']) .links-title::before {
+    content: '>>';
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+  }
+
+  :global([data-style='bw']) .collapsible-header:hover .collapsible-title,
+  :global([data-style='bw']) .collapsible-header:hover .collapsible-title::before,
+  :global([data-style='bw']) .collapsible-header:hover .collapsible-chevron {
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .collapsible-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border-radius: var(--radius-sm);
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .collapsible-badge.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .collapsible-header:hover .collapsible-badge {
+    background-color: var(--surface);
+    color: var(--text-primary);
+    border-color: var(--surface);
+  }
+
+  :global([data-style='bw']) .collapsible-chevron {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .collapsible-chevron.is-rotated {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .no-links-notice {
+    font-family: var(--font-mono);
+    font-style: normal;
+  }
+
+  :global([data-style='bw']) .link-chip {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    padding: 5px var(--space-2);
+    color: var(--text-primary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .link-chip:hover {
+    background-color: var(--surface-contrast);
+    border-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .link-chip:hover .platform-handle {
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .tool-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .ab-tool-btn,
+  :global([data-style='bw']) .sleep-pill-btn {
+    background-color: var(--surface);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 3px 9px;
+    color: var(--text-secondary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .ab-tool-btn:hover:not(.is-active),
+  :global([data-style='bw']) .sleep-pill-btn:hover:not(.is-active),
+  :global([data-style='bw']) .ab-tool-btn.is-active,
+  :global([data-style='bw']) .sleep-pill-btn.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .ab-tool-btn.is-clear {
+    color: var(--text-primary);
+    border: 1px dashed var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .ab-tool-btn.is-clear:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-style: solid;
+  }
+
+  :global([data-style='bw']) .sleep-active-time {
+    color: var(--text-primary);
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='bw']) .ab-tool-btn:focus-visible,
+  :global([data-style='bw']) .sleep-pill-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .hero-time,
+  :global([data-style='bw']) .volume-num {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    padding: 2px 6px;
+    color: var(--text-primary);
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='bw']) .volume-icon-slot {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .now-playing-nav {
+    border-bottom: 2px solid var(--border-contrast);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .vinyl-disc,
+  :global([data-style='bw'][data-contrast='high']) .platform-links-block,
+  :global([data-style='bw'][data-contrast='high']) .advanced-playback-tools,
+  :global([data-style='bw'][data-contrast='high']) .view-mode-tabs,
+  :global([data-style='bw'][data-contrast='high']) .lyrics-view-wrap {
+    border: 2px solid var(--border-contrast);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :global([data-style='bw']) .bw-wireframe-seal.is-orbiting {
       animation: none !important;
       transform: none !important;
     }

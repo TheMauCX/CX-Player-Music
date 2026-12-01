@@ -176,4 +176,21 @@
     box-shadow: var(--glow-active);
     border-color: var(--brand-magenta);
   }
+
+  /* B&W: campo rectangular con borde wireframe nitido */
+  :global([data-style='bw']) .neu-input-wrapper {
+    border-radius: 0;
+    box-shadow: none;
+    border: var(--control-border);
+    border-color: var(--text-secondary);
+    background-color: transparent;
+    transition: none;
+  }
+  :global([data-style='bw']) .neu-input-wrapper input {
+    font-family: var(--font-mono);
+  }
+  :global([data-style='bw']) .neu-input-wrapper.is-focused {
+    box-shadow: var(--glow-active);
+    border-color: var(--brand-magenta);
+  }
 </style>

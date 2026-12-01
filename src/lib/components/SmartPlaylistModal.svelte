@@ -725,4 +725,143 @@
     border: 1.5px solid var(--status-danger);
     border-radius: var(--radius-sm);
   }
+
+  /* B&W: constructor editorial 0px con borde 1px e inversión binaria en chips/botones */
+  :global([data-style='bw']) .modal-backdrop {
+    backdrop-filter: none;
+  }
+
+  :global([data-style='bw']) .modal-dialog {
+    background-color: var(--surface-elevated);
+    border: 1px solid var(--border-contrast);
+    box-shadow: none;
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='bw']) .modal-header {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .modal-title {
+    font-family: var(--font-mono);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .modal-footer {
+    background-color: var(--surface);
+    border-top: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .field-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .neu-input {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .neu-input:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .neu-select {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-control);
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+  }
+
+  :global([data-style='bw']) .neu-select:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .match-option-btn {
+    border-radius: var(--radius-control);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .match-option-btn:hover {
+    background-color: var(--surface-row-hover);
+    color: var(--text-primary);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .match-option-btn.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .match-option-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .add-rule-btn {
+    border-radius: var(--radius-control);
+    border: 1px solid var(--border-contrast);
+    background-color: var(--surface);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 3px 10px;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .add-rule-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .add-rule-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .remove-rule-btn {
+    border-radius: var(--radius-control);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .remove-rule-btn:hover:not(:disabled) {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .remove-rule-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .error-banner {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border: 1px solid var(--surface-contrast);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+  }
 </style>

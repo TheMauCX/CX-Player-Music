@@ -101,6 +101,14 @@ describe('IPC Client & Wrappers (Mock Environment)', () => {
     expect(s1.theme).toBe('light');
     expect(s1.highContrast).toBe(true);
 
+    const s2 = await ipc.settingsSet({
+      ...s1,
+      uiStyle: 'bw',
+      theme: 'dark',
+    });
+    expect(s2.uiStyle).toBe('bw');
+    expect(s2.theme).toBe('dark');
+
     // Restaurar estilo por defecto para no afectar tests posteriores
     await ipc.settingsSet({ ...ipc.DEFAULT_SETTINGS });
   });
@@ -205,13 +213,20 @@ describe('Svelte 5 Reactive Stores', () => {
     await settingsStore.toggleUiStyle();
     expect(settingsStore.uiStyle).toBe('retro-jp');
 
+    await settingsStore.toggleUiStyle();
+    expect(settingsStore.uiStyle).toBe('bw');
+
     await settingsStore.setTheme('dark');
     expect(settingsStore.theme).toBe('dark');
-    expect(settingsStore.uiStyle).toBe('retro-jp');
+    expect(settingsStore.uiStyle).toBe('bw');
 
     await settingsStore.toggleTheme();
     expect(settingsStore.theme).toBe('light');
-    expect(settingsStore.uiStyle).toBe('retro-jp');
+    expect(settingsStore.uiStyle).toBe('bw');
+
+    await settingsStore.toggleUiStyle();
+    expect(settingsStore.uiStyle).toBe('neumorphic');
+    expect(settingsStore.theme).toBe('light');
 
     await settingsStore.setHighContrast(true);
     expect(settingsStore.highContrast).toBe(true);

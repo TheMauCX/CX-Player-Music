@@ -60,3 +60,16 @@ Superficie base: `--surface` (`#F7ECE6`).
 
 ## 5. Verificación de ausencia de colores literales
 Todos los componentes Svelte, módulos TypeScript y hojas de estilo dentro de `src/` consumen exclusivamente tokens definidos en `src/lib/styles/tokens.css`. Cero ocurrencias de `#...`, `rgb()` o `hsl()` fuera de `tokens.css` y `assets/brand/logo.svg`.
+
+## B&W (data-style='bw') - WCAG 2.1
+
+Paleta 100 % acromática. Razones calculadas con la luminancia relativa WCAG 2.1 y verificadas en `src/design-tokens.test.ts`.
+
+| Par | Oscuro | Claro | Requisito |
+|---|---|---|---|
+| `--text-primary` / `--surface` | #FFFFFF / #080808 = 20.03:1 | #0A0A0A / #F5F5F5 = 18.16:1 | AAA (> 11:1) |
+| `--text-secondary` / `--surface` | #B8B8B8 / #080808 = 10.10:1 | #474747 / #F5F5F5 = 8.52:1 | AA (>= 4.5:1) |
+| `--text-muted` / `--surface` | #8A8A8A / #080808 = 5.80:1 | #636363 / #F5F5F5 = 5.51:1 | AA (>= 4.5:1) |
+| `--text-accent` / `--surface` | #FFFFFF = 20.03:1 | #0A0A0A = 18.16:1 | AA (>= 4.5:1) |
+| `--brand-magenta` (UI) / `--surface` | #FFFFFF = 20.03:1 | #0A0A0A = 18.16:1 | UI (>= 3.0:1) |
+| `--text-on-contrast` / `--surface-contrast` | #080808 / #FFFFFF = 20.03:1 | #F5F5F5 / #0A0A0A = 18.16:1 | AA (>= 4.5:1) |

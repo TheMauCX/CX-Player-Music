@@ -366,6 +366,7 @@ pub enum UiStyle {
     #[default]
     Neumorphic,
     RetroJp,
+    Bw,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -418,6 +419,12 @@ pub struct Settings {
     pub mini_player_always_on_top: bool,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    #[serde(default)]
+    pub catalog_url: Option<String>,
+    #[serde(default = "default_true")]
+    pub catalog_auto_sync: bool,
+    #[serde(default)]
+    pub catalog_dest_dir: Option<String>,
 }
 
 impl Default for Settings {
@@ -438,6 +445,9 @@ impl Default for Settings {
             backup_path: None,
             mini_player_always_on_top: true,
             auto_check_updates: true,
+            catalog_url: None,
+            catalog_auto_sync: true,
+            catalog_dest_dir: None,
         }
     }
 }
@@ -544,6 +554,100 @@ pub struct PackProgressEvent {
     pub message: Option<String>,
 }
 
+/// Entrada de pista dentro del manifiesto de catálogo remoto (`CatalogManifest`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogTrackEntry {
+    pub key: String,
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub links: Vec<TrackLink>,
+    #[serde(default, alias = "lrcUrl")]
+    pub lyrics_url: Option<String>,
+    #[serde(default, alias = "lrcSha256")]
+    pub lyrics_sha256: Option<String>,
+}
+
+/// Tipo de portada propia incluida en el catálogo remoto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CatalogCoverKind {
+    Album,
+    Artist,
+}
+
+/// Entrada de portada propia dentro del manifiesto de catálogo remoto.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCoverEntry {
+    pub kind: CatalogCoverKind,
+    pub name: String,
+    pub file: String,
+    pub url: String,
+    pub sha256: String,
+}
+
+/// Manifiesto de catálogo remoto sincronizable (`docs/contracts/ipc.md` §2.9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogManifest {
+    pub format: String,
+    pub version: u32,
+    pub id: String,
+    pub name: String,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub tracks: Vec<CatalogTrackEntry>,
+    #[serde(default)]
+    pub covers: Vec<CatalogCoverEntry>,
+}
+
+/// Resultado de comprobar el catálogo remoto respecto al estado local.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogCheckResult {
+    pub manifest_name: String,
+    pub updated_at: i64,
+    pub total_tracks: usize,
+    pub new_or_updated_tracks: usize,
+    pub pending_bytes: u64,
+    pub pending_keys: Vec<String>,
+    pub up_to_date: bool,
+}
+
+/// Fase de sincronización del catálogo remoto (`docs/contracts/ipc.md` §2.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CatalogSyncPhase {
+    Checking,
+    Downloading,
+    Applying,
+    Done,
+    Error,
+}
+
+/// Evento de progreso de sincronización de catálogo emitido por `catalog://sync`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogSyncProgressEvent {
+    pub phase: CatalogSyncPhase,
+    pub done_files: usize,
+    pub total_files: usize,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub current_file: Option<String>,
+    pub added_tracks: usize,
+    pub message: Option<String>,
+}
+
 /// Estado global gestionado por Tauri (`app.manage(AppState)`), ampliado en WP08 y Fase 2 (WP16).
 pub struct AppState {
     pub db: Arc<Db>,
@@ -559,6 +663,7 @@ pub struct AppState {
     pub scan_cancel: Arc<AtomicBool>,
     pub viz_enabled: Arc<AtomicBool>,
     pub cache_dir: PathBuf,
+    pub catalog_sync_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -590,6 +695,7 @@ impl AppState {
             scan_cancel: Arc::new(AtomicBool::new(false)),
             viz_enabled: Arc::new(AtomicBool::new(true)),
             cache_dir,
+            catalog_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 }

@@ -37,11 +37,17 @@
   }
 </script>
 
-<div class="date-filter-bar" role="group" aria-label="Filtrar pistas por fecha">
+<div
+  class="date-filter-bar"
+  class:is-active={active}
+  role="group"
+  aria-label="Filtrar pistas por fecha"
+>
   <label class="field">
     <span class="field-label">Fecha de</span>
     <select
       class="control"
+      class:is-active={active}
       value={filter.field}
       onchange={(e) => update({ field: e.currentTarget.value as DateField })}
     >
@@ -55,6 +61,7 @@
     <span class="field-label">Rango</span>
     <select
       class="control"
+      class:is-active={filter.range !== 'all'}
       value={filter.range}
       onchange={(e) => update({ range: e.currentTarget.value as DateRangePreset })}
     >
@@ -69,6 +76,7 @@
       <span class="field-label">Desde</span>
       <input
         class="control"
+        class:is-active={Boolean(filter.from)}
         type="date"
         value={filter.from}
         max={filter.to || undefined}
@@ -79,6 +87,7 @@
       <span class="field-label">Hasta</span>
       <input
         class="control"
+        class:is-active={Boolean(filter.to)}
         type="date"
         value={filter.to}
         min={filter.from || undefined}
@@ -217,6 +226,73 @@
   }
 
   :global([data-style='retro-jp']) .clear-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  /* B&W: barra rectangular afilada 0px con inversión binaria en filtros activos */
+  :global([data-style='bw']) .date-filter-bar {
+    background-color: var(--surface-elevated);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .field-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.08em;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .control {
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :global([data-style='bw']) .control:hover {
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .control.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='bw']) .control option {
+    background-color: var(--surface);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .control:focus-visible {
+    box-shadow: var(--glow-active);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .clear-btn {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--surface-contrast);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .clear-btn:hover {
+    background-color: var(--surface);
+    color: var(--text-primary);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .clear-btn:focus-visible {
     box-shadow: var(--glow-active);
   }
 </style>

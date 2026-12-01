@@ -598,4 +598,86 @@
   :global([data-style='retro-jp']) .action-btn:focus-visible {
     box-shadow: var(--glow-active);
   }
+
+  /* B&W: drawer editorial 0px con borde 1px, filas SIEMPRE planas (--neu-flat) e inversión binaria */
+  :global([data-style='bw']) .queue-drawer-panel {
+    background-color: var(--surface-elevated);
+    border-left: 1px solid var(--border-contrast);
+    border-radius: var(--radius-panel);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .queue-drawer-header {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .drawer-title {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  :global([data-style='bw']) .queue-count {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 1px 7px;
+    border-radius: var(--radius-sm);
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='bw']) .empty-icon-wrap {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .queue-row {
+    box-shadow: var(--neu-flat);
+    border-bottom: 1px solid var(--divider);
+    border-left: 3px solid transparent;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .queue-row:hover {
+    background-color: var(--surface-row-hover);
+    box-shadow: var(--neu-flat);
+  }
+
+  :global([data-style='bw']) .queue-row.is-active {
+    background-color: var(--surface-row-active);
+    border-left-color: var(--surface-contrast);
+    box-shadow: var(--neu-flat);
+  }
+
+  :global([data-style='bw']) .queue-row.is-active .queue-row-index,
+  :global([data-style='bw']) .queue-row.is-active .row-title {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .queue-row-main:focus-visible {
+    box-shadow: var(--glow-active);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .action-btn {
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .action-btn:hover:not(:disabled),
+  :global([data-style='bw']) .action-btn.remove-btn:hover:not(:disabled) {
+    border-color: var(--surface-contrast);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .action-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
 </style>

@@ -996,4 +996,216 @@
   :global([data-style='retro-jp'][data-contrast='high']) .sleep-dropdown-menu {
     border: 2px solid var(--border-contrast);
   }
+
+  /* B&W: consola monocroma de rejilla 1px, portada 0px y tiempos mono preservando holgura vertical */
+  :global([data-style='bw']) .playerbar-shell {
+    background-color: var(--surface);
+    border-top: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .cover-art-container {
+    border-radius: var(--radius-sm);
+    background-color: var(--surface);
+    border: 1px solid var(--border-contrast);
+    box-shadow: none;
+    color: var(--text-primary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .cover-art-container:hover {
+    transform: none;
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .cover-art-container:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .loading-pill,
+  :global([data-style='bw']) .maucx-pill {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border: 1px solid var(--surface-contrast);
+    padding: 1px 6px;
+  }
+
+  :global([data-style='bw']) .track-title {
+    font-family: var(--font-display);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-bold);
+    letter-spacing: -0.01em;
+    text-transform: uppercase;
+  }
+
+  :global([data-style='bw']) .track-artist {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  :global([data-style='bw']) .track-album {
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  :global([data-style='bw']) .fav-toggle-btn {
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .fav-toggle-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    transform: none;
+  }
+
+  :global([data-style='bw']) .fav-toggle-btn.is-active {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .fav-toggle-btn.is-active:hover {
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .fav-toggle-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .ab-btn {
+    background-color: var(--surface);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .ab-btn:hover:not(.is-set),
+  :global([data-style='bw']) .ab-btn.is-set {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .ab-clear-btn {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--divider);
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .ab-clear-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .ab-btn:focus-visible,
+  :global([data-style='bw']) .ab-clear-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .sleep-toggle-btn {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    padding: 3px 8px;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .sleep-toggle-btn:hover:not(.is-active),
+  :global([data-style='bw']) .sleep-toggle-btn.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .sleep-toggle-btn:focus-visible,
+  :global([data-style='bw']) .sleep-option-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .sleep-dropdown-menu {
+    background-color: var(--surface);
+    border: 1px solid var(--border-contrast);
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .sleep-menu-title {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--divider);
+    padding-bottom: 4px;
+    margin-bottom: 2px;
+  }
+
+  :global([data-style='bw']) .sleep-option-btn {
+    font-family: var(--font-mono);
+    font-weight: var(--fw-bold);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .sleep-option-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .time-label {
+    color: var(--text-primary);
+    font-weight: var(--fw-bold);
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    padding: 2px 6px;
+    min-width: 44px;
+    letter-spacing: 0.04em;
+  }
+
+  :global([data-style='bw']) .vol-icon-btn {
+    color: var(--text-primary);
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .vol-icon-btn:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+  }
+
+  :global([data-style='bw']) .aux-views {
+    border-left: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .playerbar-shell {
+    border-top: 2px solid var(--border-contrast);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .cover-art-container {
+    border: 2px solid var(--border-contrast);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .aux-views {
+    border-left: 2px solid var(--border-contrast);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .sleep-dropdown-menu {
+    border: 2px solid var(--border-contrast);
+  }
 </style>

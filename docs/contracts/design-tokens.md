@@ -1,6 +1,6 @@
 # Contrato Congelado: Sistema de Diseño y Tokens (`design-tokens.md`)
 
-> **Estado:** AMPLIADO EN FASE 3 (WP25 — Multi-Estilo: `neumorphic` + `retro-jp`). Ningún componente o vista fuera de `src/lib/styles/tokens.css` puede contener colores hexadecimales (`#...`), `rgb()` ni `hsl()` literales.
+> **Estado:** AMPLIADO EN FASE 4 (WP31 — Multi-Estilo: `neumorphic` + `retro-jp` + `bw`). Ningún componente o vista fuera de `src/lib/styles/tokens.css` puede contener colores hexadecimales (`#...`), `rgb()` ni `hsl()` literales.
 
 ---
 
@@ -9,6 +9,7 @@
 - **Estilo visual (`data-style`):**
   - **Neumorfismo CX (por defecto):** `<html data-style="neumorphic">` (o ausencia de atributo `data-style`).
   - **Retro-Futurismo Japonés (`retro-jp`):** `<html data-style="retro-jp">`.
+  - **Editorial Brutalista Monocromo (`B&W`, `bw`):** `<html data-style="bw">`.
 - **Polaridad (`data-theme`) dentro de cada estilo:**
   - **Tema oscuro (por defecto):** `<html data-theme="dark">` (o ausencia de atributo `:root`).
   - **Tema claro:** `<html data-theme="light">`.
@@ -175,3 +176,46 @@ En `[data-style='retro-jp']`:
 - `--glow-active`: `0 0 0 2px var(--brand-magenta)`.
 - `--radius-sm`: `6px`, `--radius-control`: `999px` (píldoras para botones/badges) o `14px` según el componente, `--radius-panel`: `18px`.
 - Los componentes base y las vistas pueden aplicar variantes de diseño específicas bajo `:global([data-style='retro-jp'])` (manteniendo cero hex/rgb literales fuera de `src/lib/styles/tokens.css`, sin animar `box-shadow`, y preservando intacto el estilo `neumorphic`).
+
+---
+
+## 5. Sistema Visual Terciario: Editorial Brutalista Monocromo (`B&W` — `data-style="bw"`)
+
+El estilo `bw` (**B&W**) adopta una estética **Acid Graphics / Brutalismo Editorial Monocromo** 100 % acromática: rejilla wireframe suiza de `1px`, esquinas afiladas (`0px–2px`), tipografía cinética de alto contraste (`Manrope` bold + `JetBrains Mono`), inversión binaria instantánea (blanco ↔ negro) en estados hover/activos, glifos `//` y `>>`, y visualizador de ondas espectrales monocromas en crestas (*ridgeline*).
+
+### 5.1 Paleta y tokens WCAG 2.1 (`bw`)
+
+| Variable CSS | B&W Oscuro (`[data-style='bw']`, `[data-theme='dark']`) | B&W Claro (`[data-style='bw'][data-theme='light']`) | Uso |
+|---|---|---|---|
+| `--surface` | `#080808` | `#F5F5F5` | Fondo base principal |
+| `--surface-elevated` | `#111111` | `#EAEAEA` | Superficie secundaria de paneles/cabeceras |
+| `--surface-contrast` | `#FFFFFF` | `#0A0A0A` | Bloques/controles de inversión binaria pura |
+| `--text-on-contrast` | `#080808` | `#F5F5F5` | Texto dentro de `--surface-contrast` (20.03:1 / 18.16:1) |
+| `--surface-row-hover` | `#161616` | `#E4E4E4` | Hover plano de filas de listas |
+| `--surface-row-active` | `#1F1F1F` | `#DADADA` | Fila activa / pista sonando |
+| `--surface-overlay` | `rgba(8, 8, 8, 0.88)` | `rgba(10, 10, 10, 0.62)` | Backdrop de modales / drawers |
+| `--text-primary` | `#FFFFFF` | `#0A0A0A` | Texto principal (20.03:1 / 18.16:1) |
+| `--text-secondary` | `#B8B8B8` | `#474747` | Texto secundario / metadatos (10.10:1 / 8.52:1) |
+| `--text-muted` | `#8A8A8A` | `#636363` | Texto técnico atenuado / deshabilitado (5.80:1 / 5.51:1) |
+| `--brand-magenta` *(acento UI monocromo)* | `#FFFFFF` | `#0A0A0A` | Acento puro en progreso, foco y visualizador (20.03:1 / 18.16:1) |
+| `--brand-magenta-glow` | `rgba(255, 255, 255, 0.34)` | `rgba(10, 10, 10, 0.24)` | Resplandor monocromo sutil |
+| `--brand-magenta-subtle` | `rgba(255, 255, 255, 0.12)` | `rgba(10, 10, 10, 0.08)` | Tintado sutil seleccionado |
+| `--brand-magenta-ink` | `#0A0A0A` | `#0A0A0A` | Acento texto claro (18.16:1) |
+| `--brand-magenta-soft` | `#FFFFFF` | `#0A0A0A` | Acento texto oscuro (20.03:1 / 18.16:1) |
+| `--text-accent` | `var(--brand-magenta-soft)` | `var(--brand-magenta-ink)` | Texto acentuado accesible |
+| `--divider` | `rgba(255, 255, 255, 0.22)` | `rgba(10, 10, 10, 0.22)` | Líneas wireframe de rejilla `1px` |
+| `--border-contrast` | `#FFFFFF` | `#0A0A0A` | Borde reforzado en alto contraste |
+| `--shadow-hard` | `#FFFFFF` | `#0A0A0A` | Desplazamiento gráfico duro de 2px opcional |
+| `--status-danger` | `#FFFFFF` | `#0A0A0A` | Avisos críticos en monocromo con borde/icono explícito |
+| `--status-warning` | `#D4D4D4` | `#2E2E2E` | Avisos secundarios monocromos |
+
+### 5.2 Geometría y reglas en `bw` (wireframe afilado + inversión binaria)
+
+En `[data-style='bw']`:
+- `--neu-raised`: `0 0 0 1px var(--divider)` (marco wireframe limpio de 1px, cero sombra difusa).
+- `--neu-raised-sm`: `0 0 0 1px var(--divider)`.
+- `--neu-inset`: `inset 0 0 0 1px var(--text-secondary)` (contorno técnico nítido).
+- `--glow-active`: `0 0 0 2px var(--brand-magenta)`.
+- `--radius-sm`: `0px`, `--radius-control`: `2px`, `--radius-panel`: `0px`, `--radius-round`: `50%`.
+- `--font-display`: `var(--font-sans)` (Manrope bold/tight-tracking editorial suizo).
+- Todas las variaciones estructurales de `bw` usan `:global([data-style='bw'])`, respetan cero hex/rgb/hsl literales fuera de `src/lib/styles/tokens.css`, prohíben animar `box-shadow` y mantienen intactos `neumorphic` y `retro-jp`.

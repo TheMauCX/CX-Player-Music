@@ -494,6 +494,8 @@ pub fn run() {
             commands::settings_set,
             commands::app_check_update,
             commands::app_install_update,
+            commands::catalog_check,
+            commands::catalog_sync,
         ]);
 
     if let Err(e) = builder.run(tauri::generate_context!()) {

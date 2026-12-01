@@ -233,4 +233,45 @@
   :global([data-style='retro-jp']) .path-label {
     color: var(--text-secondary);
   }
+
+  /* B&W: barra editorial de progreso 0px con borde 1px y contador invertido */
+  :global([data-style='bw']) .scan-banner-container {
+    background-color: var(--surface-elevated);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .scan-spinner {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='bw']) .scan-title {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  :global([data-style='bw']) .scan-stats {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    padding: 1px 8px;
+    border-radius: var(--radius-sm);
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='bw']) .progress-track {
+    height: 6px;
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .progress-fill {
+    background-color: var(--surface-contrast);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .path-label {
+    color: var(--text-secondary);
+  }
 </style>

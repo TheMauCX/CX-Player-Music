@@ -1,6 +1,5 @@
 <script lang="ts">
   import NeuInput from './NeuInput.svelte';
-  import NeuIconButton from './NeuIconButton.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
   import Icon from './Icon.svelte';
   import logoUrl from '../../../assets/brand/logo-mark.png';
@@ -61,7 +60,7 @@
     </NeuInput>
   </div>
 
-  <!-- Right Actions: View shortcuts, ThemeSwitch, Settings -->
+  <!-- Right Actions: View shortcuts, ThemeSwitch -->
   <div class="topbar-actions">
     <!-- Quick view switches -->
     <div class="view-toggles">
@@ -90,16 +89,6 @@
 
     <!-- Theme Switch (Dualidad Luz / Sombra) -->
     <ThemeSwitch />
-
-    <!-- Settings Gear Button -->
-    <NeuIconButton
-      ariaLabel="Ajustes de CX Player"
-      size="sm"
-      active={activeView === 'settings'}
-      onclick={() => onNavigate?.('settings')}
-    >
-      <Icon name="gear" size={16} />
-    </NeuIconButton>
   </div>
 </header>
 
@@ -299,6 +288,108 @@
   }
 
   :global([data-style='retro-jp'][data-contrast='high']) .view-toggles {
+    border: 2px solid var(--border-contrast);
+  }
+
+  /* B&W: rejilla suiza 1px, esquinas afiladas e inversión binaria en estados activos y hover */
+  :global([data-style='bw']) .topbar-shell {
+    background-color: var(--surface);
+    border-bottom: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .brand-button {
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    padding: var(--space-1) var(--space-2);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .brand-button:hover {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    transform: none;
+  }
+
+  :global([data-style='bw']) .brand-button:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw']) .brand-logo-img {
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--divider);
+    box-sizing: border-box;
+    filter: grayscale(1) contrast(1.2);
+  }
+
+  :global([data-style='bw']) .brand-title {
+    font-family: var(--font-display);
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  :global([data-style='bw']) .brand-title::before {
+    content: '';
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    background-color: var(--text-muted);
+    transform: rotate(45deg);
+    flex-shrink: 0;
+  }
+
+  :global([data-style='bw']) .brand-button:hover .brand-title {
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .brand-button:hover .brand-title::before {
+    background-color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .view-toggles {
+    background-color: var(--surface);
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+  }
+
+  :global([data-style='bw']) .view-pill-btn {
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: var(--space-1) var(--space-3);
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .view-pill-btn:hover,
+  :global([data-style='bw']) .view-pill-btn.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
+    box-shadow: none;
+  }
+
+  :global([data-style='bw']) .view-pill-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .topbar-shell {
+    border-bottom: 2px solid var(--border-contrast);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .view-toggles {
     border: 2px solid var(--border-contrast);
   }
 </style>

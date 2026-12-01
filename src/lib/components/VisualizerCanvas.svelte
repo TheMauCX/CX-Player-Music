@@ -6,12 +6,17 @@
   export interface VisualizerThemeColors {
     brandMagenta: string;
     brandMagentaGlow: string;
+    brandMagentaSubtle: string;
     surface: string;
     surfaceElevated: string;
+    textPrimary: string;
+    textSecondary: string;
+    textMuted: string;
     retroAmber: string;
     retroChampagne: string;
     divider: string;
     isRetroJp: boolean;
+    isBw: boolean;
   }
 
   /**
@@ -24,33 +29,50 @@
       return {
         brandMagenta: 'currentColor',
         brandMagentaGlow: 'currentColor',
+        brandMagentaSubtle: 'transparent',
         surface: 'transparent',
         surfaceElevated: 'transparent',
+        textPrimary: 'currentColor',
+        textSecondary: 'currentColor',
+        textMuted: 'currentColor',
         retroAmber: 'currentColor',
         retroChampagne: 'currentColor',
         divider: 'currentColor',
         isRetroJp: false,
+        isBw: false,
       };
     }
     const root = targetDoc.documentElement;
     const styles = getComputedStyle(root);
     const brandMagenta = styles.getPropertyValue('--brand-magenta').trim() || 'currentColor';
     const brandMagentaGlow = styles.getPropertyValue('--brand-magenta-glow').trim() || brandMagenta;
+    const brandMagentaSubtle =
+      styles.getPropertyValue('--brand-magenta-subtle').trim() || brandMagentaGlow;
     const surface = styles.getPropertyValue('--surface').trim() || 'transparent';
     const surfaceElevated = styles.getPropertyValue('--surface-elevated').trim() || surface;
+    const textPrimary = styles.getPropertyValue('--text-primary').trim() || brandMagenta;
+    const textSecondary = styles.getPropertyValue('--text-secondary').trim() || textPrimary;
+    const textMuted = styles.getPropertyValue('--text-muted').trim() || textSecondary;
     const retroAmber = styles.getPropertyValue('--retro-amber').trim() || brandMagenta;
     const retroChampagne = styles.getPropertyValue('--retro-champagne').trim() || brandMagentaGlow;
     const divider = styles.getPropertyValue('--divider').trim() || 'transparent';
-    const isRetroJp = root.getAttribute('data-style') === 'retro-jp';
+    const activeStyle = root.dataset?.style ?? root.getAttribute?.('data-style') ?? '';
+    const isRetroJp = activeStyle === 'retro-jp';
+    const isBw = activeStyle === 'bw';
     return {
       brandMagenta,
       brandMagentaGlow,
+      brandMagentaSubtle,
       surface,
       surfaceElevated,
+      textPrimary,
+      textSecondary,
+      textMuted,
       retroAmber,
       retroChampagne,
       divider,
       isRetroJp,
+      isBw,
     };
   }
 
@@ -82,12 +104,18 @@
     isPlaying?: boolean;
     width?: number;
     height?: number;
+    ontoggle?: () => void;
   }
 
-  let { mode = 'bars', isPlaying = false, width = 280, height = 52 }: Props = $props();
+  let { mode = 'bars', isPlaying = false, width = 280, height = 52, ontoggle }: Props = $props();
+
+  const BW_RIDGE_LAYERS = 4;
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let bands = $state<number[]>(new Array<number>(VIZ_BAND_COUNT).fill(0));
+  let ridgeHistory: number[][] = Array.from({ length: BW_RIDGE_LAYERS }, () =>
+    new Array<number>(VIZ_BAND_COUNT).fill(0),
+  );
   let styleRevision = $state(0);
   let isDocumentVisible = $state<boolean>(
     typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true,
@@ -96,6 +124,160 @@
   const vizActive = $derived(
     shouldEnableVisualizer(mode, isDocumentVisible ? 'visible' : 'hidden'),
   );
+
+  function traceSmoothCurve(
+    ctx: CanvasRenderingContext2D,
+    points: readonly { x: number; y: number }[],
+  ): void {
+    if (points.length === 0) return;
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 0; i < points.length - 1; i++) {
+      const curr = points[i];
+      const next = points[i + 1];
+      const midX = (curr.x + next.x) * 0.5;
+      const midY = (curr.y + next.y) * 0.5;
+      ctx.quadraticCurveTo(curr.x, curr.y, midX, midY);
+    }
+    const last = points[points.length - 1];
+    ctx.lineTo(last.x, last.y);
+  }
+
+  function renderBwBars(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    colors: VisualizerThemeColors,
+  ): void {
+    const baselineY = h - 0.5;
+    const slotW = w / VIZ_BAND_COUNT;
+    const barW = Math.max(1, Math.min(2.5, slotW * 0.55));
+    const xPad = (slotW - barW) * 0.5;
+    const minBarHeight = 2;
+    const maxBarHeight = Math.max(minBarHeight, h - 4);
+
+    // Línea base 1px de alto contraste
+    ctx.save();
+    ctx.strokeStyle = colors.textPrimary;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, baselineY);
+    ctx.lineTo(w, baselineY);
+    ctx.stroke();
+
+    // Barras finas afiladas con radio 0px
+    ctx.fillStyle = colors.textPrimary;
+    for (let i = 0; i < VIZ_BAND_COUNT; i++) {
+      const level = isPlaying ? (bands[i] ?? 0) : 0;
+      const barH = Math.max(minBarHeight, minBarHeight + level * (maxBarHeight - minBarHeight));
+      const x = Math.round(i * slotW + xPad);
+      const y = h - 1 - barH;
+      ctx.fillRect(x, y, barW, barH);
+    }
+    ctx.restore();
+  }
+
+  function renderBwRidgeline(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    colors: VisualizerThemeColors,
+  ): void {
+    const shiftRange = Math.min(22, w * 0.085);
+    const haloDepth = Math.max(8, h * 0.22);
+
+    for (let layer = 0; layer < BW_RIDGE_LAYERS; layer++) {
+      const depth = layer / (BW_RIDGE_LAYERS - 1);
+      const startX = 6 + (1 - depth) * shiftRange;
+      const endX = w - 6 - depth * shiftRange;
+      const usableW = Math.max(1, endX - startX);
+
+      const baseYLeft = h * (0.35 + depth * 0.43);
+      const baseYRight = baseYLeft + h * 0.1;
+      const maxAmp = h * (0.32 + depth * 0.16);
+
+      const histSlot = BW_RIDGE_LAYERS - 1 - layer;
+      const slotBands = ridgeHistory[histSlot] ?? bands;
+      const slotHasEnergy = slotBands.some((v) => v > 0.001);
+      const srcBands = slotHasEnergy ? slotBands : bands;
+      const ampScale = slotHasEnergy ? 0.72 + depth * 0.28 : 0.52 + depth * 0.48;
+
+      const points: { x: number; y: number }[] = [];
+      let minY = h;
+      let maxY = 0;
+
+      for (let i = 0; i < VIZ_BAND_COUNT; i++) {
+        const u = i / (VIZ_BAND_COUNT - 1);
+        const x = startX + u * usableW;
+        const bPrev = srcBands[Math.max(0, i - 1)] ?? 0;
+        const bCurr = srcBands[i] ?? 0;
+        const bNext = srcBands[Math.min(VIZ_BAND_COUNT - 1, i + 1)] ?? 0;
+        const smoothLevel = isPlaying ? (bPrev * 0.2 + bCurr * 0.6 + bNext * 0.2) * ampScale : 0;
+        const taper = Math.pow(Math.sin(Math.PI * u), 0.5);
+        const baseY = baseYLeft + (baseYRight - baseYLeft) * u;
+        const y = Math.max(2, Math.min(h - 2, baseY - smoothLevel * maxAmp * taper));
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        points.push({ x, y });
+      }
+
+      const first = points[0];
+      const last = points[points.length - 1];
+
+      // 1. Oclusión limpia de las crestas traseras usando --surface
+      ctx.save();
+      ctx.beginPath();
+      traceSmoothCurve(ctx, points);
+      ctx.lineTo(last.x, h);
+      ctx.lineTo(first.x, h);
+      ctx.closePath();
+      ctx.fillStyle = colors.surface;
+      ctx.fill();
+
+      // 2. Halo / sombra vertical monocroma bajo cada cresta
+      const haloGrad = ctx.createLinearGradient(
+        0,
+        Math.max(0, minY),
+        0,
+        Math.min(h, maxY + haloDepth),
+      );
+      haloGrad.addColorStop(
+        0,
+        layer === BW_RIDGE_LAYERS - 1 ? colors.brandMagentaGlow : colors.brandMagentaSubtle,
+      );
+      haloGrad.addColorStop(0.55, colors.brandMagentaSubtle);
+      haloGrad.addColorStop(1, colors.surface);
+
+      ctx.beginPath();
+      traceSmoothCurve(ctx, points);
+      for (let i = points.length - 1; i >= 0; i--) {
+        ctx.lineTo(points[i].x, Math.min(h, points[i].y + haloDepth));
+      }
+      ctx.closePath();
+      ctx.fillStyle = haloGrad;
+      ctx.fill();
+
+      // 3. Polilínea fina nítida en perspectiva
+      ctx.beginPath();
+      traceSmoothCurve(ctx, points);
+      ctx.strokeStyle =
+        layer === 3
+          ? colors.textPrimary
+          : layer === 2
+            ? colors.textSecondary
+            : layer === 1
+              ? colors.textSecondary
+              : colors.textMuted;
+      ctx.lineWidth = layer === 3 ? 1.45 : layer === 2 ? 1.2 : layer === 1 ? 1.0 : 0.85;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'butt';
+      if (layer >= 2) {
+        ctx.shadowColor = colors.brandMagentaGlow;
+        ctx.shadowBlur = layer === 3 ? 4 : 2;
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
 
   function drawRoundedBar(
     ctx: CanvasRenderingContext2D,
@@ -134,6 +316,15 @@
     ctx.clearRect(0, 0, w, h);
 
     const colors = readVisualizerThemeColors();
+
+    if (colors.isBw) {
+      if (mode === 'bars') {
+        renderBwBars(ctx, w, h, colors);
+      } else if (mode === 'smile_curve') {
+        renderBwRidgeline(ctx, w, h, colors);
+      }
+      return;
+    }
 
     if (colors.isRetroJp) {
       ctx.save();
@@ -325,7 +516,10 @@
 
     void listenVizBands((incoming) => {
       if (!cancelled) {
-        bands = normalizeBands64(incoming);
+        const normalized = normalizeBands64(incoming);
+        ridgeHistory.pop();
+        ridgeHistory.unshift(normalized);
+        bands = normalized;
       }
     }).then((fn) => {
       if (cancelled) {
@@ -371,10 +565,23 @@
 </script>
 
 {#if mode !== 'off'}
-  <div class="visualizer-canvas-wrap" aria-hidden="true">
-    <canvas bind:this={canvasEl} {width} {height} class="visualizer-canvas" data-mode={mode}
-    ></canvas>
-  </div>
+  {#if ontoggle}
+    <button
+      type="button"
+      class="visualizer-canvas-wrap is-interactive"
+      onclick={ontoggle}
+      aria-label="Alternar tipo de visualizador espectral"
+      title="Clic para cambiar tipo de visualizador"
+    >
+      <canvas bind:this={canvasEl} {width} {height} class="visualizer-canvas" data-mode={mode}
+      ></canvas>
+    </button>
+  {:else}
+    <div class="visualizer-canvas-wrap" aria-hidden="true">
+      <canvas bind:this={canvasEl} {width} {height} class="visualizer-canvas" data-mode={mode}
+      ></canvas>
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -386,12 +593,36 @@
     height: 52px;
     padding: 0 var(--space-2);
     box-sizing: border-box;
+    border: none;
+    background: transparent;
+    outline: none;
+  }
+
+  .visualizer-canvas-wrap.is-interactive {
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
+  }
+
+  .visualizer-canvas-wrap.is-interactive:hover {
+    background-color: var(--surface-row-hover);
+  }
+
+  .visualizer-canvas-wrap.is-interactive:focus-visible {
+    box-shadow: var(--glow-active);
   }
 
   .visualizer-canvas {
     width: 100%;
     height: 100%;
     display: block;
+    pointer-events: none;
+  }
+
+  :global([data-contrast='high']) .visualizer-canvas-wrap.is-interactive {
+    border: 1px solid var(--border-contrast);
   }
 
   /* Retro JP: visor técnico de espectro con marco nítido */
@@ -402,7 +633,29 @@
     padding: 4px var(--space-2);
   }
 
+  :global([data-style='retro-jp']) .visualizer-canvas-wrap.is-interactive:hover {
+    background-color: var(--surface-row-hover);
+    border-color: var(--brand-magenta);
+  }
+
   :global([data-style='retro-jp'][data-contrast='high']) .visualizer-canvas-wrap {
+    border: 2px solid var(--border-contrast);
+  }
+
+  /* B&W: visor espectral monocromo wireframe sin esquinas redondeadas */
+  :global([data-style='bw']) .visualizer-canvas-wrap {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+    padding: 4px var(--space-2);
+  }
+
+  :global([data-style='bw']) .visualizer-canvas-wrap.is-interactive:hover {
+    background-color: var(--surface-row-hover);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw'][data-contrast='high']) .visualizer-canvas-wrap {
     border: 2px solid var(--border-contrast);
   }
 </style>
