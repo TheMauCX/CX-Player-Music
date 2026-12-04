@@ -43,7 +43,11 @@ const HASH = String.fromCharCode(35);
 const H = (digits: string): string => HASH + digits;
 
 function readWorkspaceFile(rel: string): string {
-  return fs.readFileSync(path.resolve(process.cwd(), rel), 'utf-8') as string;
+  // Normaliza CRLF → LF: en Windows (CI) el checkout puede convertir los saltos de línea.
+  return (fs.readFileSync(path.resolve(process.cwd(), rel), 'utf-8') as string).replace(
+    /\r\n/g,
+    '\n',
+  );
 }
 
 function enableTauri(): void {

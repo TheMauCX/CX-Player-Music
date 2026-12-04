@@ -62,7 +62,11 @@ const HASH = String.fromCharCode(35);
 const FS = 48000;
 
 function readWorkspaceFile(rel: string): string {
-  return fs.readFileSync(path.resolve(process.cwd(), rel), 'utf-8') as string;
+  // Normaliza CRLF → LF: en Windows (CI) el checkout puede convertir los saltos de línea.
+  return (fs.readFileSync(path.resolve(process.cwd(), rel), 'utf-8') as string).replace(
+    /\r\n/g,
+    '\n',
+  );
 }
 
 describe('WP46 eq-math: coeficientes biquad (Audio EQ Cookbook, mismas fórmulas que el motor)', () => {
