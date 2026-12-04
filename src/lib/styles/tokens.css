@@ -102,6 +102,33 @@
   --retro-amber: #f0b45a;
   --retro-coral: #f06a7a;
   --retro-taupe: #a69b8c;
+
+  /* WP46: tokens del ecualizador (derivados de la paleta de cada estilo y polaridad) */
+  --eq-grid: var(--divider);
+  --eq-grid-label: var(--text-muted);
+  --eq-zero-line: var(--text-secondary);
+  --eq-curve: var(--brand-magenta);
+  --eq-curve-fill: var(--brand-magenta-subtle);
+  --eq-curve-off: var(--text-muted);
+  --eq-handle-fill: var(--surface);
+  --eq-handle-ink: var(--text-primary);
+  --eq-handle-ring: var(--brand-magenta);
+  --eq-handle-ring-active: var(--text-accent);
+
+  /* WP47 (design-tokens §6): acento dinámico desde la portada y moodbar.
+     `--dyn-accent-source` lo fija el store visual en <html> (solo con `dynamicColors`).
+     Sin esa variable `--dyn-accent-computed` es inválida y `--dyn-accent` cae a la marca.
+     Luminosidad acotada en OKLCH (L >= 0.68 en oscuro) para mantener >= 4.5:1 sobre `--surface`. */
+  --dyn-accent-computed: color-mix(
+    in oklch,
+    oklch(from var(--dyn-accent-source) clamp(0.68, l, 0.86) min(c, 0.22) h) 80%,
+    var(--brand-magenta)
+  );
+  --dyn-accent: var(--dyn-accent-computed, var(--brand-magenta));
+  --dyn-accent-soft: color-mix(in oklch, var(--dyn-accent) 20%, transparent);
+  --mood-low: var(--brand-magenta);
+  --mood-mid: var(--status-warning);
+  --mood-high: #5ac8f0;
 }
 
 [data-theme='light'] {
@@ -128,11 +155,23 @@
   --neu-raised-sm: -3px -3px 7px var(--shadow-light), 3px 3px 7px var(--shadow-dark);
 
   --neu-inset: inset -4px -4px 9px var(--shadow-light), inset 4px 4px 9px var(--shadow-dark);
+
+  /* WP47: sobre superficies claras el acento dinámico se oscurece (L <= 0.44 en OKLCH) y se mezcla con la tinta de marca para mantener >= 4.5:1. */
+  --dyn-accent-computed: color-mix(
+    in oklch,
+    oklch(from var(--dyn-accent-source) clamp(0.3, l, 0.44) min(c, 0.2) h) 80%,
+    var(--brand-magenta-ink)
+  );
+  --mood-low: var(--brand-magenta-ink);
+  --mood-mid: var(--status-warning);
+  --mood-high: #1a6f94;
 }
 
 /* 1. Contraste reforzado */
 [data-contrast='high'] {
   --divider: var(--border-contrast);
+  /* WP47: en alto contraste el acento dinámico se ignora (design-tokens §6.1). */
+  --dyn-accent: var(--brand-magenta);
 }
 
 /* Fuente display retro-pixel para estilo Retro JP (OFL-Jersey25.txt) */
@@ -187,6 +226,19 @@
   --radius-sm: 6px;
   --radius-control: 999px;
   --radius-panel: 18px;
+
+  /* WP46: ecualizador en retro-jp (ámbar solar sobre rejilla arquitectónica) */
+  --eq-zero-line: var(--retro-champagne);
+  --eq-curve: var(--retro-amber);
+  --eq-handle-fill: var(--surface-contrast);
+  --eq-handle-ink: var(--text-on-contrast);
+  --eq-handle-ring: var(--retro-amber);
+  --eq-handle-ring-active: var(--brand-magenta);
+
+  /* WP47: moodbar con la paleta retro-jp (§4.1) */
+  --mood-low: var(--retro-coral);
+  --mood-mid: var(--retro-amber);
+  --mood-high: var(--retro-cream);
 }
 
 /* Retro JP - Claro */
@@ -217,6 +269,11 @@
   --shadow-light: #ffffff;
   --shadow-dark: #b8a99d;
   --shadow-hard: #0d0d0f;
+
+  /* WP47: moodbar retro-jp claro (la crema sería invisible sobre `--surface`) */
+  --mood-low: var(--retro-coral);
+  --mood-mid: var(--retro-amber);
+  --mood-high: var(--retro-taupe);
 }
 
 /* Retro JP - contraste reforzado */
@@ -267,6 +324,20 @@
   --font-sans: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-display: 'Space Grotesk', var(--font-sans);
   --outline-stroke-width: 1.15px;
+
+  /* WP46: ecualizador en bw (trazo monocromo de regla editorial) */
+  --eq-zero-line: var(--text-primary);
+  --eq-curve: var(--text-primary);
+  --eq-handle-fill: var(--surface-contrast);
+  --eq-handle-ink: var(--text-on-contrast);
+  --eq-handle-ring: var(--text-primary);
+  --eq-handle-ring-active: var(--text-primary);
+
+  /* WP47: en bw el acento dinámico se ignora (§6.1) y la moodbar usa la escala de grises (§5.1) */
+  --dyn-accent: var(--brand-magenta);
+  --mood-low: var(--text-muted);
+  --mood-mid: var(--text-secondary);
+  --mood-high: var(--text-primary);
 }
 
 /* B&W - Claro */

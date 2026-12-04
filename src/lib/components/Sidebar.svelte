@@ -1,3 +1,22 @@
+<script module lang="ts">
+  /** Destinos de navegación del menú lateral (WP45 añade géneros, años, historial y estadísticas). */
+  export type SidebarNav =
+    | 'all'
+    | 'albums'
+    | 'artists'
+    | 'genres'
+    | 'years'
+    | 'folders'
+    | 'favorites'
+    | 'history'
+    | 'stats'
+    | 'discover'
+    | 'wrapped'
+    | number
+    | 'showcase'
+    | 'settings';
+</script>
+
 <script lang="ts">
   import type { Playlist, SmartPlaylistRules } from '../ipc/types';
   import { playlistsStore } from '../stores/playlists.svelte';
@@ -6,8 +25,7 @@
   import SmartPlaylistModal from './SmartPlaylistModal.svelte';
 
   interface Props {
-    activeNav?:
-      'all' | 'albums' | 'artists' | 'folders' | 'favorites' | number | 'showcase' | 'settings';
+    activeNav?: SidebarNav;
     playlists?: Playlist[];
     favoritesCount?: number;
     totalTracksCount?: number;
@@ -15,17 +33,7 @@
     artistsCount?: number;
     foldersCount?: number;
     onSelectNav?:
-      | ((
-          nav:
-            | 'all'
-            | 'albums'
-            | 'artists'
-            | 'folders'
-            | 'favorites'
-            | number
-            | 'showcase'
-            | 'settings',
-        ) => void)
+      | ((nav: SidebarNav) => void)
       | ((nav: 'all' | 'favorites' | number | 'showcase' | 'settings') => void);
     onCreatePlaylist?: (name: string) => Promise<Playlist>;
     onCreateSmartPlaylist?: (
@@ -60,9 +68,7 @@
     onExportM3u8,
   }: Props = $props();
 
-  function selectNav(
-    nav: 'all' | 'albums' | 'artists' | 'folders' | 'favorites' | number | 'showcase' | 'settings',
-  ) {
+  function selectNav(nav: SidebarNav) {
     if (onSelectNav) {
       (onSelectNav as (n: unknown) => void)(nav);
     }
@@ -480,6 +486,32 @@
         {/if}
       </button>
 
+      <!-- Géneros (v3) -->
+      <button
+        type="button"
+        class="nav-item-btn"
+        class:is-active={activeNav === 'genres'}
+        onclick={() => selectNav('genres')}
+      >
+        <span class="nav-icon">
+          <Icon name="tag" size={18} />
+        </span>
+        <span class="nav-label">Géneros</span>
+      </button>
+
+      <!-- Años y décadas (v3) -->
+      <button
+        type="button"
+        class="nav-item-btn"
+        class:is-active={activeNav === 'years'}
+        onclick={() => selectNav('years')}
+      >
+        <span class="nav-icon">
+          <Icon name="queue" size={18} />
+        </span>
+        <span class="nav-label">Años</span>
+      </button>
+
       <!-- Carpetas -->
       <button
         type="button"
@@ -510,6 +542,45 @@
         {#if favoritesCount > 0}
           <span class="nav-counter">{favoritesCount}</span>
         {/if}
+      </button>
+
+      <!-- Historial (v3) -->
+      <button
+        type="button"
+        class="nav-item-btn"
+        class:is-active={activeNav === 'history'}
+        onclick={() => selectNav('history')}
+      >
+        <span class="nav-icon">
+          <Icon name="refresh" size={18} />
+        </span>
+        <span class="nav-label">Historial</span>
+      </button>
+
+      <!-- Estadísticas (v3) -->
+      <button
+        type="button"
+        class="nav-item-btn"
+        class:is-active={activeNav === 'stats'}
+        onclick={() => selectNav('stats')}
+      >
+        <span class="nav-icon">
+          <Icon name="sliders" size={18} />
+        </span>
+        <span class="nav-label">Estadísticas</span>
+      </button>
+
+      <!-- Descubrir (WP50): "En este día", similares y CX Wrapped -->
+      <button
+        type="button"
+        class="nav-item-btn"
+        class:is-active={activeNav === 'discover' || activeNav === 'wrapped'}
+        onclick={() => selectNav('discover')}
+      >
+        <span class="nav-icon">
+          <Icon name="sparkle" size={18} />
+        </span>
+        <span class="nav-label">Descubrir</span>
       </button>
     </nav>
   </div>
@@ -675,6 +746,8 @@
     box-sizing: border-box;
     user-select: none;
     flex-shrink: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
 
   .sidebar-group {

@@ -34,8 +34,30 @@ Construido sobre **Tauri 2**, **Svelte 5** (runes) y **Rust**, diseñado para of
 - **Portabilidad de biblioteca (.cxpack):**
   - Exportación e importación de paquetes independientes que preservan pistas, metadatos, enlaces personalizados y carátulas originales.
 
+- **Procesado de audio (v1.2):**
+  - Ecualizador paramétrico de 10 bandas con presets integrados, importación de AutoEQ (`ParametricEQ.txt`) y preset por pista.
+  - Crossfade, saltar silencios, velocidad (con conservación de tono experimental), audio mono y análisis de sonoridad EBU R128.
+  - Panel de ruta de audio (archivo → decodificador → procesado → salida) con indicador _bit-perfect_; pausa al desconectar auriculares y seguimiento del dispositivo predeterminado.
+
+- **Biblioteca v3 (v1.2):**
+  - Valoración de 1 a 5 estrellas, vistas de Géneros, Años/Décadas, Historial y Más escuchadas, y smart playlists ampliadas.
+  - Artistas múltiples (`feat.`, `;`, `/`) unificados, etiquetas de ordenación, orden natural y búsqueda tolerante a erratas.
+  - Vigilancia de carpetas, carpetas excluidas, mínimos de duración/tamaño, portada de carpeta y gestor de duplicados y archivos perdidos (nunca borra archivos del disco).
+
+- **Letras y visual (v1.2):**
+  - Karaoke por palabra (LRC extendido, TTML y SRT), editor de sincronización y descarga opcional de letras (LRCLIB) y portadas (MusicBrainz + Cover Art Archive).
+  - Colores dinámicos según la portada y _moodbar_ por pista.
+
+- **Descubrimiento (v1.2):**
+  - Umbral configurable para contar una escucha, "En este día", resumen anual **CX Wrapped** exportable como imagen y pistas similares por co-escucha.
+  - Repetir la pista N veces, insertar tras lo último insertado y marcadores dentro de las pistas.
+
+- **Integraciones (v1.2):**
+  - Atajos globales de teclado, scrobbling a ListenBrainz y Last.fm, Discord Rich Presence y servidor Subsonic de solo lectura para escuchar la biblioteca desde otros dispositivos de la red local.
+
 - **Privacidad y ligereza:**
-  - 100 % fuera de línea: sin analíticas, sin rastreo y sin telemetría.
+  - Sin analíticas, sin rastreo y sin telemetría.
+  - Todas las funciones en línea nuevas (letras, portadas, scrobbling, Discord y Subsonic) están desactivadas por defecto; el servidor Subsonic escucha solo en `127.0.0.1` salvo que se active el acceso por red local.
   - Instalador ligero (< 15 MB).
 
 ---

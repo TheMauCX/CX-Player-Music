@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Playlist, TrackRow } from '../ipc/types';
+  import { queueStore } from '../stores/queue.svelte';
   import Icon from './Icon.svelte';
 
   interface Props {
@@ -10,10 +11,19 @@
     playlists?: Playlist[];
     onPlayNow?: (track: TrackRow) => void;
     onPlayNext?: (track: TrackRow) => void;
+    /**
+     * WP50: inserta tras lo último insertado con "a continuación". Si no se pasa, el menú
+     * usa `queueStore.addAfterLastInserted` directamente.
+     */
+    onPlayAfterLastInserted?: (track: TrackRow) => void;
     onAddToQueueEnd?: (track: TrackRow) => void;
     onToggleFavorite?: (track: TrackRow) => void;
     onAddToPlaylist?: (track: TrackRow, playlistId: number) => void;
     onEditTrack?: (track: TrackRow) => void;
+    /** Valoración vigente de la pista (1..5) o `null`; se marca en el submenú de valoración. */
+    currentRating?: number | null;
+    /** Asigna 1..5 o quita (`null`) la valoración. Si no se pasa, el submenú no se muestra. */
+    onSetRating?: (track: TrackRow, value: number | null) => void;
     onClose?: () => void;
   }
 
@@ -25,18 +35,34 @@
     playlists = [],
     onPlayNow,
     onPlayNext,
+    onPlayAfterLastInserted,
     onAddToQueueEnd,
     onToggleFavorite,
     onAddToPlaylist,
     onEditTrack,
+    currentRating = null,
+    onSetRating,
     onClose,
   }: Props = $props();
 
+  function playAfterLastInserted(target: TrackRow) {
+    if (onPlayAfterLastInserted) {
+      onPlayAfterLastInserted(target);
+    } else {
+      void queueStore.addAfterLastInserted([target.id]).catch(() => {
+        // Sin conexión con el backend la cola simplemente no cambia.
+      });
+    }
+  }
+
   let showPlaylistsSubmenu = $state(false);
+  let showRatingSubmenu = $state(false);
+
+  const RATING_CHOICES = [5, 4, 3, 2, 1];
 
   // Posicionamiento inteligente para evitar salirse de la ventana
   const menuWidth = 230;
-  const menuHeight = 280;
+  const menuHeight = 370;
   const submenuWidth = 200;
 
   const posX = $derived.by(() => {
@@ -125,6 +151,19 @@
       <span class="item-label">Reproducir a continuación</span>
     </button>
 
+    <!-- 2b. Insertar tras lo último insertado (WP50): encadena varias pistas "a continuación" -->
+    <button
+      type="button"
+      class="menu-item-btn"
+      role="menuitem"
+      onclick={() => handleAction(() => playAfterLastInserted(track))}
+    >
+      <span class="item-icon">
+        <Icon name="plus" size={15} />
+      </span>
+      <span class="item-label">Insertar tras lo último insertado</span>
+    </button>
+
     <!-- 3. Añadir al final de la cola -->
     <button
       type="button"
@@ -155,11 +194,82 @@
       </span>
     </button>
 
+    <!-- 4b. Valoración (v3): submenú con 5..1 estrellas y "sin valoración" -->
+    {#if onSetRating}
+      <div
+        class="submenu-trigger-wrapper"
+        role="none"
+        onmouseenter={() => {
+          showRatingSubmenu = true;
+          showPlaylistsSubmenu = false;
+        }}
+        onmouseleave={() => (showRatingSubmenu = false)}
+      >
+        <button
+          type="button"
+          class="menu-item-btn has-submenu"
+          role="menuitem"
+          aria-haspopup="menu"
+          aria-expanded={showRatingSubmenu}
+          onclick={() => (showRatingSubmenu = !showRatingSubmenu)}
+        >
+          <span class="item-icon">
+            <Icon name="star" size={15} />
+          </span>
+          <span class="item-label">
+            Valoración{currentRating ? ` (${currentRating}/5)` : ''}
+          </span>
+          <span class="submenu-arrow">
+            <Icon name="arrow-down" size={11} />
+          </span>
+        </button>
+
+        {#if showRatingSubmenu}
+          <div
+            class="submenu-card"
+            class:opens-left={submenuOpensLeft}
+            role="menu"
+            aria-label="Valorar la pista"
+          >
+            {#each RATING_CHOICES as n (n)}
+              <button
+                type="button"
+                class="submenu-item-btn"
+                class:is-current={currentRating === n}
+                role="menuitemradio"
+                aria-checked={currentRating === n}
+                onclick={() => handleAction(() => onSetRating?.(track, n))}
+              >
+                <span class="rating-stars" aria-hidden="true">{'★'.repeat(n)}</span>
+                <span class="pl-name">{n === 1 ? '1 estrella' : `${n} estrellas`}</span>
+                {#if currentRating === n}
+                  <Icon name="check" size={12} />
+                {/if}
+              </button>
+            {/each}
+            <button
+              type="button"
+              class="submenu-item-btn"
+              role="menuitem"
+              disabled={!currentRating}
+              onclick={() => handleAction(() => onSetRating?.(track, null))}
+            >
+              <Icon name="close" size={12} />
+              <span class="pl-name">Quitar valoración</span>
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+
     <!-- 5. Añadir a playlist (con submenú desplegable) -->
     <div
       class="submenu-trigger-wrapper"
       role="none"
-      onmouseenter={() => (showPlaylistsSubmenu = true)}
+      onmouseenter={() => {
+        showPlaylistsSubmenu = true;
+        showRatingSubmenu = false;
+      }}
       onmouseleave={() => (showPlaylistsSubmenu = false)}
     >
       <button
@@ -452,6 +562,28 @@
     color: var(--brand-magenta-soft);
   }
 
+  .rating-stars {
+    min-width: 54px;
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: var(--text-accent);
+    white-space: nowrap;
+  }
+
+  .submenu-item-btn.is-current {
+    color: var(--text-primary);
+    font-weight: var(--fw-bold);
+  }
+
+  .submenu-item-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .submenu-item-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
   :global([data-contrast='high']) .context-menu-card,
   :global([data-contrast='high']) .submenu-card {
     border: 1px solid var(--border-contrast);
@@ -499,6 +631,9 @@
   :global([data-style='bw']) .menu-item-btn:hover .submenu-arrow,
   :global([data-style='bw']) .submenu-item-btn:hover .pl-count,
   :global([data-style='bw']) .submenu-item-btn:hover .playlist-dot {
+    color: var(--text-on-contrast);
+  }
+  :global([data-style='bw']) .submenu-item-btn:hover .rating-stars {
     color: var(--text-on-contrast);
   }
   :global([data-style='bw']) .playlist-dot {

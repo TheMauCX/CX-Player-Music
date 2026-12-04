@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { TrackPatch } from '../ipc/types';
   import { trackBatchUpdate } from '../ipc';
+  import { libraryStore } from '../stores';
+  import StarRating from './StarRating.svelte';
   import Icon from './Icon.svelte';
   import NeuButton from './NeuButton.svelte';
   import NeuIconButton from './NeuIconButton.svelte';
@@ -33,6 +35,19 @@
   let overwriteCustomTags = $state(false);
   let customTagsValue = $state('');
 
+  // WP45: valoración y etiquetas de ordenación
+  let overwriteRating = $state(false);
+  let ratingValue = $state<number | null>(null);
+
+  let overwriteArtistSort = $state(false);
+  let artistSortValue = $state('');
+
+  let overwriteAlbumSort = $state(false);
+  let albumSortValue = $state('');
+
+  let overwriteAlbumArtistSort = $state(false);
+  let albumArtistSortValue = $state('');
+
   let writeToFile = $state(false);
   let isSaving = $state(false);
   let errorMsg = $state<string | null>(null);
@@ -40,6 +55,14 @@
   // Reiniciar estado al abrir
   $effect(() => {
     if (open) {
+      overwriteRating = false;
+      ratingValue = null;
+      overwriteArtistSort = false;
+      artistSortValue = '';
+      overwriteAlbumSort = false;
+      albumSortValue = '';
+      overwriteAlbumArtistSort = false;
+      albumArtistSortValue = '';
       overwriteArtist = false;
       artistValue = '';
       overwriteAlbum = false;
@@ -64,7 +87,11 @@
       overwriteAlbumArtist ||
       overwriteYear ||
       overwriteGenre ||
-      overwriteCustomTags,
+      overwriteCustomTags ||
+      overwriteRating ||
+      overwriteArtistSort ||
+      overwriteAlbumSort ||
+      overwriteAlbumArtistSort,
   );
 
   async function handleSave() {
@@ -103,12 +130,30 @@
         .filter(Boolean);
       patch.customTags = tags;
     }
+    // Etiquetas de ordenación (v3): `null` borra la etiqueta.
+    if (overwriteArtistSort) {
+      patch.artistSort = artistSortValue.trim() || null;
+    }
+    if (overwriteAlbumSort) {
+      patch.albumSort = albumSortValue.trim() || null;
+    }
+    if (overwriteAlbumArtistSort) {
+      patch.albumArtistSort = albumArtistSortValue.trim() || null;
+    }
 
     isSaving = true;
     errorMsg = null;
 
     try {
-      const updatedCount = await trackBatchUpdate(trackIds, patch, writeToFile);
+      let updatedCount = 0;
+      if (Object.keys(patch).length > 0) {
+        updatedCount = await trackBatchUpdate(trackIds, patch, writeToFile);
+      }
+      // La valoración usa `track_set_rating` (admite `null` para quitarla) pista a pista.
+      if (overwriteRating) {
+        await Promise.all(trackIds.map((id) => libraryStore.setRating(id, ratingValue)));
+        updatedCount = Math.max(updatedCount, trackIds.length);
+      }
       onSaved(updatedCount);
       onClose();
     } catch (err) {
@@ -261,6 +306,72 @@
               aria-label="Nuevas etiquetas personalizadas"
             />
           </div>
+
+          <!-- Valoración (v3) -->
+          <div class="field-row">
+            <label class="checkbox-container">
+              <input type="checkbox" class="neu-checkbox" bind:checked={overwriteRating} />
+              <span class="field-title">Valoración</span>
+            </label>
+            <div class="rating-field" class:is-disabled={!overwriteRating}>
+              <StarRating
+                value={ratingValue}
+                readonly={!overwriteRating}
+                size={20}
+                label="Nueva valoración"
+                onChange={(v) => (ratingValue = v)}
+              />
+              <span class="rating-hint">
+                {ratingValue ? `${ratingValue} / 5` : 'Sin valoración (se quitará)'}
+              </span>
+            </div>
+          </div>
+
+          <!-- Etiquetas de ordenación (v3) -->
+          <div class="field-row">
+            <label class="checkbox-container">
+              <input type="checkbox" class="neu-checkbox" bind:checked={overwriteArtistSort} />
+              <span class="field-title">Artista (orden)</span>
+            </label>
+            <input
+              type="text"
+              class="neu-input"
+              placeholder="Ej. Beatles, The"
+              bind:value={artistSortValue}
+              disabled={!overwriteArtistSort}
+              aria-label="Nueva etiqueta de ordenación del artista"
+            />
+          </div>
+
+          <div class="field-row">
+            <label class="checkbox-container">
+              <input type="checkbox" class="neu-checkbox" bind:checked={overwriteAlbumSort} />
+              <span class="field-title">Álbum (orden)</span>
+            </label>
+            <input
+              type="text"
+              class="neu-input"
+              placeholder="Etiqueta de ordenación del álbum…"
+              bind:value={albumSortValue}
+              disabled={!overwriteAlbumSort}
+              aria-label="Nueva etiqueta de ordenación del álbum"
+            />
+          </div>
+
+          <div class="field-row">
+            <label class="checkbox-container">
+              <input type="checkbox" class="neu-checkbox" bind:checked={overwriteAlbumArtistSort} />
+              <span class="field-title">Art. álbum (orden)</span>
+            </label>
+            <input
+              type="text"
+              class="neu-input"
+              placeholder="Etiqueta de ordenación del artista del álbum…"
+              bind:value={albumArtistSortValue}
+              disabled={!overwriteAlbumArtistSort}
+              aria-label="Nueva etiqueta de ordenación del artista del álbum"
+            />
+          </div>
         </div>
 
         <!-- Casilla para escribir en los archivos de audio -->
@@ -381,6 +492,21 @@
     grid-template-columns: 160px 1fr;
     align-items: center;
     gap: var(--space-3);
+  }
+
+  .rating-field {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .rating-field.is-disabled {
+    opacity: 0.55;
+  }
+
+  .rating-hint {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
   }
 
   .checkbox-container {

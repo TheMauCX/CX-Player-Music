@@ -8,6 +8,8 @@ pub mod commands;
 pub mod db;
 pub mod error;
 pub mod events;
+pub mod hooks;
+pub mod integrations;
 pub mod library;
 pub mod os;
 pub mod queue;
@@ -29,15 +31,10 @@ fn process_audio_events<R: tauri::Runtime>(
         let state = app.state::<AppState>();
         match evt {
             audio::EngineEvent::TrackEnded => {
+                // WP44 (§2.11): registra la escucha según el umbral (cuenta o `skipped`).
+                commands::audio_v3::finish_listen(&app, &state);
                 if let Some(track_id) = *state.current_track_id.lock().unwrap() {
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs() as i64)
-                        .unwrap_or(0);
                     let duration = state.duration_ms.lock().unwrap().unwrap_or(0);
-                    let _ = state.db.write(|conn| {
-                        db::repo_tracks::record_play_event(conn, track_id, now, duration)
-                    });
                     if duration >= 1_200_000 {
                         let _ = state.db.write(|conn| {
                             db::repo_tracks::set_track_resume_pos(conn, track_id, None)
@@ -45,6 +42,8 @@ fn process_audio_events<R: tauri::Runtime>(
                     }
                 }
 
+                // WP50: `advance_on_ended` gestiona `repeatN` (repite la misma pista y decrementa);
+                // `play_track_internal` abre una escucha nueva por cada repetición.
                 let next_id = state.queue.lock().unwrap().advance_on_ended();
                 let q_state = state.queue.lock().unwrap().state().clone();
                 let _ = events::emit_queue_changed(&app, &q_state);
@@ -70,15 +69,10 @@ fn process_audio_events<R: tauri::Runtime>(
                 }
             }
             audio::EngineEvent::TrackTransitioned { duration_ms } => {
+                // WP44 (§2.11): cierra la escucha de la pista que acaba de terminar.
+                commands::audio_v3::finish_listen(&app, &state);
                 if let Some(track_id) = *state.current_track_id.lock().unwrap() {
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs() as i64)
-                        .unwrap_or(0);
                     let duration = state.duration_ms.lock().unwrap().unwrap_or(0);
-                    let _ = state.db.write(|conn| {
-                        db::repo_tracks::record_play_event(conn, track_id, now, duration)
-                    });
                     if duration >= 1_200_000 {
                         let _ = state.db.write(|conn| {
                             db::repo_tracks::set_track_resume_pos(conn, track_id, None)
@@ -86,6 +80,8 @@ fn process_audio_events<R: tauri::Runtime>(
                     }
                 }
 
+                // WP50: `repeatN` repite la pista en gapless (la precarga ya era la misma pista);
+                // `begin_listen` reinicia el `ListenTracker`: cada repetición es una escucha nueva.
                 let next_id = state.queue.lock().unwrap().advance_on_ended();
                 let q_state = state.queue.lock().unwrap().state().clone();
                 let _ = events::emit_queue_changed(&app, &q_state);
@@ -97,6 +93,8 @@ fn process_audio_events<R: tauri::Runtime>(
                 analyzer_worker.set_playing(true);
 
                 if let Some(nid) = next_id {
+                    commands::audio_v3::begin_listen(&state, nid, duration_ms);
+                    hooks::on_now_playing(&app, nid);
                     if let Ok(detail) = state
                         .db
                         .read(|conn| db::repo_tracks::get_track_detail(conn, nid))
@@ -112,6 +110,8 @@ fn process_audio_events<R: tauri::Runtime>(
                                 preamp_db: settings.replaygain_preamp_db,
                             },
                         );
+                        // WP44: EQ por pista (`perTrackEq` + `track.eqPresetId`) o el global.
+                        commands::audio_v3::apply_eq_for_track(&state, &settings, Some(&detail));
 
                         if detail.duration_ms.unwrap_or(0) >= 1_200_000
                             && detail.resume_pos_ms.unwrap_or(0) > 5_000
@@ -142,9 +142,11 @@ fn process_audio_events<R: tauri::Runtime>(
                 os::media_controls::sync_player_state(&app, &evt);
                 commands::save_session_snapshot(&state);
                 commands::trigger_drive_preread(Arc::clone(&state.db), Arc::clone(&state.queue));
+                commands::audio_v3::emit_audio_path_deferred(&app);
             }
             audio::EngineEvent::Position(pos) => {
                 *state.last_position_ms.lock().unwrap() = pos.position_ms;
+                commands::audio_v3::track_listen_position(&state, pos.position_ms);
                 if *state.status.lock().unwrap() == state::PlayerStatus::Playing {
                     let _ = events::emit_player_position(&app, &pos);
                 }
@@ -188,9 +190,18 @@ fn process_audio_events<R: tauri::Runtime>(
                 };
                 let _ = events::emit_player_state(&app, &evt);
                 os::media_controls::sync_player_state(&app, &evt);
+                // WP44: la ruta de audio cambia al cargar una pista y al detener la reproducción.
+                if matches!(
+                    status,
+                    state::PlayerStatus::Playing | state::PlayerStatus::Stopped
+                ) {
+                    commands::audio_v3::emit_audio_path_deferred(&app);
+                }
             }
             audio::EngineEvent::Error { code, message } => {
                 analyzer_worker.set_playing(false);
+                // La pista no llegó a sonar: no se registra ni escucha ni salto.
+                commands::audio_v3::discard_listen(&state);
                 let err = state::PlayerErrorEvent {
                     track_id: *state.current_track_id.lock().unwrap(),
                     code,
@@ -206,6 +217,13 @@ fn process_audio_events<R: tauri::Runtime>(
                 };
                 let _ = events::emit_player_state(&app, &evt);
                 os::media_controls::sync_player_state(&app, &evt);
+            }
+            // WP44: pausa si `pauseOnHeadphoneDisconnect` y avisa del cambio de ruta de audio.
+            audio::EngineEvent::DeviceLost { .. } => {
+                commands::audio_v3::handle_device_lost(&app, &state);
+            }
+            audio::EngineEvent::DeviceChanged { .. } => {
+                commands::audio_v3::emit_audio_path_deferred(&app);
             }
         }
     }
@@ -318,6 +336,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        // WP48: atajos globales (se registran solo desde Rust según `Settings`).
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
@@ -408,6 +428,11 @@ pub fn run() {
 
             app.manage(state);
 
+            // WP44: aplica el EQ, el DSP (incluye mono) y el seguimiento de dispositivo guardados
+            // y arranca la vigilancia de carpetas si `watchFolders` está activo.
+            commands::audio_v3::apply_persisted_audio_settings(&app.state::<AppState>());
+            commands::library_v3::restart_watcher_async(&app_handle);
+
             if let Some(window) = app.get_webview_window("main") {
                 let is_min = window.is_minimized().unwrap_or(false);
                 let is_max = window.is_maximized().unwrap_or(false);
@@ -422,6 +447,11 @@ pub fn run() {
                     );
                 }
             }
+
+            // WP48: hilos de scrobbling y Discord; los atajos se aplican según `Settings`.
+            integrations::init(&app_handle);
+            // WP49: servidor Subsonic (apagado por defecto; se aplica `Settings` en otro hilo).
+            integrations::subsonic::init(&app_handle);
 
             os::init_os_integrations(app)?;
 
@@ -496,6 +526,49 @@ pub fn run() {
             commands::app_install_update,
             commands::catalog_check,
             commands::catalog_sync,
+            // v3 (Fase 7, WP44): biblioteca
+            commands::library_v3::track_set_rating,
+            commands::library_v3::library_list_genres,
+            commands::library_v3::library_list_years,
+            commands::library_v3::library_find_duplicates,
+            commands::library_v3::library_purge_missing,
+            commands::library_v3::library_remove_tracks,
+            commands::library_v3::library_analyze_loudness,
+            commands::library_v3::library_cancel_loudness,
+            commands::library_v3::history_query,
+            commands::library_v3::history_delete,
+            commands::library_v3::stats_top_tracks,
+            commands::library_v3::stats_top_artists,
+            commands::library_v3::stats_summary,
+            // v3 (Fase 7, WP44): audio
+            commands::audio_v3::eq_list_presets,
+            commands::audio_v3::eq_save_preset,
+            commands::audio_v3::eq_delete_preset,
+            commands::audio_v3::eq_import_autoeq,
+            commands::audio_v3::player_set_eq,
+            commands::audio_v3::track_set_eq_preset,
+            commands::audio_v3::player_set_dsp,
+            commands::audio_v3::player_get_audio_path,
+            // v3 (Fase 7, WP48): integraciones
+            commands::integrations::shortcuts_status,
+            commands::integrations::scrobble_begin_auth,
+            commands::integrations::scrobble_connect,
+            commands::integrations::scrobble_disconnect,
+            commands::integrations::scrobble_status,
+            // v3 (Fase 7, WP50): descubrimiento, repetir N y marcadores
+            commands::discovery::wrapped_get,
+            commands::discovery::discovery_on_this_day,
+            commands::discovery::discovery_similar,
+            commands::discovery::queue_set_repeat_n,
+            commands::discovery::bookmark_list,
+            commands::discovery::bookmark_add,
+            commands::discovery::bookmark_remove,
+            commands::lyrics_visual::lyrics_import,
+            commands::lyrics_visual::album_fetch_cover,
+            commands::lyrics_visual::track_get_moodbar,
+            // v3 (Fase 7, WP49): servidor Subsonic
+            commands::subsonic::subsonic_server_set,
+            commands::subsonic::subsonic_server_status,
         ]);
 
     if let Err(e) = builder.run(tauri::generate_context!()) {

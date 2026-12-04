@@ -1,6 +1,6 @@
 [package]
 name = "cx-player"
-version = "1.1.0"
+version = "1.2.0"
 description = "CX Player - Reproductor personal de MauCX"
 authors = ["MauCX"]
 edition = "2021"
@@ -23,7 +23,7 @@ tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "collation"] }
 rodio = { version = "0.20", default-features = false, features = ["wav", "mp3"] }
 symphonia = { version = "0.5", default-features = false, features = ["flac", "ogg", "vorbis", "isomp4", "aac", "mp3"] }
 opus-decoder = "0.1"
@@ -42,6 +42,12 @@ rayon = "1.10"
 crossbeam-channel = "0.5"
 souvlaki = "0.9"
 raw-window-handle = "0.6"
+notify = "9"
+ebur128 = "0.1"
+tauri-plugin-global-shortcut = "2"
+md-5 = "0.10"
+discord-rich-presence = "1.1.0"
+keyring = { version = "3", features = ["windows-native"] }
 
 [dev-dependencies]
 hound = "3.5"

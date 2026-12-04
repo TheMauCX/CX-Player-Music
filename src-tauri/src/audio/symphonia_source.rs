@@ -58,6 +58,10 @@ pub struct SymphoniaSource {
     last_ts: u64,
     last_dur: u64,
     last_trim_start: u32,
+    /// Nombre corto del códec (lac, mp3, ac, orbis, opus...).
+    codec_name: Option<&'static str>,
+    /// Profundidad de bits declarada por el contenedor (si existe).
+    bits_per_sample: Option<u32>,
 }
 
 impl SymphoniaSource {
@@ -136,6 +140,10 @@ impl SymphoniaSource {
             last_ts: 0,
             last_dur: 0,
             last_trim_start: 0,
+            codec_name: codec_registry()
+                .get_codec(params.codec)
+                .map(|d| d.short_name),
+            bits_per_sample: params.bits_per_sample,
         };
 
         // El primer paquete fija canales y tasa reales; si no hay audio, el archivo no es válido.
@@ -158,6 +166,16 @@ impl SymphoniaSource {
         }
 
         Ok(source)
+    }
+
+    /// Nombre corto del códec decodificado.
+    pub fn codec_name(&self) -> Option<&'static str> {
+        self.codec_name
+    }
+
+    /// Profundidad de bits de origen, si el contenedor la declara.
+    pub fn bits_per_sample(&self) -> Option<u32> {
+        self.bits_per_sample
     }
 
     /// Avanza desde el paquete actual descartando muestras anteriores a `target_ts`.

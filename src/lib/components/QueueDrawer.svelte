@@ -71,9 +71,46 @@
     void queueStore.remove(index);
   }
 
+  // WP50: repetir la pista actual N veces más (2×, 3×, 5× o personalizado)
+  const REPEAT_N_PRESETS = [2, 3, 5] as const;
+  let repeatNOpen = $state(false);
+  let repeatNCustom = $state('');
+  let repeatNError = $state<string | null>(null);
+  const canRepeatN = $derived(queueStore.currentIndex !== null);
+
+  /** Convierte el texto del campo personalizado en 1..99, o `null` si no es válido. */
+  function parseRepeatN(raw: string): number | null {
+    const value = Number(raw.trim());
+    return Number.isInteger(value) && value >= 1 && value <= 99 ? value : null;
+  }
+
+  async function applyRepeatN(count: number | null) {
+    repeatNError = null;
+    try {
+      await queueStore.setRepeatN(count);
+      repeatNOpen = false;
+    } catch (err) {
+      repeatNError = (err as Error)?.message || 'No se pudo cambiar la repetición.';
+    }
+  }
+
+  function handleCustomRepeatN(e: SubmitEvent) {
+    e.preventDefault();
+    const count = parseRepeatN(repeatNCustom);
+    if (count === null) {
+      repeatNError = 'Introduce un número entero entre 1 y 99.';
+      return;
+    }
+    void applyRepeatN(count);
+  }
+
   function handleKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.stopPropagation();
+      if (repeatNOpen) {
+        repeatNOpen = false;
+        return;
+      }
       onClose();
     }
   }
@@ -112,6 +149,74 @@
               <Icon name="repeat" size={15} />
             {/if}
           </NeuIconButton>
+
+          <!-- Repetir la pista actual N veces (WP50) -->
+          <div class="repeat-n-wrap">
+            <button
+              type="button"
+              class="repeat-n-btn"
+              class:is-active={queueStore.repeatN !== null}
+              disabled={!canRepeatN}
+              aria-expanded={repeatNOpen}
+              aria-label={queueStore.repeatN !== null
+                ? `Repitiendo la pista ${queueStore.repeatN} veces más`
+                : 'Repetir la pista actual varias veces'}
+              title="Repetir la pista actual N veces"
+              onclick={() => {
+                repeatNOpen = !repeatNOpen;
+                repeatNError = null;
+              }}
+            >
+              <Icon name="repeat-one" size={14} />
+              <span class="repeat-n-label mono-tabular">
+                {queueStore.repeatN !== null ? `${queueStore.repeatN}×` : 'N×'}
+              </span>
+            </button>
+
+            {#if repeatNOpen && canRepeatN}
+              <div class="repeat-n-popover" role="dialog" aria-label="Repetir la pista actual">
+                <span class="repeat-n-title">Repetir esta pista N veces más</span>
+                <div class="repeat-n-chips">
+                  {#each REPEAT_N_PRESETS as n (n)}
+                    <button
+                      type="button"
+                      class="repeat-n-chip mono-tabular"
+                      class:is-active={queueStore.repeatN === n}
+                      onclick={() => applyRepeatN(n)}
+                    >
+                      {n}×
+                    </button>
+                  {/each}
+                </div>
+                <form class="repeat-n-custom" onsubmit={handleCustomRepeatN}>
+                  <input
+                    class="repeat-n-input mono-tabular"
+                    type="number"
+                    min="1"
+                    max="99"
+                    step="1"
+                    inputmode="numeric"
+                    placeholder="Otro (1–99)"
+                    aria-label="Número de repeticiones personalizado"
+                    bind:value={repeatNCustom}
+                  />
+                  <button type="submit" class="repeat-n-chip">Aplicar</button>
+                </form>
+                {#if repeatNError}
+                  <p class="repeat-n-error" role="alert">{repeatNError}</p>
+                {/if}
+                {#if queueStore.repeatN !== null}
+                  <button
+                    type="button"
+                    class="repeat-n-chip clear"
+                    onclick={() => applyRepeatN(null)}
+                  >
+                    Quitar repetición ({queueStore.repeatN}× restantes)
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
 
           <!-- Toggle Shuffle -->
           <NeuIconButton
@@ -307,6 +412,168 @@
     align-items: center;
     gap: var(--space-2);
     flex-shrink: 0;
+  }
+
+  /* WP50: repetir N veces */
+  .repeat-n-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .repeat-n-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 var(--space-2);
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: 11px;
+  }
+
+  .repeat-n-btn:hover:not(:disabled) {
+    color: var(--text-primary);
+  }
+
+  .repeat-n-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .repeat-n-btn.is-active {
+    color: var(--brand-magenta-soft);
+    background-color: var(--brand-magenta-subtle);
+  }
+
+  .repeat-n-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  .repeat-n-label {
+    font-family: var(--font-mono);
+    font-weight: var(--fw-bold);
+  }
+
+  .repeat-n-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 232px;
+    box-sizing: border-box;
+    padding: var(--space-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised);
+    border-radius: var(--radius-control);
+    z-index: 5;
+  }
+
+  .repeat-n-title {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    color: var(--text-secondary);
+  }
+
+  .repeat-n-chips,
+  .repeat-n-custom {
+    display: flex;
+    gap: var(--space-2);
+  }
+
+  .repeat-n-chip {
+    flex: 1;
+    padding: var(--space-1) var(--space-2);
+    border: var(--control-border);
+    border-radius: var(--radius-control);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised-sm);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+  }
+
+  .repeat-n-chip.is-active {
+    box-shadow: var(--neu-inset);
+    color: var(--text-accent);
+    font-weight: var(--fw-bold);
+  }
+
+  .repeat-n-chip:focus-visible {
+    outline: none;
+    box-shadow: var(--glow-active);
+  }
+
+  .repeat-n-input {
+    flex: 1;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: var(--space-1) var(--space-2);
+    border: var(--control-border);
+    border-radius: var(--radius-control);
+    background-color: var(--surface);
+    box-shadow: var(--neu-inset);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    outline: none;
+  }
+
+  .repeat-n-input:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  .repeat-n-error {
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-accent);
+  }
+
+  :global([data-contrast='high']) .repeat-n-popover {
+    border: 1px solid var(--border-contrast);
+  }
+
+  :global([data-style='retro-jp']) .repeat-n-popover {
+    background-color: var(--surface-elevated);
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='retro-jp']) .repeat-n-chip {
+    box-shadow: none;
+    border-color: var(--text-secondary);
+    font-family: var(--font-mono);
+  }
+
+  :global([data-style='retro-jp']) .repeat-n-chip.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .repeat-n-popover {
+    border-radius: 0;
+    border: var(--control-border);
+    border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .repeat-n-chip,
+  :global([data-style='bw']) .repeat-n-input {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: 0;
+    font-family: var(--font-mono);
+  }
+
+  :global([data-style='bw']) .repeat-n-chip.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
   }
 
   /* Tracks list */

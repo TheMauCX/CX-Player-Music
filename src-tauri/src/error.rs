@@ -15,6 +15,10 @@ pub enum ErrorCode {
     AudioError,
     TagError,
     InternalError,
+    /// v3: fallo de red en servicios opcionales (LRCLIB, Cover Art Archive, scrobbling).
+    NetworkError,
+    /// v3: credenciales ausentes, revocadas o rechazadas.
+    AuthError,
 }
 
 impl ErrorCode {
@@ -28,6 +32,8 @@ impl ErrorCode {
             Self::AudioError => "AUDIO_ERROR",
             Self::TagError => "TAG_ERROR",
             Self::InternalError => "INTERNAL_ERROR",
+            Self::NetworkError => "NETWORK_ERROR",
+            Self::AuthError => "AUTH_ERROR",
         }
     }
 }
@@ -58,6 +64,12 @@ pub enum AppError {
 
     #[error("{0}")]
     Internal(String),
+
+    #[error("{0}")]
+    Network(String),
+
+    #[error("{0}")]
+    Auth(String),
 }
 
 impl AppError {
@@ -71,6 +83,8 @@ impl AppError {
             Self::Audio(_) => ErrorCode::AudioError,
             Self::Tag(_) => ErrorCode::TagError,
             Self::Internal(_) => ErrorCode::InternalError,
+            Self::Network(_) => ErrorCode::NetworkError,
+            Self::Auth(_) => ErrorCode::AuthError,
         }
     }
 }

@@ -19,6 +19,10 @@
   import Icon from '../lib/components/Icon.svelte';
   import StarIndicator from '../lib/components/StarIndicator.svelte';
   import ScanProgressBanner from '../lib/components/ScanProgressBanner.svelte';
+  import LibrarySettings from '../lib/components/settings/LibrarySettings.svelte';
+  import AudioSettings from '../lib/components/settings/AudioSettings.svelte';
+  import VisualSettings from '../lib/components/settings/VisualSettings.svelte';
+  import IntegrationSettings from '../lib/components/settings/IntegrationSettings.svelte';
   import logoUrl from '../../assets/brand/logo-mark.png';
   import pkg from '../../package.json';
 
@@ -1322,6 +1326,12 @@
         {/if}
       </NeuPanel>
     </section>
+
+    <!-- Fase 7 (WP44): secciones de Ajustes v3. Ningún otro WP toca SettingsView: cada uno rellena su componente. -->
+    <LibrarySettings />
+    <AudioSettings />
+    <VisualSettings />
+    <IntegrationSettings />
 
     <!-- 7. Sección Acerca de — Firma de marca con pie obligatorio "made by MauCX" (§0.1, §4.6) -->
     <section class="settings-section about-section">

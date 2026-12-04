@@ -8,6 +8,13 @@ use std::time::{Duration, Instant};
 use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
+pub mod audio_v3;
+pub mod discovery;
+pub mod integrations;
+pub mod library_v3;
+pub mod lyrics_visual;
+pub mod subsonic;
+
 use crate::audio::AudioCommand;
 use crate::db::{repo_playlists, repo_tracks};
 use crate::error::{AppError, AppResult, ErrorCode};
@@ -143,20 +150,25 @@ pub fn refresh_next_preload(state: &AppState) {
         return;
     }
     let next_id = state.queue.lock().unwrap().peek_next_on_ended();
-    let next_path = next_id
+    let next_detail = next_id
         .and_then(|id| {
             state
                 .db
                 .read(|conn| repo_tracks::get_track_detail(conn, id))
                 .ok()
         })
-        .map(|detail| PathBuf::from(detail.path))
-        .filter(|path| path.exists());
+        .filter(|detail| PathBuf::from(&detail.path).exists());
+    let next_path = next_detail.as_ref().map(|d| PathBuf::from(&d.path));
     let _ = state
         .audio_engine
         .lock()
         .unwrap()
         .send(AudioCommand::SetNext(next_path));
+    // WP44: la forma de onda de la siguiente pista permite recortar sus silencios (gapless).
+    if let Some(detail) = next_detail {
+        let settings = state.db.read(repo_tracks::get_settings).unwrap_or_default();
+        audio_v3::send_track_waveform(state, &settings, &detail);
+    }
 }
 
 /// Inicia la reproducción de una pista por su identificador emitiendo el estado resultante.
@@ -179,6 +191,9 @@ pub fn play_track_internal<R: tauri::Runtime>(
         return Err(AppError::NotFound(err.message));
     }
 
+    // WP44 (§2.11): cierra la escucha de la pista anterior antes de cambiar de pista.
+    audio_v3::finish_listen(app, state);
+
     *state.current_track_id.lock().unwrap() = Some(track_id);
     *state.duration_ms.lock().unwrap() = track.duration_ms;
     *state.status.lock().unwrap() = PlayerStatus::Playing;
@@ -194,12 +209,16 @@ pub fn play_track_internal<R: tauri::Runtime>(
             track_gain_db: track.replaygain_db.map(|v| v as f32),
             preamp_db: settings.replaygain_preamp_db,
         });
+    audio_v3::apply_eq_for_track(state, &settings, Some(&track));
+    audio_v3::send_track_waveform(state, &settings, &track);
 
     state
         .audio_engine
         .lock()
         .unwrap()
         .send(AudioCommand::Play(path))?;
+    audio_v3::begin_listen(state, track_id, track.duration_ms);
+    crate::hooks::on_now_playing(app, track_id);
 
     if track.duration_ms.unwrap_or(0) >= 1_200_000 && track.resume_pos_ms.unwrap_or(0) > 5_000 {
         let resume_pos = track.resume_pos_ms.unwrap() as u64;
@@ -246,6 +265,7 @@ pub fn library_add_root<R: tauri::Runtime>(
     cancel.store(false, Ordering::Relaxed);
     let cache_dir = state.cache_dir.clone();
     let root_clone = root.clone();
+    library_v3::restart_watcher_async(&app);
     std::thread::Builder::new()
         .name("cx-add-root-scan".into())
         .spawn(move || {
@@ -259,8 +279,14 @@ pub fn library_add_root<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn library_remove_root(state: tauri::State<'_, AppState>, id: i64) -> AppResult<()> {
-    state.db.write(|conn| repo_tracks::remove_root(conn, id))
+pub fn library_remove_root<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    id: i64,
+) -> AppResult<()> {
+    state.db.write(|conn| repo_tracks::remove_root(conn, id))?;
+    library_v3::restart_watcher_async(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -313,9 +339,16 @@ pub fn library_list_albums(state: tauri::State<'_, AppState>) -> AppResult<Vec<A
     state.db.read(repo_tracks::list_albums)
 }
 
+/// v3: `include_featured` también cuenta los artistas con rol `feat` (defecto `false`).
 #[tauri::command]
-pub fn library_list_artists(state: tauri::State<'_, AppState>) -> AppResult<Vec<ArtistSummary>> {
-    state.db.read(repo_tracks::list_artists)
+pub fn library_list_artists(
+    state: tauri::State<'_, AppState>,
+    include_featured: Option<bool>,
+) -> AppResult<Vec<ArtistSummary>> {
+    let include_featured = include_featured.unwrap_or(false);
+    state
+        .db
+        .read(|conn| repo_tracks::list_artists_v3(conn, include_featured))
 }
 
 #[tauri::command]
@@ -363,6 +396,8 @@ pub fn tracks_query(
             date_field: None,
             date_from: None,
             date_to: None,
+            // Los filtros v3 (Fase 7) también llegan solo por `params`.
+            ..Default::default()
         }
     };
     state.db.read(|conn| repo_tracks::tracks_query(conn, &p))
@@ -596,10 +631,10 @@ pub fn track_set_favorite(
 }
 
 #[tauri::command]
-pub fn track_get_lyrics(
+pub async fn track_get_lyrics(
     state: tauri::State<'_, AppState>,
     id: i64,
-    _fetch_online: Option<bool>,
+    fetch_online: Option<bool>,
 ) -> AppResult<LyricsData> {
     let detail = state
         .db
@@ -627,6 +662,14 @@ pub fn track_get_lyrics(
                 lyrics.plain_text.as_deref(),
             )
         });
+    }
+
+    // v3: LRCLIB solo con petición explícita (`fetchOnline`: el frontend la envía si el usuario
+    // pulsa "Buscar en LRCLIB" o `Settings.lyricsAutoFetch` está activo) y solo si no hay letras.
+    if fetch_online == Some(true) && lyrics.source == LyricsSource::None {
+        if let Some(found) = lyrics_visual::fetch_lrclib_for_track(&state.db, &detail).await? {
+            return Ok(found);
+        }
     }
 
     Ok(lyrics)
@@ -767,6 +810,7 @@ pub fn player_next<R: tauri::Runtime>(
     if let Some(id) = next_id {
         play_track_internal(&app, &state, id)?;
     } else {
+        audio_v3::finish_listen(&app, &state);
         state
             .audio_engine
             .lock()
@@ -819,6 +863,7 @@ pub fn player_stop<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
 ) -> AppResult<()> {
+    audio_v3::finish_listen(&app, &state);
     state
         .audio_engine
         .lock()
@@ -1614,6 +1659,10 @@ pub fn library_import_pack<R: tauri::Runtime>(
                     let _ = events::emit_library_scan(&scan_app, &evt);
                 },
             );
+            if result.is_ok() {
+                // La importación añade una raíz nueva: la vigilancia debe incluirla.
+                library_v3::restart_watcher(&app);
+            }
             let evt = match result {
                 Ok(summary) => pack_event(op, PackPhase::Done, 1, 1, Some(summary.root_path)),
                 Err(e) => pack_event(op, PackPhase::Error, 0, 1, Some(e.to_string())),
@@ -1634,7 +1683,14 @@ pub fn settings_get(state: tauri::State<'_, AppState>) -> AppResult<Settings> {
 }
 
 #[tauri::command]
-pub fn settings_set(state: tauri::State<'_, AppState>, settings: Settings) -> AppResult<Settings> {
+pub fn settings_set<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    settings: Settings,
+) -> AppResult<Settings> {
+    // El EQ y el DSP se validan antes de persistir nada (`INVALID_INPUT`).
+    audio_v3::validate_audio_settings(&settings)?;
+    let previous = state.db.read(repo_tracks::get_settings).unwrap_or_default();
     state
         .db
         .write(|conn| repo_tracks::set_settings(conn, &settings))?;
@@ -1660,6 +1716,14 @@ pub fn settings_set(state: tauri::State<'_, AppState>, settings: Settings) -> Ap
             track_gain_db: current_track_gain,
             preamp_db: settings.replaygain_preamp_db,
         });
+
+    // WP44: dispositivo por defecto, EQ y DSP; vigilancia de carpetas si cambió la indexación.
+    audio_v3::apply_changed_audio_settings(&app, &state, &previous, &settings);
+    if library_v3::library_settings_changed(&previous, &settings) {
+        library_v3::restart_watcher_async(&app);
+    }
+    // WP49: arranca, reinicia o detiene el servidor Subsonic (en otro hilo).
+    crate::integrations::subsonic::apply_settings_async(&app);
 
     if settings.auto_backup_drive {
         if let Some(ref bp) = settings.backup_path {
@@ -1899,6 +1963,7 @@ pub fn catalog_sync<R: tauri::Runtime>(
         let throttle = Arc::new(Mutex::new(events::CatalogSyncThrottle::new()));
         let progress_app = app.clone();
         let scan_app = app.clone();
+        let watcher_app = app.clone();
         let throttle_cb = Arc::clone(&throttle);
 
         let _ = catalog::sync_catalog(
@@ -1918,6 +1983,8 @@ pub fn catalog_sync<R: tauri::Runtime>(
             },
         )
         .await;
+        // El catálogo puede haber registrado una raíz nueva: reinicia la vigilancia.
+        library_v3::restart_watcher_async(&watcher_app);
     });
 
     Ok(())

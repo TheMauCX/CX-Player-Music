@@ -101,3 +101,37 @@
   - `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`: **0 discrepancias de formato**
   - `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`: **0 warnings**
   - `cargo test --manifest-path src-tauri/Cargo.toml`: **62 tests pasados en 1.38 s** (`0 failed; 0 ignored`)
+
+---
+
+## 5. Fase 7 (v1.2.0) — WP51
+
+> Medido el 2026-12-04 en Windows 11, Rust 1.99.1 MSVC x86_64. Los tiempos de base de datos y DSP son de `cargo test --release` (perfil optimizado, `--test-threads=1`); entre paréntesis, el perfil `dev` sin optimizar.
+
+| Métrica | Objetivo | Medición | Método | Estado |
+|---|---|---|---|:---:|
+| `tracks_query` con `naturalSort` (10 000 pistas) | `< 30 ms` | **5.8 ms** (dev 10.7–17.6 ms) | `cargo test --release performance_natural_sort_and_fuzzy_10k_rows` | **CUMPLE** |
+| `tracks_query` con `fuzzy` (trigramas, 10 000 pistas) | `< 30 ms` | **2.8 ms** (dev 3.4–6.3 ms) | mismo test | **CUMPLE** |
+| Ordenación / FTS5 v2 (regresión, 10 000 pistas) | `< 30 ms` | **3.8 ms / 5.5 ms** | `cargo test --release test_performance_10k_rows` | **CUMPLE** |
+| Migración v4→v5 (10 000 pistas: columnas, backfill de artistas/géneros, trigramas, presets) | `< 30 s` (una vez) | **0.64 s** (dev 2.35 s) | `cargo test --release performance_migration_v4_to_v5_10k_rows` (nuevo) | **CUMPLE** |
+| CPU de la cadena de audio con EQ de 10 bandas + crossfade | `< 1–2 %` | **0.78 % de un núcleo** (60 s estéreo 48 kHz procesados en 467 ms) | Test de medición temporal sobre `ControlledSource::with_dsp` (EQ ISO 10 bandas Q 1.41, crossfade de entrada y salida de 10 s); se retiró tras medir | **CUMPLE** |
+| Memoria del watcher en reposo | sin crecimiento | **14.7 → 15.8 MB** privados (backend) entre 60 s y 120 s en reposo; *working set* ~70 MB, 59 hilos en espera | `cx-player.exe` de release con la biblioteca real y `watchFolders` activo (defecto); `Get-Process` en PowerShell | **CUMPLE** |
+| Arranque en frío (ventana principal visible) | `< 1 s` | **1.59 s** en caliente (2.76 s la primera vez tras compilar) hasta que existe la ventana principal | `Start-Process` + espera de `MainWindowHandle` (incluye arranque de WebView2). No es comparable con la estimación v1.0 de "UI usable" (260–380 ms, sin WebView2) | **REVISAR** |
+| Instalador NSIS | `< 15 MB` | **7.59 MiB** (`CX Player_1.2.0_x64-setup.exe`) · binario 26.1 MiB | `pnpm tauri build` | **CUMPLE** |
+
+**Observación (deuda):** en reposo, el proceso backend consume ~2.0–2.8 s de CPU por minuto (~4 % de un núcleo, ~0.15 % del equipo de 32 hilos). El candidato principal es la sonda de dispositivos de `cx-audio-devices` (WP42, enumeración WASAPI cada `DEVICE_POLL_INTERVAL` = 1 s para `followDefaultDevice`/`pauseOnHeadphoneDisconnect`); sustituirla por notificaciones del sistema (`IMMNotificationClient`) queda pendiente. El hilo de control `cx-audio` duerme 500 ms en reposo.
+
+### 5.1 Revisión del hilo de audio (AGENTS.md)
+- `src-tauri/src/audio/**` (sin módulos de test): **0** `.unwrap()`/`.expect()` y **0** accesos a SQLite (`src/wp51-phase7-qa.test.ts`).
+- Únicos `lock()`: `audio_path: Mutex<AudioPathInfo>` en `engine.rs` — `publish_audio_path` (hilo de control `cx-audio`, al cambiar pista/dispositivo/DSP) y `audio_path_snapshot` (comandos IPC). Nunca en el *callback* de salida ni en la cadena de muestras; sección crítica = un `clone` de una estructura pequeña, sin E/S y con recuperación de envenenamiento. Se acepta y queda fijado por test.
+- EQ: coeficientes por cola SPSC (`ringbuf`) y conmutadores atómicos; el bucle de muestras con velocidad y crossfade no asigna memoria (`speed_and_crossfade_do_not_allocate_in_the_sample_loop`).
+
+### 5.2 Privacidad
+- Con los ajustes por defecto no se añade ninguna petición de red: `lyricsAutoFetch`, `coverAutoFetch`, `discordRpc`, `scrobbleListenbrainz`, `scrobbleLastfm` y `subsonicServer.enabled` son `false` (TS y Rust) y Subsonic solo escucha en `127.0.0.1` salvo `bindLan`. Las peticiones previas a la Fase 7 (comprobación de actualizaciones y catálogo, este último sin URL por defecto) no cambian.
+- Credenciales de Last.fm y Discord solo por `option_env!` en compilación; contraseña de Subsonic y tokens de scrobbling en el `keyring`. Sin secretos en el repositorio (test de patrones en `wp51-phase7-qa.test.ts`).
+
+### 5.3 Verificación (v1.2.0)
+- Frontend: `pnpm check` 0 errores · `pnpm lint` OK · `pnpm test` **405 tests / 29 archivos** (también con `CI=true`).
+- Backend: `cargo fmt --check` OK · `cargo clippy -- -D warnings` 0 avisos · `cargo test` **275 tests** ×3 y con `CI=true`.
+- Revisión visual en navegador (mocks, puerto 1431): Descubrir, CX Wrapped, Estadísticas y Géneros en neumorphic/retro-jp/bw × oscuro/claro, sin errores de consola.
+

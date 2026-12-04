@@ -764,6 +764,82 @@ fn test_track_patch_and_metadata() {
     assert_eq!(search_res.items[0].id, t_id);
 }
 
+/// WP51: en JSON, campo ausente = sin cambio y `null` = borrar (`ipc.md` §2.2).
+#[test]
+fn test_track_patch_json_null_clears_and_absent_keeps() {
+    let absent: TrackPatch = serde_json::from_str("{}").unwrap();
+    assert_eq!(absent, TrackPatch::default());
+
+    let patch: TrackPatch = serde_json::from_str(
+        r#"{"title":"Nuevo","album":null,"year":null,"customTags":null,"artistSort":null,"rating":4}"#,
+    )
+    .unwrap();
+    assert_eq!(patch.title, Some(Some("Nuevo".to_string())));
+    assert_eq!(patch.album, Some(None));
+    assert_eq!(patch.year, Some(None));
+    assert_eq!(patch.custom_tags, Some(None));
+    assert_eq!(patch.artist_sort, Some(None));
+    assert_eq!(patch.rating, Some(Some(4)));
+    assert_eq!(patch.artist, None);
+    assert_eq!(patch.genre, None);
+
+    // Ida y vuelta: `Some(None)` se serializa como `null` y `None` se omite.
+    let json = serde_json::to_value(&patch).unwrap();
+    assert!(json.get("album").is_some_and(|v| v.is_null()));
+    assert!(json.get("artist").is_none());
+    let back: TrackPatch = serde_json::from_value(json).unwrap();
+    assert_eq!(back, patch);
+
+    let db = Db::open_in_memory().unwrap();
+    let root = db
+        .write(|conn| repo_tracks::add_root(conn, "C:/Music", RootKind::Local))
+        .unwrap();
+    let t_id = db
+        .write(|conn| {
+            repo_tracks::upsert_track(
+                conn,
+                &TrackUpsert {
+                    root_id: root.id,
+                    path: "C:/Music/null_patch.mp3".to_string(),
+                    size: 100,
+                    mtime: 100,
+                    ctime: None,
+                    title: Some("Viejo".to_string()),
+                    artist: Some("Artista".to_string()),
+                    album: Some("Album".to_string()),
+                    album_artist: None,
+                    track_no: None,
+                    disc_no: None,
+                    year: Some(2020),
+                    genre: Some("Pop".to_string()),
+                    duration_ms: Some(1_000),
+                    sample_rate: None,
+                    bitrate: None,
+                    codec: None,
+                    artwork_id: None,
+                    replaygain_db: None,
+                    waveform: None,
+                },
+            )
+        })
+        .unwrap();
+    let seeded: TrackPatch = serde_json::from_str(r#"{"artistSort":"Artista, El"}"#).unwrap();
+    db.write(|c| repo_tracks::update_track_metadata(c, t_id, &seeded))
+        .unwrap();
+
+    let updated = db
+        .write(|c| repo_tracks::update_track_metadata(c, t_id, &patch))
+        .unwrap();
+    assert_eq!(updated.title.as_deref(), Some("Nuevo"));
+    assert_eq!(updated.album, None);
+    assert_eq!(updated.year, None);
+    assert_eq!(updated.artist_sort, None);
+    assert_eq!(updated.rating, Some(4));
+    // Campos ausentes: sin cambio.
+    assert_eq!(updated.artist.as_deref(), Some("Artista"));
+    assert_eq!(updated.genre.as_deref(), Some("Pop"));
+}
+
 #[test]
 fn test_migration_v1_to_v2() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -827,7 +903,7 @@ fn test_migration_v1_to_v2() {
     let v_migrated: i32 = conn
         .query_row("PRAGMA user_version;", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v_migrated, 4);
+    assert_eq!(v_migrated, 5);
 
     // Verificar que las nuevas columnas existen consultándolas
     conn.execute(
@@ -843,7 +919,7 @@ fn test_migration_v1_to_v2() {
     let v_second: i32 = conn
         .query_row("PRAGMA user_version;", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v_second, 4);
+    assert_eq!(v_second, 5);
 }
 
 #[test]
@@ -1156,6 +1232,8 @@ fn test_smart_playlist_rules_and_evaluation() {
             },
         ],
         limit: None,
+        sort_by: None,
+        sort_dir: None,
     };
 
     let count1 = db
@@ -1217,6 +1295,8 @@ fn test_smart_playlist_rules_and_evaluation() {
             value: "workout".to_string(),
         }],
         limit: None,
+        sort_by: None,
+        sort_dir: None,
     };
     let updated_pl = db
         .write(|conn| {
@@ -1643,6 +1723,8 @@ fn test_backup_json_roundtrip() {
             value: "true".to_string(),
         }],
         limit: Some(10),
+        sort_by: None,
+        sort_dir: None,
     };
     db1.write(|conn| {
         repo_playlists::create_smart_playlist(conn, "Smart Favorites", &smart_rules, Some("Auto"))
@@ -1901,4 +1983,1319 @@ fn test_sort_and_filter_tracks_by_modified_and_created_dates() {
     });
     created_after.sort();
     assert_eq!(created_after, ["b", "d"]);
+}
+
+// ---------------------------------------------------------------------------
+// WP40: capa de datos v5 (Fase 7)
+// ---------------------------------------------------------------------------
+
+mod v5 {
+    use std::time::{Duration, Instant};
+
+    use crate::db::normalize;
+    use crate::db::repo_extras::{self, scrobble_queue};
+    use crate::db::repo_stats;
+    use crate::db::repo_tracks::{self, TrackUpsert};
+    use crate::db::{backup, Db};
+    use crate::error::AppError;
+    use crate::state::{
+        ArtistRole, DuplicateReason, EqBand, EqBandKind, EqPresetInput, EqPresetSource,
+        HistoryQueryParams, ReplayGainSource, RootKind, ScrobbleService, Settings,
+        SmartPlaylistRules, SmartRule, SmartRuleField, SmartRuleOp, SortDir, SortKey,
+        StatsRangeParams, TrackPatch, TracksQueryParams,
+    };
+
+    fn upsert(root_id: i64, path: &str, title: &str, artist: Option<&str>) -> TrackUpsert {
+        TrackUpsert {
+            root_id,
+            path: path.to_string(),
+            size: 1_000,
+            mtime: 1_000,
+            ctime: None,
+            title: Some(title.to_string()),
+            artist: artist.map(str::to_string),
+            album: None,
+            album_artist: None,
+            track_no: None,
+            disc_no: None,
+            year: None,
+            genre: None,
+            duration_ms: Some(180_000),
+            sample_rate: None,
+            bitrate: None,
+            codec: None,
+            artwork_id: None,
+            replaygain_db: None,
+            waveform: None,
+        }
+    }
+
+    fn new_db() -> (Db, i64) {
+        let db = Db::open_in_memory().unwrap();
+        let root = db
+            .write(|c| repo_tracks::add_root(c, "C:/Music", RootKind::Local))
+            .unwrap();
+        (db, root.id)
+    }
+
+    fn now() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("cx_wp40_{tag}_{}_{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Esquema v4 real (anterior a WP39/WP40) con datos.
+    const SCHEMA_V4: &str = r#"
+        CREATE TABLE root (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL CHECK(kind IN ('local', 'drive')), added_at INTEGER NOT NULL);
+        CREATE TABLE artwork (id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE,
+            cache_path TEXT NOT NULL, dominant_color TEXT);
+        CREATE TABLE track (
+          id INTEGER PRIMARY KEY,
+          root_id INTEGER NOT NULL REFERENCES root(id) ON DELETE CASCADE,
+          path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
+          title TEXT, artist TEXT, album TEXT, album_artist TEXT, track_no INTEGER,
+          disc_no INTEGER, year INTEGER, genre TEXT, duration_ms INTEGER, sample_rate INTEGER,
+          bitrate INTEGER, codec TEXT,
+          artwork_id INTEGER REFERENCES artwork(id) ON DELETE SET NULL,
+          favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0, 1)),
+          replaygain_db REAL, waveform BLOB, play_count INTEGER NOT NULL DEFAULT 0,
+          last_played_at INTEGER, added_at INTEGER NOT NULL,
+          missing INTEGER NOT NULL DEFAULT 0 CHECK(missing IN (0, 1)),
+          notes TEXT, custom_tags TEXT, resume_pos_ms INTEGER, lyrics_txt TEXT, lyrics_lrc TEXT,
+          ctime INTEGER
+        );
+        CREATE TABLE track_link (track_id INTEGER NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+            platform TEXT NOT NULL, url TEXT NOT NULL, PRIMARY KEY (track_id, url));
+        CREATE TABLE playlist (id INTEGER PRIMARY KEY, name TEXT NOT NULL, rules_json TEXT,
+            created_at INTEGER NOT NULL, position REAL NOT NULL, folder_name TEXT);
+        CREATE TABLE playlist_track (
+            playlist_id INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+            track_id INTEGER NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+            position REAL NOT NULL, PRIMARY KEY (playlist_id, track_id));
+        CREATE TABLE play_event (id INTEGER PRIMARY KEY,
+            track_id INTEGER NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+            played_at INTEGER NOT NULL, listened_ms INTEGER NOT NULL);
+        CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE INDEX idx_track_artist ON track(artist COLLATE NOCASE);
+        CREATE VIRTUAL TABLE track_fts USING fts5(title, artist, album, album_artist, genre,
+            content='track', content_rowid='id', tokenize="unicode61 remove_diacritics 2",
+            prefix='2 3');
+        CREATE TRIGGER track_ai AFTER INSERT ON track BEGIN
+          INSERT INTO track_fts(rowid, title, artist, album, album_artist, genre)
+          VALUES (new.id, new.title, new.artist, new.album, new.album_artist, new.genre);
+        END;
+        CREATE TABLE album_cover (album TEXT PRIMARY KEY,
+            artwork_id INTEGER NOT NULL REFERENCES artwork(id) ON DELETE CASCADE);
+        CREATE TABLE artist_cover (artist TEXT PRIMARY KEY,
+            artwork_id INTEGER NOT NULL REFERENCES artwork(id) ON DELETE CASCADE);
+        INSERT INTO root (id, path, kind, added_at) VALUES (1, 'C:/Music', 'local', 1);
+        INSERT INTO track (id, root_id, path, size, mtime, title, artist, album_artist, genre,
+            play_count, added_at, replaygain_db)
+        VALUES
+          (1, 1, 'C:/Music/a.mp3', 10, 1, 'Bohemian Rhapsody', 'Queen', 'Queen', 'Rock; Opera', 2, 1, -3.0),
+          (2, 1, 'C:/Music/b.mp3', 10, 1, 'Under Pressure', 'Queen feat. David Bowie', NULL, 'Rock', 0, 1, NULL),
+          (3, 1, 'C:/Music/c.mp3', 10, 1, 'Thunderstruck', 'AC/DC', NULL, 'Hard Rock/Metal', 0, 1, NULL);
+        INSERT INTO play_event (track_id, played_at, listened_ms) VALUES (1, 100, 1000), (1, 200, 1000);
+        INSERT INTO playlist (name, created_at, position) VALUES ('Mi lista', 1, 1.0);
+        INSERT INTO playlist_track (playlist_id, track_id, position) VALUES (1, 1, 1.0), (1, 3, 2.0);
+        PRAGMA user_version = 4;
+    "#;
+
+    #[test]
+    fn migration_v4_to_v5_preserves_rows_and_backfills_once() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_V4).unwrap();
+
+        crate::db::apply_migrations(&conn).unwrap();
+
+        let version: i32 = conn
+            .query_row("PRAGMA user_version;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 5);
+        let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM track;"), 3);
+        assert_eq!(count("SELECT COUNT(*) FROM play_event;"), 2);
+        assert_eq!(count("SELECT COUNT(*) FROM playlist_track;"), 2);
+        assert_eq!(count("SELECT play_count FROM track WHERE id = 1;"), 2);
+        // Columnas v5 con sus valores por defecto.
+        assert_eq!(count("SELECT SUM(skip_count) FROM track;"), 0);
+        assert_eq!(count("SELECT SUM(skipped) FROM play_event;"), 0);
+        conn.execute(
+            "SELECT rating, title_sort, artist_sort, album_sort, album_artist_sort, replaygain_source, loudness_lufs, moodbar, eq_preset_id FROM track LIMIT 0;",
+            [],
+        )
+        .unwrap();
+        // CHECK del contrato.
+        assert!(conn
+            .execute("UPDATE track SET rating = 6 WHERE id = 1;", [])
+            .is_err());
+
+        // Backfill de artistas y géneros con los separadores por defecto.
+        assert_eq!(
+            count("SELECT COUNT(*) FROM track_artist WHERE track_id = 2 AND role = 'feat' AND name = 'David Bowie';"),
+            1
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM track_artist WHERE track_id = 3 AND role = 'main' AND name = 'AC/DC';"),
+            1
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM track_genre WHERE track_id = 1;"),
+            2
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM track_genre WHERE track_id = 3;"),
+            2
+        );
+        // Índice de trigramas reconstruido.
+        assert_eq!(
+            count("SELECT COUNT(*) FROM track_fts_tri WHERE track_fts_tri MATCH 'hemia';"),
+            1
+        );
+        // Presets builtin sembrados.
+        assert_eq!(
+            count("SELECT COUNT(*) FROM eq_preset WHERE source = 'builtin';"),
+            5
+        );
+
+        // Reabrir no repite el backfill.
+        conn.execute("DELETE FROM track_artist;", []).unwrap();
+        crate::db::apply_migrations(&conn).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM track_artist;"), 0);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM eq_preset WHERE source = 'builtin';"),
+            5
+        );
+    }
+
+    /// WP51: migración v4→v5 (columnas, backfill de artistas/géneros y trigramas) con 10 000 pistas.
+    #[test]
+    fn performance_migration_v4_to_v5_10k_rows() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA_V4).unwrap();
+        conn.execute_batch(
+            r#"
+            WITH RECURSIVE n(i) AS (SELECT 4 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+            INSERT INTO track (id, root_id, path, size, mtime, title, artist, album, genre, added_at)
+            SELECT i, 1, 'C:/Music/t' || i || '.mp3', 10, 1, 'Track Title ' || i,
+                   'Artist ' || (i % 500) || ' feat. Guest ' || (i % 37),
+                   'Album ' || (i % 800), 'Rock; Pop', 1
+            FROM n;
+            "#,
+        )
+        .unwrap();
+
+        let start = Instant::now();
+        crate::db::apply_migrations(&conn).unwrap();
+        let elapsed = start.elapsed();
+
+        let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT COUNT(*) FROM track;"), 10_000);
+        assert!(count("SELECT COUNT(*) FROM track_artist WHERE role = 'feat';") >= 9_997);
+        assert!(count("SELECT COUNT(*) FROM track_genre;") >= 19_994);
+        eprintln!("[PERF] migración v4→v5 con 10k pistas: {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_secs(30),
+            "migración v4→v5 lenta: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn migration_v4_file_reopen_with_db() {
+        let dir = temp_dir("mig");
+        let path = dir.join("lib.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(SCHEMA_V4).unwrap();
+        }
+        {
+            let db = Db::open(&path).unwrap();
+            let detail = db.read(|c| repo_tracks::get_track_detail(c, 2)).unwrap();
+            assert_eq!(detail.artists.len(), 2);
+            assert_eq!(detail.artists[0].name, "Queen");
+            assert_eq!(detail.artists[1].role, ArtistRole::Feat);
+            assert_eq!(detail.genres, vec!["Rock".to_string()]);
+        }
+        let db = Db::open(&path).unwrap();
+        let total = db
+            .read(|c| {
+                repo_tracks::tracks_query(
+                    c,
+                    &TracksQueryParams {
+                        limit: 10,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+            .total;
+        assert_eq!(total, 3);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn separators_split_feat_but_keep_ac_dc() {
+        let seps = Settings::default().artist_separators;
+        let out = normalize::split_artists(Some("A feat. B"), None, &seps);
+        assert_eq!(out.len(), 2);
+        assert_eq!((out[0].name.as_str(), out[0].role), ("A", ArtistRole::Main));
+        assert_eq!((out[1].name.as_str(), out[1].role), ("B", ArtistRole::Feat));
+
+        let out = normalize::split_artists(Some("AC/DC"), Some("AC/DC"), &seps);
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            (out[0].name.as_str(), out[0].role),
+            ("AC/DC", ArtistRole::Main)
+        );
+        assert_eq!(out[1].role, ArtistRole::Album);
+
+        let out = normalize::split_artists(Some("Simon & Garfunkel"), None, &seps);
+        assert_eq!(out.len(), 1);
+
+        let out = normalize::split_artists(Some("X ft. Y; Z"), None, &seps);
+        let feats: Vec<_> = out
+            .iter()
+            .filter(|a| a.role == ArtistRole::Feat)
+            .map(|a| a.name.as_str())
+            .collect();
+        assert_eq!(feats, ["Y", "Z"]);
+
+        let out = normalize::split_artists(Some("A; a ;B (Featuring C)"), None, &seps);
+        let names: Vec<_> = out.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C"]);
+
+        let genres = normalize::split_genres(
+            Some("Rock; Pop/Indie, rock"),
+            &Settings::default().genre_separators,
+        );
+        assert_eq!(genres, ["Rock", "Pop", "Indie"]);
+    }
+
+    #[test]
+    fn artists_v3_do_not_create_combined_artist() {
+        let (db, root) = new_db();
+        db.write(|c| {
+            repo_tracks::upsert_track(c, &upsert(root, "C:/Music/1.mp3", "S1", Some("A feat. B")))?;
+            repo_tracks::upsert_track(c, &upsert(root, "C:/Music/2.mp3", "S2", Some("A")))?;
+            repo_tracks::upsert_track(c, &upsert(root, "C:/Music/3.mp3", "S3", Some("B")))?;
+            Ok(())
+        })
+        .unwrap();
+
+        let artists = db.read(|c| repo_tracks::list_artists_v3(c, false)).unwrap();
+        let names: Vec<_> = artists
+            .iter()
+            .map(|a| (a.artist.as_str(), a.track_count))
+            .collect();
+        assert_eq!(names, [("A", 2), ("B", 1)]);
+
+        let with_feat = db.read(|c| repo_tracks::list_artists_v3(c, true)).unwrap();
+        let names: Vec<_> = with_feat
+            .iter()
+            .map(|a| (a.artist.as_str(), a.track_count))
+            .collect();
+        assert_eq!(names, [("A", 2), ("B", 2)]);
+
+        // El filtro por artista encuentra la pista del invitado.
+        let res = db
+            .read(|c| {
+                repo_tracks::tracks_query(
+                    c,
+                    &TracksQueryParams {
+                        artist: Some("B".to_string()),
+                        limit: 10,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(res.total, 2);
+
+        // Editar el artista recalcula la normalización.
+        let id = res.items[0].id;
+        let detail = db
+            .write(|c| {
+                repo_tracks::update_track_metadata(
+                    c,
+                    id,
+                    &TrackPatch {
+                        artist: Some(Some("C; D".to_string())),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        let names: Vec<_> = detail.artists.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["C", "D"]);
+    }
+
+    fn titles(db: &Db, params: TracksQueryParams) -> Vec<String> {
+        db.read(|c| repo_tracks::tracks_query(c, &params))
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|t| t.title.unwrap_or_default())
+            .collect()
+    }
+
+    #[test]
+    fn natural_sort_orders_numbers_by_value() {
+        let (db, root) = new_db();
+        db.write(|c| {
+            for (i, t) in ["Track 10", "Track 2", "track 1", "Track 1b"]
+                .iter()
+                .enumerate()
+            {
+                repo_tracks::upsert_track(c, &upsert(root, &format!("C:/Music/{i}.mp3"), t, None))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let base = TracksQueryParams {
+            sort: Some(SortKey::Title),
+            dir: Some(SortDir::Asc),
+            limit: 10,
+            ..Default::default()
+        };
+        // Por defecto `Settings.natural_sort = true`.
+        assert_eq!(
+            titles(&db, base.clone()),
+            ["track 1", "Track 1b", "Track 2", "Track 10"]
+        );
+        assert_eq!(
+            titles(
+                &db,
+                TracksQueryParams {
+                    dir: Some(SortDir::Desc),
+                    ..base.clone()
+                }
+            ),
+            ["Track 10", "Track 2", "Track 1b", "track 1"]
+        );
+        assert_eq!(
+            titles(
+                &db,
+                TracksQueryParams {
+                    natural_sort: Some(false),
+                    ..base.clone()
+                }
+            ),
+            ["track 1", "Track 10", "Track 1b", "Track 2"]
+        );
+        // `Settings.natural_sort = false` también lo desactiva.
+        db.write(|c| {
+            let mut s = repo_tracks::get_settings(c)?;
+            s.natural_sort = false;
+            repo_tracks::set_settings(c, &s)
+        })
+        .unwrap();
+        assert_eq!(
+            titles(&db, base),
+            ["track 1", "Track 10", "Track 1b", "Track 2"]
+        );
+    }
+
+    #[test]
+    fn fuzzy_search_tolerates_typos() {
+        let (db, root) = new_db();
+        db.write(|c| {
+            repo_tracks::upsert_track(
+                c,
+                &upsert(root, "C:/Music/q.mp3", "Bohemian Rhapsody", Some("Queen")),
+            )?;
+            repo_tracks::upsert_track(
+                c,
+                &upsert(root, "C:/Music/o.mp3", "Other Song", Some("Band")),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let q = |search: &str, fuzzy: bool| {
+            db.read(|c| {
+                repo_tracks::tracks_query(
+                    c,
+                    &TracksQueryParams {
+                        search: Some(search.to_string()),
+                        fuzzy: Some(fuzzy),
+                        limit: 10,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap()
+        };
+        assert_eq!(q("Bohemain", false).total, 0);
+        let res = q("Bohemain", true);
+        assert_eq!(res.total, 1);
+        assert_eq!(res.items[0].title.as_deref(), Some("Bohemian Rhapsody"));
+        // Con resultados exactos no se usa la búsqueda difusa.
+        assert_eq!(q("Bohemian", true).total, 1);
+        // Menos de 3 caracteres: sin búsqueda difusa.
+        assert_eq!(q("Bx", true).total, 0);
+    }
+
+    fn eval_ids(db: &Db, rules: &SmartPlaylistRules) -> Vec<i64> {
+        let mut ids: Vec<i64> = db
+            .read(|c| repo_tracks::evaluate_smart_playlist_tracks(c, rules))
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn one(field: SmartRuleField, op: SmartRuleOp, value: &str) -> SmartPlaylistRules {
+        SmartPlaylistRules {
+            match_all: true,
+            rules: vec![SmartRule {
+                field,
+                op,
+                value: value.to_string(),
+            }],
+            limit: None,
+            sort_by: None,
+            sort_dir: None,
+        }
+    }
+
+    fn ordered_ids(db: &Db, rules: &SmartPlaylistRules) -> Vec<i64> {
+        db.read(|c| repo_tracks::evaluate_smart_playlist_tracks(c, rules))
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect()
+    }
+
+    #[test]
+    fn smart_rules_v3_fields_and_operators() {
+        let (db, root) = new_db();
+        let t = now();
+        let (t1, t2, t3) = db
+            .write(|c| {
+                let mut a = upsert(root, "C:/Music/1.flac", "Alpha", Some("X"));
+                a.album = Some("AlbumA".to_string());
+                a.genre = Some("Rock".to_string());
+                a.year = Some(1999);
+                a.codec = Some("flac".to_string());
+                a.duration_ms = Some(200_000);
+                let mut b = upsert(root, "C:/Music/2.mp3", "Beta", Some("Y"));
+                b.year = Some(2005);
+                b.codec = Some("mp3".to_string());
+                b.duration_ms = Some(100_000);
+                let mut d = upsert(root, "C:/Music/3.mp3", "", Some("Z"));
+                d.genre = Some("Jazz".to_string());
+                d.codec = Some("mp3".to_string());
+                d.duration_ms = Some(300_000);
+                let t1 = repo_tracks::upsert_track(c, &a)?;
+                let t2 = repo_tracks::upsert_track(c, &b)?;
+                let t3 = repo_tracks::upsert_track(c, &d)?;
+                repo_tracks::set_track_rating(c, t1, Some(5))?;
+                repo_tracks::set_track_rating(c, t2, Some(2))?;
+                repo_stats::record_listen(c, t1, t - 86_400, 60_000, false)?;
+                repo_stats::record_listen(c, t2, t - 10, 1_000, true)?;
+                repo_stats::record_listen(c, t2, t - 5, 1_000, true)?;
+                repo_stats::record_listen(c, t3, t - 40 * 86_400, 60_000, false)?;
+                c.execute(
+                    "UPDATE track SET added_at = ?1 WHERE id = ?2;",
+                    rusqlite::params![t - 100 * 86_400, t3],
+                )?;
+                Ok((t1, t2, t3))
+            })
+            .unwrap();
+
+        use SmartRuleField as F;
+        use SmartRuleOp as O;
+        let two_days_ago = (t - 2 * 86_400).to_string();
+        let fifty_days_ago = (t - 50 * 86_400).to_string();
+        let cases: Vec<(SmartRuleField, SmartRuleOp, &str, Vec<i64>)> = vec![
+            (F::Rating, O::Gte, "4", vec![t1]),
+            (F::Rating, O::Lte, "2", vec![t2]),
+            (F::Rating, O::Equals, "2", vec![t2]),
+            (F::Rating, O::Between, "2..5", vec![t1, t2]),
+            (F::Rating, O::IsEmpty, "", vec![t3]),
+            (F::Rating, O::Contains, "5", vec![t1]),
+            (F::Rating, O::NotContains, "5", vec![t2, t3]),
+            (F::LastPlayedAt, O::InLastDays, "30", vec![t1]),
+            (F::LastPlayedAt, O::NotInLastDays, "30", vec![t2, t3]),
+            (F::LastPlayedAt, O::IsEmpty, "", vec![t2]),
+            (F::LastPlayedAt, O::Gte, &two_days_ago, vec![t1]),
+            (F::AddedAt, O::InLastDays, "7", vec![t1, t2]),
+            (F::AddedAt, O::NotInLastDays, "7", vec![t3]),
+            (F::AddedAt, O::Lte, &fifty_days_ago, vec![t3]),
+            (F::DurationMs, O::Between, "150000..250000", vec![t1]),
+            (F::DurationMs, O::Gte, "250000", vec![t3]),
+            (F::DurationMs, O::Equals, "100000", vec![t2]),
+            (F::Codec, O::Equals, "MP3", vec![t2, t3]),
+            (F::Codec, O::NotContains, "fl", vec![t2, t3]),
+            (F::Codec, O::Contains, "la", vec![t1]),
+            (F::SkipCount, O::Gte, "1", vec![t2]),
+            (F::SkipCount, O::Equals, "0", vec![t1, t3]),
+            (F::Title, O::IsEmpty, "", vec![t3]),
+            (F::Title, O::NotContains, "a", vec![t3]),
+            (F::Title, O::Between, "a..b", vec![t1]),
+            (F::Genre, O::IsEmpty, "", vec![t2]),
+            (F::Year, O::Between, "1990..2000", vec![t1]),
+            (F::Year, O::IsEmpty, "", vec![t3]),
+            (F::Album, O::NotContains, "Album", vec![t2, t3]),
+            (F::Artist, O::NotContains, "X", vec![t2, t3]),
+            (F::PlayCount, O::Between, "1..5", vec![t1, t3]),
+            (F::Favorite, O::NotContains, "true", vec![t1, t2, t3]),
+            (F::CustomTags, O::IsEmpty, "", vec![t1, t2, t3]),
+            (F::RootKind, O::NotContains, "drive", vec![t1, t2, t3]),
+            // Valores inválidos no coinciden con nada.
+            (F::Rating, O::Between, "x..y", vec![]),
+            (F::Codec, O::InLastDays, "3", vec![]),
+        ];
+        for (field, op, value, expected) in cases {
+            let rules = one(field, op, value);
+            assert_eq!(eval_ids(&db, &rules), expected, "{field:?} {op:?} {value}");
+            let count = db
+                .read(|c| repo_tracks::count_smart_playlist_tracks(c, &rules))
+                .unwrap();
+            assert_eq!(count, expected.len() as i64, "count {field:?} {op:?}");
+        }
+
+        // sortBy/sortDir se aplican antes de `limit` (rating DESC, NULL al final).
+        let rules = SmartPlaylistRules {
+            match_all: true,
+            rules: vec![],
+            limit: Some(2),
+            sort_by: Some(SortKey::Rating),
+            sort_dir: Some(SortDir::Desc),
+        };
+        assert_eq!(ordered_ids(&db, &rules), [t1, t2]);
+
+        let asc = SmartPlaylistRules {
+            limit: None,
+            sort_by: Some(SortKey::LastPlayedAt),
+            sort_dir: Some(SortDir::Asc),
+            ..rules.clone()
+        };
+        assert_eq!(ordered_ids(&db, &asc), [t3, t1, t2]);
+
+        // Smart playlist guardada: `tracks_query` respeta el orden/límite de las reglas.
+        let pl = db
+            .write(|c| crate::db::repo_playlists::create_smart_playlist(c, "Top", &rules, None))
+            .unwrap();
+        let res = db
+            .read(|c| {
+                repo_tracks::tracks_query(
+                    c,
+                    &TracksQueryParams {
+                        playlist_id: Some(pl.id),
+                        sort: Some(SortKey::Rating),
+                        dir: Some(SortDir::Asc),
+                        limit: 10,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        let ids: Vec<i64> = res.items.iter().map(|t| t.id).collect();
+        assert_eq!(ids, [t2, t1]);
+
+        // Orden de la biblioteca por rating con NULL al final en ambas direcciones.
+        for dir in [SortDir::Asc, SortDir::Desc] {
+            let res = db
+                .read(|c| {
+                    repo_tracks::tracks_query(
+                        c,
+                        &TracksQueryParams {
+                            sort: Some(SortKey::Rating),
+                            dir: Some(dir),
+                            limit: 10,
+                            ..Default::default()
+                        },
+                    )
+                })
+                .unwrap();
+            assert_eq!(res.items.last().map(|t| t.id), Some(t3));
+            let first = if dir == SortDir::Asc {
+                Some(2)
+            } else {
+                Some(5)
+            };
+            assert_eq!(res.items[0].rating, first);
+        }
+    }
+
+    #[test]
+    fn track_v3_fields_filters_and_patch() {
+        let (db, root) = new_db();
+        let (a, b) = db
+            .write(|c| {
+                let mut x = upsert(root, "C:/Music/a.mp3", "A", Some("X"));
+                x.genre = Some("Rock; Pop".to_string());
+                x.year = Some(1995);
+                x.replaygain_db = Some(-4.0);
+                let mut y = upsert(root, "C:/Music/b.mp3", "B", Some("Y"));
+                y.genre = Some("Jazz".to_string());
+                y.year = Some(2010);
+                Ok((
+                    repo_tracks::upsert_track(c, &x)?,
+                    repo_tracks::upsert_track(c, &y)?,
+                ))
+            })
+            .unwrap();
+
+        let q = |p: TracksQueryParams| -> Vec<i64> {
+            db.read(|c| repo_tracks::tracks_query(c, &p))
+                .unwrap()
+                .items
+                .into_iter()
+                .map(|t| t.id)
+                .collect()
+        };
+        let base = TracksQueryParams {
+            limit: 10,
+            sort: Some(SortKey::Title),
+            ..Default::default()
+        };
+        assert_eq!(
+            q(TracksQueryParams {
+                genre: Some("pop".to_string()),
+                ..base.clone()
+            }),
+            [a]
+        );
+        assert_eq!(
+            q(TracksQueryParams {
+                year_from: Some(2000),
+                ..base.clone()
+            }),
+            [b]
+        );
+        assert_eq!(
+            q(TracksQueryParams {
+                year_from: Some(1990),
+                year_to: Some(1999),
+                ..base.clone()
+            }),
+            [a]
+        );
+
+        // Valoración y campos *_sort vía TrackPatch.
+        let detail = db
+            .write(|c| {
+                repo_tracks::update_track_metadata(
+                    c,
+                    b,
+                    &TrackPatch {
+                        rating: Some(Some(4)),
+                        title_sort: Some(Some("Bee".to_string())),
+                        album_artist_sort: Some(Some("Why".to_string())),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(detail.rating, Some(4));
+        assert_eq!(detail.title_sort.as_deref(), Some("Bee"));
+        assert_eq!(detail.album_artist_sort.as_deref(), Some("Why"));
+        assert_eq!(
+            q(TracksQueryParams {
+                min_rating: Some(3),
+                ..base.clone()
+            }),
+            [b]
+        );
+        let bad = db.write(|c| {
+            repo_tracks::update_track_metadata(
+                c,
+                b,
+                &TrackPatch {
+                    rating: Some(Some(9)),
+                    ..Default::default()
+                },
+            )
+        });
+        assert!(matches!(bad, Err(AppError::InvalidInput(_))));
+        assert!(matches!(
+            db.write(|c| repo_tracks::set_track_rating(c, a, Some(0))),
+            Err(AppError::InvalidInput(_))
+        ));
+        db.write(|c| repo_tracks::set_track_rating(c, b, None))
+            .unwrap();
+        let row = db.read(|c| repo_tracks::get_track_detail(c, b)).unwrap();
+        assert_eq!(row.rating, None);
+
+        // Lote: rating y género.
+        let n = db
+            .write(|c| {
+                repo_tracks::batch_update_tracks(
+                    c,
+                    &[a, b],
+                    &TrackPatch {
+                        rating: Some(Some(3)),
+                        genre: Some(Some("Blues".to_string())),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(n, 2);
+        let genres = db.read(repo_tracks::list_genres).unwrap();
+        assert_eq!(genres.len(), 1);
+        assert_eq!(genres[0].genre, "Blues");
+        assert_eq!(genres[0].track_count, 2);
+
+        // Sonoridad: no se escribe sobre ReplayGain de etiquetas.
+        assert!(!db
+            .write(|c| repo_tracks::set_track_loudness(c, a, -9.0, -9.0))
+            .unwrap());
+        assert!(db
+            .write(|c| repo_tracks::set_track_loudness(c, b, -12.0, -6.0))
+            .unwrap());
+        let da = db.read(|c| repo_tracks::get_track_detail(c, a)).unwrap();
+        assert_eq!(da.replaygain_db, Some(-4.0));
+        assert_eq!(da.replaygain_source, Some(ReplayGainSource::Tag));
+        assert_eq!(da.loudness_lufs, None);
+        let dbb = db.read(|c| repo_tracks::get_track_detail(c, b)).unwrap();
+        assert_eq!(dbb.replaygain_db, Some(-6.0));
+        assert_eq!(dbb.loudness_lufs, Some(-12.0));
+        assert_eq!(dbb.replaygain_source, Some(ReplayGainSource::Analyzed));
+        // Un reescaneo sin etiqueta conserva el valor analizado.
+        db.write(|c| {
+            let mut y = upsert(root, "C:/Music/b.mp3", "B", Some("Y"));
+            y.genre = Some("Jazz".to_string());
+            repo_tracks::upsert_track(c, &y)
+        })
+        .unwrap();
+        let dbb = db.read(|c| repo_tracks::get_track_detail(c, b)).unwrap();
+        assert_eq!(dbb.replaygain_db, Some(-6.0));
+
+        // Años y purga de ausentes.
+        let years = db.read(repo_tracks::list_years).unwrap();
+        assert_eq!(years.len(), 2);
+        assert_eq!(years[0].year, Some(1995));
+        assert_eq!(years[0].decade, Some(1990));
+        db.write(|c| repo_tracks::set_track_missing(c, a, true))
+            .unwrap();
+        assert_eq!(
+            q(TracksQueryParams {
+                missing_only: Some(true),
+                ..base.clone()
+            }),
+            [a]
+        );
+        assert_eq!(
+            db.write(|c| repo_tracks::purge_missing(c, Some(&[b])))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.write(|c| repo_tracks::purge_missing(c, None)).unwrap(),
+            1
+        );
+        assert_eq!(q(base), [b]);
+
+        // `remove_tracks` quita pistas presentes (no `missing`) e ignora ids inexistentes.
+        assert_eq!(db.write(|c| repo_tracks::remove_tracks(c, &[])).unwrap(), 0);
+        assert_eq!(
+            db.write(|c| repo_tracks::remove_tracks(c, &[b, 9_999]))
+                .unwrap(),
+            1
+        );
+        let rest = db
+            .read(|c| {
+                repo_tracks::tracks_query(
+                    c,
+                    &TracksQueryParams {
+                        limit: 50,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(rest.total, 0);
+    }
+
+    #[test]
+    fn listen_threshold_skips_and_history() {
+        // 50 % de la duración o 30 s, lo que ocurra antes.
+        assert!(repo_stats::listen_reaches_threshold(
+            30_000,
+            Some(600_000),
+            50,
+            30
+        ));
+        assert!(repo_stats::listen_reaches_threshold(
+            20_000,
+            Some(40_000),
+            50,
+            30
+        ));
+        assert!(!repo_stats::listen_reaches_threshold(
+            19_999,
+            Some(40_000),
+            50,
+            30
+        ));
+        assert!(!repo_stats::listen_reaches_threshold(29_000, None, 50, 30));
+        assert!(repo_stats::listen_reaches_threshold(30_000, None, 50, 30));
+
+        let (db, root) = new_db();
+        let id = db
+            .write(|c| {
+                repo_tracks::upsert_track(c, &upsert(root, "C:/Music/a.mp3", "A", Some("X")))
+            })
+            .unwrap();
+        db.write(|c| {
+            repo_stats::record_listen(c, id, 1_000, 90_000, false)?;
+            repo_stats::record_listen(c, id, 2_000, 5_000, true)?;
+            repo_tracks::record_play_event(c, id, 3_000, 120_000)?;
+            Ok(())
+        })
+        .unwrap();
+        let d = db.read(|c| repo_tracks::get_track_detail(c, id)).unwrap();
+        assert_eq!(d.play_count, 2);
+        assert_eq!(d.skip_count, 1);
+        assert_eq!(d.last_played_at, Some(3_000));
+        assert!(matches!(
+            db.write(|c| repo_stats::record_listen(c, 9_999, 1, 1, false)),
+            Err(AppError::NotFound(_))
+        ));
+
+        let hist = db
+            .read(|c| {
+                repo_stats::history_query(
+                    c,
+                    &HistoryQueryParams {
+                        limit: 10,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(hist.total, 2);
+        assert_eq!(hist.items[0].played_at, 3_000);
+        let recent = db
+            .read(|c| {
+                repo_stats::history_query(
+                    c,
+                    &HistoryQueryParams {
+                        limit: 10,
+                        include_skipped: Some(true),
+                        from: Some(1_500),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        assert_eq!(recent.total, 2);
+        assert!(recent.items.iter().any(|e| e.skipped));
+
+        // Borrar la escucha más reciente y el salto recalcula los contadores.
+        let ids: Vec<i64> = recent.items.iter().map(|e| e.event_id).collect();
+        let deleted = db.write(|c| repo_stats::history_delete(c, &ids)).unwrap();
+        assert_eq!(deleted, 2);
+        let d = db.read(|c| repo_tracks::get_track_detail(c, id)).unwrap();
+        assert_eq!(d.play_count, 1);
+        assert_eq!(d.skip_count, 0);
+        assert_eq!(d.last_played_at, Some(1_000));
+    }
+
+    #[test]
+    fn duplicates_by_metadata_and_size() {
+        let (db, root) = new_db();
+        let ids = db
+            .write(|c| {
+                let mut a = upsert(root, "C:/Music/a.mp3", "Song  One", Some("Band"));
+                a.duration_ms = Some(200_000);
+                a.size = 111;
+                let mut b = upsert(root, "C:/Music/b.flac", "song one", Some("BAND"));
+                b.duration_ms = Some(201_500);
+                b.size = 222;
+                let mut c2 = upsert(root, "C:/Music/c.mp3", "Song One", Some("Band"));
+                c2.duration_ms = Some(260_000);
+                c2.size = 333;
+                let mut d = upsert(root, "C:/Music/d.mp3", "Other", Some("X"));
+                d.duration_ms = Some(99_000);
+                d.size = 444;
+                let mut e = upsert(root, "C:/Music/e.mp3", "Renamed", Some("Y"));
+                e.duration_ms = Some(99_000);
+                e.size = 444;
+                Ok([
+                    repo_tracks::upsert_track(c, &a)?,
+                    repo_tracks::upsert_track(c, &b)?,
+                    repo_tracks::upsert_track(c, &c2)?,
+                    repo_tracks::upsert_track(c, &d)?,
+                    repo_tracks::upsert_track(c, &e)?,
+                ])
+            })
+            .unwrap();
+        let groups = db.read(repo_tracks::find_duplicates).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].reason, DuplicateReason::Metadata);
+        assert_eq!(groups[0].track_ids, vec![ids[0], ids[1]]);
+        assert_eq!(groups[1].reason, DuplicateReason::FileSize);
+        assert_eq!(groups[1].track_ids, vec![ids[3], ids[4]]);
+    }
+
+    #[test]
+    fn stats_by_hour_weekday_and_tops() {
+        let (db, root) = new_db();
+        let (t1, t2) = db
+            .write(|c| {
+                let mut a = upsert(root, "C:/Music/a.mp3", "A", Some("Queen feat. Bowie"));
+                a.genre = Some("Rock".to_string());
+                let mut b = upsert(root, "C:/Music/b.mp3", "B", Some("Miles"));
+                b.genre = Some("Jazz".to_string());
+                Ok((
+                    repo_tracks::upsert_track(c, &a)?,
+                    repo_tracks::upsert_track(c, &b)?,
+                ))
+            })
+            .unwrap();
+        let base = 1_700_000_000i64;
+        let events = [
+            (t1, base, false),
+            (t1, base + 3_600, false),
+            (t1, base + 86_400, false),
+            (t2, base + 2 * 86_400, false),
+            (t2, base + 2 * 86_400 + 60, true),
+        ];
+        db.write(|c| {
+            for (id, at, skipped) in events {
+                repo_stats::record_listen(c, id, at, 60_000, skipped)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        // Hora y día local esperados calculados con SQLite (zona horaria del sistema).
+        let mut expected_hours = vec![0i64; 24];
+        let mut expected_days = vec![0i64; 7];
+        db.read(|c| {
+            for (_, at, _) in events.iter().filter(|e| !e.2) {
+                let (h, w): (i64, i64) = c.query_row(
+                    "SELECT CAST(strftime('%H', ?1, 'unixepoch', 'localtime') AS INTEGER), CAST(strftime('%w', ?1, 'unixepoch', 'localtime') AS INTEGER);",
+                    [at],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                expected_hours[h as usize] += 1;
+                expected_days[((w + 6) % 7) as usize] += 1;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        let summary = db
+            .read(|c| repo_stats::stats_summary(c, &StatsRangeParams::default()))
+            .unwrap();
+        assert_eq!(summary.total_plays, 4);
+        assert_eq!(summary.total_listened_ms, 240_000);
+        assert_eq!(summary.unique_tracks, 2);
+        assert_eq!(summary.unique_artists, 2);
+        assert_eq!(summary.plays_by_hour.len(), 24);
+        assert_eq!(summary.plays_by_weekday.len(), 7);
+        assert_eq!(summary.plays_by_hour, expected_hours);
+        assert_eq!(summary.plays_by_weekday, expected_days);
+        assert_eq!(summary.top_tracks[0].track_id, t1);
+        assert_eq!(summary.top_tracks[0].plays, 3);
+        assert_eq!(summary.top_artists[0].artist, "Queen");
+        assert!(summary.top_artists.iter().all(|a| a.artist != "Bowie"));
+        assert_eq!(summary.top_genres[0].genre, "Rock");
+
+        // Rango: solo el último día.
+        let range = StatsRangeParams {
+            from: Some(base + 2 * 86_400),
+            to: None,
+        };
+        let top = db
+            .read(|c| repo_stats::stats_top_tracks(c, &range, 5))
+            .unwrap();
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].track_id, t2);
+        let artists = db
+            .read(|c| repo_stats::stats_top_artists(c, &range, 5))
+            .unwrap();
+        assert_eq!(artists[0].artist, "Miles");
+    }
+
+    #[test]
+    fn eq_presets_bookmarks_and_scrobble_queue() {
+        let (db, root) = new_db();
+        let presets = db.read(repo_extras::list_eq_presets).unwrap();
+        let names: Vec<_> = presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Plano", "Graves +", "Agudos +", "Voz", "Loudness"]);
+        assert!(presets
+            .iter()
+            .all(|p| p.bands.len() <= repo_extras::MAX_EQ_BANDS));
+        let builtin_id = presets[0].id;
+        let input = |id: Option<i64>, name: &str| EqPresetInput {
+            id,
+            name: name.to_string(),
+            preamp_db: -3.0,
+            bands: vec![EqBand {
+                kind: EqBandKind::LowShelf,
+                freq_hz: 100.0,
+                gain_db: 3.0,
+                q: 0.7,
+            }],
+        };
+        assert!(matches!(
+            db.write(|c| repo_extras::save_eq_preset(c, &input(Some(builtin_id), "X"))),
+            Err(AppError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            db.write(|c| repo_extras::delete_eq_preset(c, builtin_id)),
+            Err(AppError::InvalidInput(_))
+        ));
+        let mine = db
+            .write(|c| repo_extras::save_eq_preset(c, &input(None, "Mío")))
+            .unwrap();
+        assert_eq!(mine.source, EqPresetSource::User);
+        let renamed = db
+            .write(|c| repo_extras::save_eq_preset(c, &input(Some(mine.id), "Mío 2")))
+            .unwrap();
+        assert_eq!(renamed.name, "Mío 2");
+        assert!(matches!(
+            db.write(|c| repo_extras::save_eq_preset(c, &input(None, "Plano"))),
+            Err(AppError::InvalidInput(_))
+        ));
+        let mut too_many = input(None, "Mucho");
+        too_many.bands = vec![too_many.bands[0]; 11];
+        assert!(matches!(
+            db.write(|c| repo_extras::save_eq_preset(c, &too_many)),
+            Err(AppError::InvalidInput(_))
+        ));
+        // Seed idempotente.
+        db.write(|c| repo_extras::seed_builtin_eq_presets(c))
+            .unwrap();
+        assert_eq!(db.read(repo_extras::list_eq_presets).unwrap().len(), 6);
+
+        let track = db
+            .write(|c| repo_tracks::upsert_track(c, &upsert(root, "C:/Music/a.mp3", "A", None)))
+            .unwrap();
+        db.write(|c| repo_extras::set_track_eq_preset(c, track, Some(mine.id)))
+            .unwrap();
+        let detail = db
+            .read(|c| repo_tracks::get_track_detail(c, track))
+            .unwrap();
+        assert_eq!(detail.eq_preset_id, Some(mine.id));
+        // Borrar el preset deja la pista sin preset (ON DELETE SET NULL).
+        db.write(|c| repo_extras::delete_eq_preset(c, mine.id))
+            .unwrap();
+        assert_eq!(
+            db.read(|c| repo_extras::get_track_eq_preset_id(c, track))
+                .unwrap(),
+            None
+        );
+
+        let b2 = db
+            .write(|c| repo_extras::add_bookmark(c, track, 90_000, Some("Solo")))
+            .unwrap();
+        let b1 = db
+            .write(|c| repo_extras::add_bookmark(c, track, 10_000, None))
+            .unwrap();
+        let list = db.read(|c| repo_extras::list_bookmarks(c, track)).unwrap();
+        let order: Vec<i64> = list.iter().map(|b| b.id).collect();
+        assert_eq!(order, [b1.id, b2.id]);
+        db.write(|c| repo_extras::remove_bookmark(c, b1.id))
+            .unwrap();
+        assert!(matches!(
+            db.write(|c| repo_extras::remove_bookmark(c, b1.id)),
+            Err(AppError::NotFound(_))
+        ));
+
+        let lb = ScrobbleService::Listenbrainz;
+        let ids = db
+            .write(|c| {
+                Ok(vec![
+                    scrobble_queue::enqueue(c, lb, "{\"n\":1}")?,
+                    scrobble_queue::enqueue(c, lb, "{\"n\":2}")?,
+                    scrobble_queue::enqueue(c, ScrobbleService::Lastfm, "{}")?,
+                ])
+            })
+            .unwrap();
+        assert_eq!(
+            db.read(|c| scrobble_queue::count_pending(c, lb)).unwrap(),
+            2
+        );
+        let batch = db.read(|c| scrobble_queue::peek_batch(c, lb, 1)).unwrap();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].id, ids[0]);
+        assert_eq!(
+            db.write(|c| scrobble_queue::bump_attempts(c, &[ids[0]]))
+                .unwrap(),
+            1
+        );
+        let batch = db.read(|c| scrobble_queue::peek_batch(c, lb, 10)).unwrap();
+        assert_eq!(batch[0].attempts, 1);
+        assert_eq!(
+            db.write(|c| scrobble_queue::mark_sent(c, &ids[..2]))
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.read(|c| scrobble_queue::count_pending(c, lb)).unwrap(),
+            0
+        );
+        assert_eq!(
+            db.read(|c| scrobble_queue::count_pending(c, ScrobbleService::Lastfm))
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn backup_v3_optional_fields_roundtrip_and_v2_import() {
+        let (db, root) = new_db();
+        let id = db
+            .write(|c| repo_tracks::upsert_track(c, &upsert(root, "C:/Music/a.mp3", "A", None)))
+            .unwrap();
+        db.write(|c| {
+            repo_tracks::set_track_rating(c, id, Some(4))?;
+            repo_extras::add_bookmark(c, id, 5_000, Some("Intro"))?;
+            repo_extras::save_eq_preset(
+                c,
+                &EqPresetInput {
+                    id: None,
+                    name: "Mi EQ".to_string(),
+                    preamp_db: -2.0,
+                    bands: vec![],
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        let dir = temp_dir("bk");
+        let path = dir.join("backup.json");
+        db.read(|c| backup::export_backup_json(c, &path)).unwrap();
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(json.contains("\"rating\": 4"));
+        assert!(json.contains("\"bookmarks\""));
+        assert!(json.contains("\"eqPresets\""));
+        assert!(!json.contains("\"Plano\""));
+
+        // Restaurar en una base nueva con la misma pista.
+        let (db2, root2) = new_db();
+        let id2 = db2
+            .write(|c| repo_tracks::upsert_track(c, &upsert(root2, "C:/Music/a.mp3", "A", None)))
+            .unwrap();
+        db2.write(|c| backup::import_backup_json(c, &path)).unwrap();
+        let d = db2.read(|c| repo_tracks::get_track_detail(c, id2)).unwrap();
+        assert_eq!(d.rating, Some(4));
+        let marks = db2.read(|c| repo_extras::list_bookmarks(c, id2)).unwrap();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].label.as_deref(), Some("Intro"));
+        assert!(db2
+            .read(repo_extras::list_eq_presets)
+            .unwrap()
+            .iter()
+            .any(|p| p.name == "Mi EQ" && p.source == EqPresetSource::User));
+
+        // Un backup v2 (sin campos v3) sigue importándose y no borra la valoración.
+        let v2 = serde_json::json!({
+            "version": 2,
+            "exportedAt": 1,
+            "settings": Settings::default(),
+            "roots": [],
+            "tracksMeta": {
+                "C:/Music/a.mp3": {
+                    "favorite": true,
+                    "playCount": 7,
+                    "lastPlayedAt": null,
+                    "notes": null,
+                    "customTags": [],
+                    "links": [],
+                    "lyricsLrc": null,
+                    "lyricsTxt": null
+                }
+            },
+            "playlists": []
+        });
+        let v2_path = dir.join("v2.json");
+        std::fs::write(&v2_path, v2.to_string()).unwrap();
+        let res = db2
+            .write(|c| backup::import_backup_json(c, &v2_path))
+            .unwrap();
+        assert_eq!(res.updated_tracks, 1);
+        let d = db2.read(|c| repo_tracks::get_track_detail(c, id2)).unwrap();
+        assert_eq!(d.play_count, 7);
+        assert!(d.favorite);
+        assert_eq!(d.rating, Some(4));
+        assert_eq!(
+            db2.read(|c| repo_extras::list_bookmarks(c, id2))
+                .unwrap()
+                .len(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn performance_natural_sort_and_fuzzy_10k_rows() {
+        let (db, root) = new_db();
+        let mut tracks = Vec::with_capacity(10_000);
+        for i in 0..10_000i32 {
+            let mut t = upsert(
+                root,
+                &format!("C:/Music/track_{i:05}.mp3"),
+                &format!("Track Title {i}"),
+                Some(&format!("Artist {}", i % 100)),
+            );
+            t.album = Some(format!("Album {}", i % 500));
+            t.genre = Some("Rock".to_string());
+            tracks.push(t);
+        }
+        db.write(|c| repo_tracks::upsert_tracks_batch(c, &tracks))
+            .unwrap();
+
+        let natural = TracksQueryParams {
+            sort: Some(SortKey::Title),
+            dir: Some(SortDir::Asc),
+            natural_sort: Some(true),
+            offset: 500,
+            limit: 50,
+            ..Default::default()
+        };
+        // Calentamiento (prepara la caché de páginas).
+        db.read(|c| repo_tracks::tracks_query(c, &natural)).unwrap();
+        let start = Instant::now();
+        let res = db.read(|c| repo_tracks::tracks_query(c, &natural)).unwrap();
+        let elapsed_natural = start.elapsed();
+        assert_eq!(res.total, 10_000);
+        assert_eq!(res.items[0].title.as_deref(), Some("Track Title 500"));
+
+        let fuzzy = TracksQueryParams {
+            search: Some("Titel 4321".to_string()),
+            fuzzy: Some(true),
+            limit: 50,
+            ..Default::default()
+        };
+        db.read(|c| repo_tracks::tracks_query(c, &fuzzy)).unwrap();
+        let start = Instant::now();
+        let res = db.read(|c| repo_tracks::tracks_query(c, &fuzzy)).unwrap();
+        let elapsed_fuzzy = start.elapsed();
+        assert!(res.total >= 1);
+        assert_eq!(res.items[0].title.as_deref(), Some("Track Title 4321"));
+
+        eprintln!("[PERF] 10k rows -> natural sort: {elapsed_natural:?}, fuzzy: {elapsed_fuzzy:?}");
+        assert!(
+            elapsed_natural < Duration::from_millis(30),
+            "natural sort took {elapsed_natural:?}"
+        );
+        assert!(
+            elapsed_fuzzy < Duration::from_millis(30),
+            "fuzzy search took {elapsed_fuzzy:?}"
+        );
+    }
 }

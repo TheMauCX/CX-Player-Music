@@ -6,15 +6,44 @@ import {
   applyUiScale,
   backupExportJson,
   backupImportJson,
+  DEFAULT_DSP_CONFIG,
+  DEFAULT_EQ_STATE,
   DEFAULT_SETTINGS,
+  DEFAULT_SUBSONIC_SERVER,
   pickOpenFile,
   pickSaveFile,
   settingsGet,
   settingsSet,
 } from '../ipc';
-import type { BackupRestoreResult, Settings, ThemeMode, UiStyle, VisualizerMode } from '../ipc';
+import type {
+  BackupRestoreResult,
+  DspConfig,
+  EqState,
+  Settings,
+  ThemeMode,
+  UiStyle,
+  VisualizerMode,
+} from '../ipc';
 
 const UI_STYLE_CYCLE: readonly UiStyle[] = ['neumorphic', 'retro-jp', 'bw'];
+
+/**
+ * Fusiona los ajustes recibidos con `DEFAULT_SETTINGS` (v3: todos los campos nuevos son
+ * opcionales y los objetos anidados `eq`, `dsp` y `subsonicServer` se completan campo a campo).
+ */
+export function mergeSettings(incoming: Partial<Settings>): Settings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...incoming,
+    uiStyle: incoming.uiStyle ?? 'neumorphic',
+    catalogUrl: incoming.catalogUrl ?? null,
+    catalogAutoSync: incoming.catalogAutoSync ?? true,
+    catalogDestDir: incoming.catalogDestDir ?? null,
+    eq: { ...DEFAULT_EQ_STATE, ...incoming.eq, bands: [...(incoming.eq?.bands ?? [])] },
+    dsp: { ...DEFAULT_DSP_CONFIG, ...incoming.dsp },
+    subsonicServer: { ...DEFAULT_SUBSONIC_SERVER, ...incoming.subsonicServer },
+  } as Settings;
+}
 
 export class SettingsStore {
   settings = $state<Settings>({ ...DEFAULT_SETTINGS });
@@ -78,6 +107,26 @@ export class SettingsStore {
     return this.settings.catalogDestDir ?? null;
   }
 
+  get watchFolders(): boolean {
+    return this.settings.watchFolders ?? true;
+  }
+
+  get naturalSort(): boolean {
+    return this.settings.naturalSort ?? true;
+  }
+
+  get perTrackEq(): boolean {
+    return this.settings.perTrackEq ?? true;
+  }
+
+  get eq(): EqState {
+    return this.settings.eq ?? { ...DEFAULT_EQ_STATE };
+  }
+
+  get dsp(): DspConfig {
+    return this.settings.dsp ?? { ...DEFAULT_DSP_CONFIG };
+  }
+
   async init(): Promise<void> {
     try {
       await this.load();
@@ -88,15 +137,16 @@ export class SettingsStore {
 
   async load(): Promise<void> {
     const s = await settingsGet();
-    this.settings = {
-      ...DEFAULT_SETTINGS,
-      ...s,
-      uiStyle: s.uiStyle ?? 'neumorphic',
-      catalogUrl: s.catalogUrl ?? null,
-      catalogAutoSync: s.catalogAutoSync ?? true,
-      catalogDestDir: s.catalogDestDir ?? null,
-    };
+    this.settings = mergeSettings(s);
     this.applyThemeToDOM();
+  }
+
+  /**
+   * Refleja en memoria un cambio que el backend ya persistió por otra vía (p. ej. `player_set_eq`
+   * y `player_set_dsp` guardan `Settings.eq` / `Settings.dsp`), sin volver a llamar a `settings_set`.
+   */
+  patchLocal(partial: Partial<Settings>): void {
+    this.settings = mergeSettings({ ...this.settings, ...partial });
   }
 
   async update(partial: Partial<Settings>): Promise<void> {
@@ -105,14 +155,7 @@ export class SettingsStore {
       ...partial,
     };
     const saved = await settingsSet(next);
-    this.settings = {
-      ...DEFAULT_SETTINGS,
-      ...saved,
-      uiStyle: saved.uiStyle ?? 'neumorphic',
-      catalogUrl: saved.catalogUrl ?? null,
-      catalogAutoSync: saved.catalogAutoSync ?? true,
-      catalogDestDir: saved.catalogDestDir ?? null,
-    };
+    this.settings = mergeSettings(saved);
     this.applyThemeToDOM();
   }
 

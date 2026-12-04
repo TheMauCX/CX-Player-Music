@@ -1,15 +1,1 @@
-{
-  "default": {
-    "identifier": "default",
-    "description": "Permisos por defecto de la ventana principal",
-    "local": true,
-    "windows": ["main"],
-    "permissions": [
-      "core:default",
-      "dialog:default",
-      "window-state:default",
-      "opener:default",
-      "core:webview:allow-set-webview-zoom"
-    ]
-  }
-}
+{"default":{"identifier":"default","description":"Permisos por defecto de la ventana principal","local":true,"windows":["main"],"permissions":["core:default","dialog:default","window-state:default","opener:default","updater:default","process:default","global-shortcut:allow-is-registered","core:webview:allow-set-webview-zoom"]}}

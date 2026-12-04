@@ -1,6 +1,7 @@
 # Contrato Congelado: Capa IPC y Tipos Compartidos (`ipc.md`)
 
-> **Estado:** CONGELADO (WP01 + Extensión Fase 2 WP16 + Portadas propias de álbum/artista y evento de mini-player + Actualizador automático WP30, autorizados por el usuario).
+> **Estado:** CONGELADO (WP01 + Extensión Fase 2 WP16 + Portadas propias de álbum/artista y evento de mini-player + Actualizador automático WP30 + Catálogo WP36 + **Fase 7 v3 (WP39, aprobada el 2026-12-03)**, autorizados por el usuario).
+> **Regla v3:** todo lo añadido en v3 es **opcional con valor por defecto** en ambos lados (`#[serde(default)]` en Rust, `?` en TS), de modo que los datos y sesiones guardados con v2 siguen deserializando. Lo marcado `// v3` no existía antes del WP39.
 > **Decisión sobre `tauri-specta`:** **NO se adopta `tauri-specta`**. Los tipos se mantienen sincronizados explícitamente entre `src-tauri/src/{error.rs, state.rs}` (con `#[serde(rename_all = "camelCase")]`) y `src/lib/ipc/types.ts` para evitar fricción de macros con Tauri 2 y dar visibilidad directa a todos los subagentes.
 > **Frontera estricta:** Ningún archivo fuera de `src/lib/ipc/` puede importar `@tauri-apps/*`.
 
@@ -19,6 +20,8 @@ Todos los comandos `#[tauri::command]` devuelven `Result<T, AppError>`. `AppErro
 - `"AUDIO_ERROR"` — fallo en decodificación o dispositivo de salida de audio.
 - `"TAG_ERROR"` — fallo al leer o escribir metadatos/portadas con `lofty`.
 - `"INTERNAL_ERROR"` — fallo interno inesperado (ej. canal cerrado).
+- `"NETWORK_ERROR"` *(v3)* — fallo de red o respuesta HTTP no válida en servicios opcionales (LRCLIB, Cover Art Archive, scrobbling).
+- `"AUTH_ERROR"` *(v3)* — credenciales ausentes, revocadas o rechazadas (scrobbling, servidor Subsonic).
 
 ### Rust (`src-tauri/src/error.rs`) ↔ TypeScript (`src/lib/ipc/types.ts`)
 ```ts
@@ -30,7 +33,9 @@ export type ErrorCode =
   | 'INVALID_INPUT'
   | 'AUDIO_ERROR'
   | 'TAG_ERROR'
-  | 'INTERNAL_ERROR';
+  | 'INTERNAL_ERROR'
+  | 'NETWORK_ERROR' // v3
+  | 'AUTH_ERROR';   // v3
 
 export interface AppError {
   code: ErrorCode;
@@ -65,7 +70,10 @@ export type SortKey =
   | 'playCount'
   | 'year'
   | 'mtime'   // fecha de modificación del archivo
-  | 'ctime';  // fecha de creación del archivo
+  | 'ctime'   // fecha de creación del archivo
+  | 'rating'        // v3 (NULL al final en ambas direcciones)
+  | 'lastPlayedAt'  // v3 (NULL al final en ambas direcciones)
+  | 'skipCount';    // v3
 
 export type DateField = 'mtime' | 'ctime' | 'addedAt';
 
@@ -100,7 +108,17 @@ export interface TrackRow {
   mtime: number;        // segundos Unix
   ctime: number | null; // segundos Unix
   missing: boolean;
+  rating?: number | null; // v3: 1..5, null = sin valorar
 }
+
+export type ArtistRole = 'main' | 'feat' | 'album'; // v3
+
+export interface TrackArtist { // v3
+  name: string;
+  role: ArtistRole;
+}
+
+export type ReplayGainSource = 'tag' | 'analyzed'; // v3
 
 export interface TrackDetail extends TrackRow {
   size: number;
@@ -115,6 +133,16 @@ export interface TrackDetail extends TrackRow {
   customTags: string[];
   waveform: number[] | null;
   resumePosMs: number | null;
+  skipCount?: number;                         // v3 (defecto 0)
+  titleSort?: string | null;                  // v3
+  artistSort?: string | null;                 // v3
+  albumSort?: string | null;                  // v3
+  albumArtistSort?: string | null;            // v3
+  replaygainSource?: ReplayGainSource | null; // v3
+  loudnessLufs?: number | null;               // v3 (EBU R128 integrado)
+  eqPresetId?: number | null;                 // v3 (preset EQ por pista)
+  artists?: TrackArtist[];                    // v3 (desde track_artist, ordenado por rol y posición)
+  genres?: string[];                          // v3 (desde track_genre)
 }
 
 export interface TrackPatch {
@@ -129,6 +157,11 @@ export interface TrackPatch {
   notes?: string | null;
   customTags?: string[] | null;
   replaygainDb?: number | null;
+  rating?: number | null;          // v3 (1..5 o null)
+  titleSort?: string | null;       // v3
+  artistSort?: string | null;      // v3
+  albumSort?: string | null;       // v3
+  albumArtistSort?: string | null; // v3
 }
 
 export interface TracksQueryParams {
@@ -146,6 +179,13 @@ export interface TracksQueryParams {
   dateField?: DateField; // por defecto 'mtime' si hay dateFrom/dateTo
   dateFrom?: number;     // inclusivo, segundos Unix
   dateTo?: number;       // exclusivo, segundos Unix
+  genre?: string;        // v3: coincide con track_genre.name (sin distinguir mayúsculas)
+  yearFrom?: number;     // v3: inclusivo (vistas Años/Décadas)
+  yearTo?: number;       // v3: inclusivo
+  minRating?: number;    // v3: 1..5
+  missingOnly?: boolean; // v3: solo pistas con missing = 1
+  fuzzy?: boolean;       // v3: si `search` no da resultados exactos, usa track_fts_tri (tolerante a erratas)
+  naturalSort?: boolean; // v3: orden natural ("Track 2" < "Track 10"); por defecto Settings.naturalSort
 }
 
 export interface TracksQueryResult {
@@ -180,12 +220,35 @@ export interface FolderNode {
   rootKind: RootKind;
   trackCount: number;
 }
+
+export interface GenreSummary { // v3
+  genre: string;
+  trackCount: number;
+  durationMs: number;
+  artworkPath: string | null; // portada de la pista más reproducida del género
+}
+
+export interface YearSummary { // v3
+  year: number | null;   // null = pistas sin año
+  decade: number | null; // 1990, 2000…; null si year es null
+  trackCount: number;
+  durationMs: number;
+}
+
+export type DuplicateReason = 'metadata' | 'fileSize'; // v3
+
+export interface DuplicateGroup { // v3
+  reason: DuplicateReason; // 'metadata': mismo título+artista normalizados y duración ±2 s; 'fileSize': mismo tamaño y duración
+  trackIds: number[];      // >= 2, ordenados por id
+}
 ```
+
+> **Artistas v3:** `library_list_artists` pasa a agruparse por `track_artist` con rol `main` y `album` (un artista "A feat. B" ya no crea un artista combinado). Con `includeFeatured: true` también cuenta el rol `feat`. Sin separadores en los datos, el resultado es idéntico al de v2.
 
 ### 2.4 Cola y Reproducción (`QueueState`, `PlayerStatus`, `AbLoop`, `AudioDeviceInfo`)
 ```ts
 export type RepeatMode = 'off' | 'one' | 'all';
-export type QueueAddMode = 'next' | 'end';
+export type QueueAddMode = 'next' | 'end' | 'afterLastInserted'; // v3: 'afterLastInserted' encadena tras lo último insertado con 'next'/'afterLastInserted'
 export type PlayerStatus = 'playing' | 'paused' | 'stopped' | 'loading';
 
 export interface QueueState {
@@ -194,6 +257,8 @@ export interface QueueState {
   currentIndex: number | null;
   repeat: RepeatMode;
   shuffle: boolean;
+  repeatN?: number | null;           // v3: repeticiones restantes de la pista actual (null = desactivado)
+  lastInsertedIndex?: number | null; // v3: índice de la última pista insertada con 'next'/'afterLastInserted'
 }
 
 export interface AbLoop {
@@ -219,9 +284,24 @@ export type SmartRuleField =
   | 'playCount'
   | 'favorite'
   | 'rootKind'
-  | 'customTags';
+  | 'customTags'
+  | 'rating'        // v3 (número 1..5)
+  | 'lastPlayedAt'  // v3 (segundos Unix o días con inLastDays/notInLastDays)
+  | 'addedAt'       // v3 (ídem)
+  | 'durationMs'    // v3
+  | 'codec'         // v3
+  | 'skipCount';    // v3
 
-export type SmartRuleOp = 'contains' | 'equals' | 'gte' | 'lte';
+export type SmartRuleOp =
+  | 'contains'
+  | 'equals'
+  | 'gte'
+  | 'lte'
+  | 'notContains'    // v3
+  | 'between'        // v3: value = "min..max"
+  | 'inLastDays'     // v3: value = número de días (campos de fecha)
+  | 'notInLastDays'  // v3: incluye pistas con fecha NULL
+  | 'isEmpty';       // v3: NULL o cadena vacía; value ignorado
 
 export interface SmartRule {
   field: SmartRuleField;
@@ -233,8 +313,14 @@ export interface SmartPlaylistRules {
   matchAll: boolean;
   rules: SmartRule[];
   limit?: number | null;
+  sortBy?: SortKey | null; // v3: orden aplicado antes de `limit`
+  sortDir?: SortDir | null; // v3
 }
+```
 
+> **Presets v3:** el frontend ofrece plantillas que generan reglas normales (no hay tabla nueva): "Añadidas en los últimos 30 días" (`addedAt inLastDays 30`), "Más escuchadas" (`playCount gte 1`, `sortBy playCount desc`, `limit 100`), "Nunca escuchadas" (`playCount equals 0`), "Mejor valoradas" (`rating gte 4`).
+
+```ts
 export interface Playlist {
   id: number;
   name: string;
@@ -252,11 +338,15 @@ export type LyricsSource = 'local' | 'embedded' | 'lrclib' | 'none';
 
 export interface LyricsData {
   trackId: number;
-  syncedLrc: string | null;
+  syncedLrc: string | null; // v3: puede incluir marcas por palabra de LRC extendido (`<mm:ss.xx>`)
   plainText: string | null;
   source: LyricsSource;
 }
+```
 
+> **Letras v3:** TTML y SRT se convierten a LRC extendido al importarlos (`lyrics_import`); la UI solo interpreta LRC/LRC extendido. `track_get_lyrics { fetchOnline: true }` consulta LRCLIB únicamente si `Settings.lyricsAutoFetch` es `true` o el usuario lo pide explícitamente, y guarda el resultado con `source: 'lrclib'`.
+
+```ts
 export interface BackupRestoreResult {
   importedPlaylists: number;
   updatedTracks: number;
@@ -288,8 +378,40 @@ export interface Settings {
   catalogUrl?: string | null;     // defecto: null (usa DEFAULT_CATALOG_URL oficial)
   catalogAutoSync?: boolean;      // defecto: true (sincroniza pistas nuevas al iniciar)
   catalogDestDir?: string | null; // defecto: null (usa carpeta catalog/ en appDataDir)
+  // --- v3 (Fase 7): biblioteca ---
+  libraryExcludedPaths?: string[];   // defecto: [] (rutas normalizadas; se excluyen con sus subcarpetas)
+  minTrackDurationS?: number;        // defecto: 0 (0 = sin mínimo)
+  minTrackSizeKb?: number;           // defecto: 0
+  artistSeparators?: string[];       // defecto: [';', ' feat. ', ' ft. ', ' featuring '] ('/' y '&' NO por defecto: AC/DC, Simon & Garfunkel)
+  genreSeparators?: string[];        // defecto: [';', '/', ',']
+  watchFolders?: boolean;            // defecto: true (vigilancia con `notify`; el reescaneo periódico sigue como respaldo)
+  useFolderCovers?: boolean;         // defecto: true (cover.jpg / folder.jpg si la pista no tiene portada)
+  naturalSort?: boolean;             // defecto: true
+  // --- v3: audio ---
+  eq?: EqState;                      // defecto: { enabled: false, presetId: null, preampDb: 0, bands: [] }
+  perTrackEq?: boolean;              // defecto: true (usa track.eqPresetId si existe)
+  dsp?: DspConfig;                   // defecto: ver DEFAULT_DSP_CONFIG (§2.10)
+  pauseOnHeadphoneDisconnect?: boolean; // defecto: true
+  followDefaultDevice?: boolean;     // defecto: true (si audioDevice es null, sigue al dispositivo por defecto del sistema)
+  // --- v3: historial ---
+  playCountThresholdPct?: number;    // defecto: 50 (porcentaje de la duración para contar una escucha)
+  playCountMinSeconds?: number;      // defecto: 30 (o estos segundos, lo que ocurra antes; por debajo = skipped)
+  // --- v3: letras y visual (red desactivada por defecto) ---
+  lyricsAutoFetch?: boolean;         // defecto: false (LRCLIB)
+  coverAutoFetch?: boolean;          // defecto: false (MusicBrainz + Cover Art Archive)
+  dynamicColors?: boolean;           // defecto: false (acento desde dominantColor, ver design-tokens §6)
+  showMoodbar?: boolean;             // defecto: false
+  // --- v3: integraciones (todas desactivadas por defecto) ---
+  globalShortcutsEnabled?: boolean;  // defecto: false
+  globalShortcuts?: ShortcutBinding[]; // defecto: DEFAULT_SHORTCUTS (§2.13)
+  discordRpc?: boolean;              // defecto: false
+  scrobbleListenbrainz?: boolean;    // defecto: false (el token vive en keyring)
+  scrobbleLastfm?: boolean;          // defecto: false (la sesión vive en keyring)
+  subsonicServer?: SubsonicServerConfig; // defecto: { enabled: false, port: 4533, bindLan: false, username: 'cx' }
 }
 ```
+
+> **Secretos v3:** ningún token, sesión ni contraseña se guarda en `Settings` ni en SQLite. Se guardan con el crate `keyring` (Windows Credential Manager) bajo el servicio `com.maucx.cxplayer` y las cuentas `listenbrainz`, `lastfm` y `subsonic`.
 
 ### 2.8 Actualizaciones automáticas (`UpdateInfo`, `UpdateStage`, `UpdateProgressEvent`)
 ```ts
@@ -368,6 +490,244 @@ export interface CatalogSyncProgressEvent {
 }
 ```
 
+### 2.10 Audio: ecualizador, DSP y ruta de audio (v3)
+```ts
+export type EqBandKind = 'peaking' | 'lowShelf' | 'highShelf' | 'lowPass' | 'highPass';
+
+export interface EqBand {
+  kind: EqBandKind;
+  freqHz: number; // 20..20000
+  gainDb: number; // -24..24 (ignorado en lowPass/highPass)
+  q: number;      // 0.1..10
+}
+
+export type EqPresetSource = 'builtin' | 'user' | 'autoeq';
+
+export interface EqPreset {
+  id: number;
+  name: string;
+  preampDb: number; // -24..12
+  bands: EqBand[];  // máx. 10
+  source: EqPresetSource;
+  createdAt: number;
+}
+
+export interface EqPresetInput { // para crear (id null) o actualizar (id existente, source 'user')
+  id?: number | null;
+  name: string;
+  preampDb: number;
+  bands: EqBand[];
+}
+
+export interface EqState {
+  enabled: boolean;
+  presetId: number | null; // null = curva personalizada en `bands`
+  preampDb: number;
+  bands: EqBand[];
+}
+
+export interface DspConfig {
+  crossfadeMs: number;            // 0..12000 (0 = desactivado; con 0 se mantiene el gapless actual)
+  crossfadeOnManualSkip: boolean; // aplicar también al pulsar siguiente/anterior
+  skipSilence: boolean;           // recorta silencios de inicio/fin (< -60 dBFS)
+  speed: number;                  // 0.5..2.0
+  preservePitch: boolean;         // true = estiramiento temporal; false = remuestreo (cambia el tono)
+  mono: boolean;
+}
+
+export const DEFAULT_DSP_CONFIG: DspConfig = {
+  crossfadeMs: 0,
+  crossfadeOnManualSkip: false,
+  skipSilence: false,
+  speed: 1.0,
+  preservePitch: true,
+  mono: false,
+};
+
+export interface AudioPathStage {
+  label: string;  // ej. "Decodificador", "ReplayGain", "Ecualizador", "Velocidad", "Salida"
+  detail: string; // ej. "FLAC 24 bit / 96 kHz", "-6.2 dB", "8 bandas", "WASAPI compartido 48 kHz"
+  active: boolean;
+}
+
+export interface AudioPathInfo {
+  trackId: number | null;
+  sourceCodec: string | null;
+  sourceSampleRate: number | null;
+  sourceBitDepth: number | null;
+  sourceChannels: number | null;
+  outputDevice: string | null;
+  outputSampleRate: number | null;
+  outputChannels: number | null;
+  bitPerfect: boolean; // true solo si no hay remuestreo ni procesado activo
+  stages: AudioPathStage[];
+}
+
+export type LoudnessPhase = 'working' | 'done' | 'error';
+
+export interface LoudnessProgressEvent {
+  phase: LoudnessPhase;
+  done: number;
+  total: number;
+  currentTrackId: number | null;
+  message: string | null;
+}
+```
+
+> **Reglas DSP:** el EQ (biquads), la mezcla de crossfade, el modo mono y la velocidad se procesan en el hilo de audio respetando `AGENTS.md` (sin `lock()`, sin asignaciones, sin `.unwrap()`). Los cambios de parámetros llegan por atómicos o por doble búfer precalculado fuera del hilo. El análisis EBU R128 (`library_analyze_loudness`) corre en un hilo de trabajo aparte y escribe `track.replaygain_db` (referencia -18 LUFS) con `replaygain_source = 'analyzed'` **solo** si la pista no tiene ReplayGain en etiquetas.
+
+### 2.11 Historial, estadísticas y descubrimiento (v3)
+```ts
+export interface HistoryQueryParams {
+  offset: number;
+  limit: number;      // máx. 500
+  from?: number;      // segundos Unix, inclusivo
+  to?: number;        // exclusivo
+  trackId?: number;
+  includeSkipped?: boolean; // defecto false
+}
+
+export interface HistoryEntry {
+  eventId: number;
+  trackId: number;
+  playedAt: number;
+  listenedMs: number;
+  skipped: boolean;
+}
+
+export interface HistoryQueryResult {
+  total: number;
+  items: HistoryEntry[];
+}
+
+export interface StatsRangeParams {
+  from?: number; // segundos Unix, inclusivo; ausente = desde siempre
+  to?: number;   // exclusivo; ausente = ahora
+}
+
+export interface TopTrack { trackId: number; plays: number; listenedMs: number; }
+export interface TopArtist { artist: string; plays: number; listenedMs: number; }
+export interface TopGenre { genre: string; plays: number; listenedMs: number; }
+
+export interface StatsSummary {
+  from: number | null;
+  to: number | null;
+  totalPlays: number;       // sin skipped
+  totalListenedMs: number;
+  uniqueTracks: number;
+  uniqueArtists: number;
+  topTracks: TopTrack[];    // máx. 10
+  topArtists: TopArtist[];  // máx. 10
+  topGenres: TopGenre[];    // máx. 10
+  playsByHour: number[];    // longitud exacta 24 (hora local)
+  playsByWeekday: number[]; // longitud exacta 7 (0 = lunes)
+}
+
+export interface WrappedReport extends StatsSummary {
+  year: number;
+  topMonth: number | null;      // 1..12
+  longestStreakDays: number;    // días consecutivos con al menos una escucha
+  newDiscoveries: number;       // pistas escuchadas por primera vez ese año
+  firstTrackId: number | null;  // primera escucha del año
+}
+
+export interface OnThisDayGroup {
+  yearsAgo: number;  // >= 1
+  trackIds: number[]; // ordenadas por número de escuchas ese día
+}
+```
+
+> **Umbral de escucha:** una reproducción cuenta (`play_count + 1`, `last_played_at`, `play_event.skipped = 0`) al alcanzar `playCountThresholdPct` de la duración **o** `playCountMinSeconds`, lo que ocurra antes. Si la pista cambia antes, se registra `play_event` con `skipped = 1` y `skip_count + 1`. Nunca se escribe en SQLite desde el hilo de audio.
+
+### 2.12 Marcadores (v3)
+```ts
+export interface Bookmark {
+  id: number;
+  trackId: number;
+  positionMs: number;
+  label: string | null;
+  createdAt: number;
+}
+```
+
+### 2.13 Integraciones: atajos globales, scrobbling y Subsonic (v3)
+```ts
+export type ShortcutAction =
+  | 'toggle'
+  | 'next'
+  | 'prev'
+  | 'stop'
+  | 'volumeUp'
+  | 'volumeDown'
+  | 'toggleFavorite'
+  | 'toggleMiniPlayer';
+
+export interface ShortcutBinding {
+  action: ShortcutAction;
+  accelerator: string; // sintaxis de tauri-plugin-global-shortcut, ej. "Ctrl+Alt+Space"
+}
+
+export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
+  { action: 'toggle', accelerator: 'Ctrl+Alt+Space' },
+  { action: 'next', accelerator: 'Ctrl+Alt+Right' },
+  { action: 'prev', accelerator: 'Ctrl+Alt+Left' },
+  { action: 'volumeUp', accelerator: 'Ctrl+Alt+Up' },
+  { action: 'volumeDown', accelerator: 'Ctrl+Alt+Down' },
+];
+
+export interface ShortcutStatus {
+  action: ShortcutAction;
+  accelerator: string;
+  registered: boolean;
+  error: string | null; // ej. combinación ocupada por otra aplicación
+}
+
+export type ScrobbleService = 'listenbrainz' | 'lastfm';
+
+export interface ScrobbleAuthStart {
+  service: ScrobbleService;
+  authUrl: string | null; // lastfm: URL a abrir en el navegador; listenbrainz: null (el usuario pega su token)
+}
+
+export interface ScrobbleStatus {
+  service: ScrobbleService;
+  enabled: boolean;
+  connected: boolean;
+  username: string | null;
+  pending: number;          // filas en scrobble_queue
+  lastError: string | null;
+}
+
+export interface SubsonicServerConfig {
+  enabled: boolean;
+  port: number;      // 1024..65535, defecto 4533
+  bindLan: boolean;  // false = solo 127.0.0.1; true = 0.0.0.0 (red local)
+  username: string;  // la contraseña vive en keyring
+}
+
+export interface SubsonicServerStatus {
+  running: boolean;
+  address: string | null; // ej. "http://192.168.1.20:4533"
+  port: number;
+  activeStreams: number;
+  error: string | null;
+}
+```
+
+> **Credenciales de aplicación:** la API key/secret de Last.fm y el *client id* de Discord se inyectan **en compilación** (`option_env!("CX_LASTFM_API_KEY")`, `CX_LASTFM_SECRET`, `CX_DISCORD_CLIENT_ID`). Si faltan, la función se muestra deshabilitada y los comandos devuelven `AUTH_ERROR`. Nunca se versionan en el repositorio.
+>
+> **Subsonic:** subconjunto de solo lectura de la API Subsonic 1.16 (`ping`, `getLicense`, `getMusicFolders`, `getIndexes`, `getArtists`, `getArtist`, `getAlbum`, `getSong`, `getAlbumList2`, `search3`, `getPlaylists`, `getPlaylist`, `stream`, `getCoverArt`, `getLyrics`, `scrobble`) con autenticación por token+salt. Sin transcodificación: `stream` sirve el archivo original con soporte de `Range`.
+
+### 2.14 Visual: moodbar (v3)
+```ts
+/**
+ * Moodbar: longitud exacta 3 × 200. Por segmento, energía [graves, medios, agudos] en 0..1.
+ * El color final lo decide la UI con tokens de `tokens.css` (nunca colores literales).
+ */
+export type MoodbarData = number[];
+```
+> **Aclaración (WP51, sin cambio de tipo):** el orden es segmento-mayor, `[g0, m0, a0, g1, m1, a1, …, g199, m199, a199]` (graves, medios y agudos del segmento `i` en las posiciones `3i`, `3i+1` y `3i+2`).
+
 ---
 
 > **Paquete de biblioteca (`.cxpack`):** ZIP con `cx-library.json` (manifiesto: metadatos de usuario, playlists e imágenes propias de álbum/artista, con rutas relativas), `music/…` (audio, `.lrc`/`.txt` e imágenes de carpeta) y `covers/…`. `library_import_pack` lo extrae en `destDir`, registra `destDir/music` como biblioteca local, la escanea y restaura metadatos e imágenes sin tocar los ajustes ni otras carpetas.
@@ -443,6 +803,55 @@ En Tauri 2 los argumentos de `invoke('cmd', { ... })` se reciben con nombres `ca
 | `catalog_check` | `{ url?: string \| null }` | `CatalogCheckResult` |
 | `catalog_sync` | `{ url?: string \| null, destDir?: string \| null }` | `void` *(asíncrono: progreso por `catalog://sync` y `library://scan`)* |
 
+### 3.1 Comandos v3 (Fase 7, WP39)
+
+Cambios en comandos existentes (retrocompatibles):
+- `library_list_artists` acepta `{ includeFeatured?: boolean }` (defecto `false`).
+- `queue_add` acepta `mode: 'afterLastInserted'`.
+- `track_get_lyrics { fetchOnline: true }` consulta LRCLIB (ver §2.6).
+- `tracks_query`, `track_update` y `track_batch_update` aceptan los campos v3 de `TracksQueryParams` y `TrackPatch`.
+
+| Comando | Argumentos JS (`invoke`) | Retorno (`Promise<T>`) |
+|---|---|---|
+| `track_set_rating` | `{ id: number, value: number \| null }` *(1..5)* | `void` |
+| `library_list_genres` | *(sin argumentos)* | `GenreSummary[]` |
+| `library_list_years` | *(sin argumentos)* | `YearSummary[]` |
+| `library_find_duplicates` | *(sin argumentos)* | `DuplicateGroup[]` |
+| `library_purge_missing` | `{ ids?: number[] \| null }` *(null = todas las `missing`)* | `number` *(filas borradas)* |
+| `library_remove_tracks` | `{ ids: number[] }` | `number` *(filas borradas; **nunca** borra archivos del disco. Las pistas se quitan también de la cola, salvo la que está sonando; si cambia la cola se emite `queue://changed`. Añadido el 2026-12-03, aprobado por el usuario)* |
+| `library_analyze_loudness` | `{ trackIds?: number[] \| null, onlyMissing: boolean }` | `void` *(asíncrono: progreso por `loudness://progress`)* |
+| `library_cancel_loudness` | *(sin argumentos)* | `void` |
+| `history_query` | `HistoryQueryParams` | `HistoryQueryResult` |
+| `history_delete` | `{ eventIds: number[] }` | `number` *(recalcula `play_count`, `skip_count` y `last_played_at` afectados)* |
+| `stats_top_tracks` | `StatsRangeParams & { limit: number }` | `TopTrack[]` |
+| `stats_top_artists` | `StatsRangeParams & { limit: number }` | `TopArtist[]` |
+| `stats_summary` | `StatsRangeParams` | `StatsSummary` |
+| `wrapped_get` | `{ year: number }` | `WrappedReport` |
+| `discovery_on_this_day` | `{ date?: number \| null }` *(segundos Unix; defecto hoy, hora local)* | `OnThisDayGroup[]` |
+| `discovery_similar` | `{ trackId: number, limit: number }` | `number[]` *(ids por co-escucha en ventanas de 30 min; sin la propia pista)* |
+| `queue_set_repeat_n` | `{ count: number \| null }` *(1..99; null desactiva)* | `QueueState` |
+| `bookmark_list` | `{ trackId: number }` | `Bookmark[]` |
+| `bookmark_add` | `{ trackId: number, positionMs: number, label?: string \| null }` | `Bookmark` |
+| `bookmark_remove` | `{ id: number }` | `void` |
+| `eq_list_presets` | *(sin argumentos)* | `EqPreset[]` *(incluye los `builtin`)* |
+| `eq_save_preset` | `{ preset: EqPresetInput }` | `EqPreset` *(`builtin` no se puede modificar: `INVALID_INPUT`)* |
+| `eq_delete_preset` | `{ id: number }` | `void` |
+| `eq_import_autoeq` | `{ path: string, name?: string \| null }` *(archivo "ParametricEQ.txt" de AutoEQ)* | `EqPreset` |
+| `player_set_eq` | `{ state: EqState }` | `EqState` *(aplica en vivo y persiste en `Settings.eq`)* |
+| `track_set_eq_preset` | `{ id: number, presetId: number \| null }` | `void` |
+| `player_set_dsp` | `{ config: DspConfig }` | `DspConfig` *(valida rangos, aplica en vivo y persiste en `Settings.dsp`)* |
+| `player_get_audio_path` | *(sin argumentos)* | `AudioPathInfo` |
+| `lyrics_import` | `{ id: number, sourcePath: string }` *(`.lrc`, `.ttml`, `.srt`)* | `LyricsData` |
+| `album_fetch_cover` | `{ album: string, artist?: string \| null }` | `boolean` *(true si encontró y aplicó portada vía MusicBrainz + Cover Art Archive)* |
+| `track_get_moodbar` | `{ id: number }` | `MoodbarData` *(se calcula y cachea en `track.moodbar` la primera vez)* |
+| `shortcuts_status` | *(sin argumentos)* | `ShortcutStatus[]` *(re-registra según `Settings`)* |
+| `scrobble_begin_auth` | `{ service: ScrobbleService }` | `ScrobbleAuthStart` |
+| `scrobble_connect` | `{ service: ScrobbleService, token?: string \| null }` | `ScrobbleStatus` |
+| `scrobble_disconnect` | `{ service: ScrobbleService }` | `ScrobbleStatus` |
+| `scrobble_status` | *(sin argumentos)* | `ScrobbleStatus[]` |
+| `subsonic_server_set` | `{ config: SubsonicServerConfig, password?: string \| null }` | `SubsonicServerStatus` |
+| `subsonic_server_status` | *(sin argumentos)* | `SubsonicServerStatus` |
+
 ---
 
 ## 4. Eventos Backend → Frontend (`app.emit` / `listen`)
@@ -460,3 +869,8 @@ En Tauri 2 los argumentos de `invoke('cmd', { ... })` se reciben con nombres `ca
 | `pack://progress` | `PackProgressEvent`: `{ operation: 'export' \| 'import', phase: 'working' \| 'done' \| 'error', done: number, total: number, message: string \| null }` | Máximo ~10 Hz durante copia/extracción y una vez al terminar (`done` con el destino, o `error` con el motivo) |
 | `app://update-progress` | `UpdateProgressEvent`: `{ stage: UpdateStage, downloadedBytes: number, totalBytes: number \| null, percent: number \| null, message: string \| null }` | Throttled durante descarga (`downloading`), al iniciar instalación (`installing`), antes de reiniciar (`restarting`) o si ocurre un fallo (`error`) |
 | `catalog://sync` | `CatalogSyncProgressEvent`: `{ phase: CatalogSyncPhase, doneFiles: number, totalFiles: number, downloadedBytes: number, totalBytes: number, currentFile: string \| null, addedTracks: number, message: string \| null }` | Throttled durante descargas de pistas nuevas y una vez al cerrar en `'done'` o `'error'` |
+| `library://watch` *(v3)* | `LibraryWatchEvent`: `{ rootId: number, added: number, updated: number, removed: number }` | Tras aplicar cambios detectados por la vigilancia de carpetas (agrupados con *debounce* de 2 s) |
+| `loudness://progress` *(v3)* | `LoudnessProgressEvent` | Máximo 4 Hz durante el análisis y una vez al terminar (`done` o `error`) |
+| `player://audio-path` *(v3)* | `AudioPathInfo` | Al cambiar de pista, de dispositivo o de parámetros DSP/EQ |
+| `scrobble://status` *(v3)* | `ScrobbleStatus` | Al cambiar la conexión, la cola pendiente o al producirse un error |
+| `subsonic://status` *(v3)* | `SubsonicServerStatus` | Al arrancar/parar el servidor, cambiar `activeStreams` o producirse un error |

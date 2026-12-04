@@ -9,7 +9,45 @@ use serde::{Deserialize, Serialize};
 use crate::db::repo_playlists;
 use crate::db::repo_tracks;
 use crate::error::{AppError, AppResult};
-use crate::state::{BackupRestoreResult, RootKind, Settings, TrackLink};
+use crate::state::{BackupRestoreResult, EqBand, EqPresetSource, RootKind, Settings, TrackLink};
+
+/// Versión del documento JSON exportado por `export_backup_json` (v3 añade campos opcionales).
+pub const BACKUP_JSON_VERSION: u32 = 3;
+
+/// v3: marcador de una pista dentro del backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupBookmark {
+    pub position_ms: i64,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+/// v3: preset de ecualizador de usuario (`user` / `autoeq`) dentro del backup.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupEqPreset {
+    pub name: String,
+    pub preamp_db: f32,
+    pub bands: Vec<EqBand>,
+    pub source: EqPresetSource,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+/// Documento JSON completo de `export_backup_json`/`import_backup_json`: el documento base
+/// (compatible con v2 y con los paquetes de biblioteca) más los campos opcionales v3.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupFile {
+    #[serde(flatten)]
+    pub doc: BackupDocument,
+    /// v3: presets de ecualizador de usuario (opcional; ausente en backups v2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eq_presets: Vec<BackupEqPreset>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +69,12 @@ pub struct BackupTrackMeta {
     pub links: Vec<TrackLink>,
     pub lyrics_lrc: Option<String>,
     pub lyrics_txt: Option<String>,
+    /// v3: valoración 1..5 (opcional; ausente en backups v2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<i32>,
+    /// v3: marcadores de la pista (opcional; ausente en backups v2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks: Vec<BackupBookmark>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,8 +106,13 @@ pub fn export_backup_json(conn: &Connection, target_path: &Path) -> AppResult<St
         }
     }
 
-    let doc = build_backup_document(conn, None)?;
-    let json_str = serde_json::to_string_pretty(&doc)
+    let mut doc = build_backup_document(conn, None)?;
+    doc.version = BACKUP_JSON_VERSION;
+    let file = BackupFile {
+        doc,
+        eq_presets: list_user_eq_presets(conn)?,
+    };
+    let json_str = serde_json::to_string_pretty(&file)
         .map_err(|e| AppError::Internal(format!("Failed to serialize backup JSON: {e}")))?;
 
     std::fs::write(target_path, json_str)?;
@@ -102,7 +151,8 @@ pub fn build_backup_document(conn: &Connection, root_id: Option<i64>) -> AppResu
             t.notes,
             t.custom_tags,
             t.lyrics_lrc,
-            t.lyrics_txt
+            t.lyrics_txt,
+            t.rating
         FROM track t
         WHERE (?1 IS NULL OR t.root_id = ?1);
         "#,
@@ -120,11 +170,15 @@ pub fn build_backup_document(conn: &Connection, root_id: Option<i64>) -> AppResu
             r.get::<_, Option<String>>(6)?,
             r.get::<_, Option<String>>(7)?,
             r.get::<_, Option<String>>(8)?,
+            r.get::<_, Option<i32>>(9)?,
         ))
     })?;
 
     let mut link_stmt = conn
         .prepare("SELECT platform, url FROM track_link WHERE track_id = ?1 ORDER BY rowid ASC;")?;
+    let mut bookmark_stmt = conn.prepare(
+        "SELECT position_ms, label, created_at FROM bookmark WHERE track_id = ?1 ORDER BY position_ms ASC, id ASC;",
+    )?;
 
     let mut tracks_meta = BTreeMap::new();
     for tr in track_rows {
@@ -138,6 +192,7 @@ pub fn build_backup_document(conn: &Connection, root_id: Option<i64>) -> AppResu
             custom_tags_raw,
             lyrics_lrc,
             lyrics_txt,
+            rating,
         ) = tr?;
 
         let custom_tags = match custom_tags_raw {
@@ -165,6 +220,18 @@ pub fn build_backup_document(conn: &Connection, root_id: Option<i64>) -> AppResu
             links.push(l?);
         }
 
+        let bookmark_rows = bookmark_stmt.query_map([id], |r| {
+            Ok(BackupBookmark {
+                position_ms: r.get(0)?,
+                label: r.get(1)?,
+                created_at: r.get(2)?,
+            })
+        })?;
+        let mut bookmarks = Vec::new();
+        for b in bookmark_rows {
+            bookmarks.push(b?);
+        }
+
         tracks_meta.insert(
             path,
             BackupTrackMeta {
@@ -176,6 +243,8 @@ pub fn build_backup_document(conn: &Connection, root_id: Option<i64>) -> AppResu
                 links,
                 lyrics_lrc,
                 lyrics_txt,
+                rating,
+                bookmarks,
             },
         );
     }
@@ -228,9 +297,73 @@ pub fn import_backup_json(
     source_path: &Path,
 ) -> AppResult<BackupRestoreResult> {
     let content = std::fs::read_to_string(source_path)?;
-    let doc: BackupDocument = serde_json::from_str(&content)
+    let file: BackupFile = serde_json::from_str(&content)
         .map_err(|e| AppError::InvalidInput(format!("Invalid backup JSON: {e}")))?;
-    apply_backup_document(conn, &doc, true)
+    let result = apply_backup_document(conn, &file.doc, true)?;
+    apply_backup_eq_presets(conn, &file.eq_presets)?;
+    Ok(result)
+}
+
+/// Presets de ecualizador no `builtin`, para el backup.
+fn list_user_eq_presets(conn: &Connection) -> AppResult<Vec<BackupEqPreset>> {
+    Ok(crate::db::repo_extras::list_eq_presets(conn)?
+        .into_iter()
+        .filter(|p| p.source != EqPresetSource::Builtin)
+        .map(|p| BackupEqPreset {
+            name: p.name,
+            preamp_db: p.preamp_db,
+            bands: p.bands,
+            source: p.source,
+            created_at: p.created_at,
+        })
+        .collect())
+}
+
+/// Restaura presets de usuario por nombre (crea o actualiza; nunca toca los `builtin`).
+pub fn apply_backup_eq_presets(
+    conn: &mut Connection,
+    presets: &[BackupEqPreset],
+) -> AppResult<usize> {
+    if presets.is_empty() {
+        return Ok(0);
+    }
+    let tx = conn.transaction()?;
+    let mut applied = 0;
+    {
+        let mut stmt = tx.prepare(
+            r#"
+            INSERT INTO eq_preset (name, preamp_db, bands_json, source, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT(name) DO UPDATE SET
+                preamp_db = excluded.preamp_db,
+                bands_json = excluded.bands_json,
+                source = excluded.source
+            WHERE eq_preset.source <> 'builtin';
+            "#,
+        )?;
+        for p in presets {
+            let source = match p.source {
+                EqPresetSource::Builtin => continue,
+                EqPresetSource::User => "user",
+                EqPresetSource::Autoeq => "autoeq",
+            };
+            let name = p.name.trim();
+            if name.is_empty() || p.bands.len() > crate::db::repo_extras::MAX_EQ_BANDS {
+                continue;
+            }
+            let bands_json = serde_json::to_string(&p.bands)
+                .map_err(|e| AppError::Internal(format!("Failed to serialize EQ bands: {e}")))?;
+            applied += stmt.execute(rusqlite::params![
+                name,
+                f64::from(p.preamp_db),
+                bands_json,
+                source,
+                p.created_at
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(applied)
 }
 
 /// Aplica un documento de respaldo. Con `restore_settings_and_roots = false` solo restaura
@@ -286,13 +419,18 @@ pub fn apply_backup_document(
                 notes = ?4,
                 custom_tags = ?5,
                 lyrics_lrc = ?6,
-                lyrics_txt = ?7
+                lyrics_txt = ?7,
+                rating = COALESCE(?9, rating)
             WHERE id = ?8;
             "#,
         )?;
         let mut del_links_stmt = tx.prepare("DELETE FROM track_link WHERE track_id = ?1;")?;
         let mut ins_link_stmt = tx.prepare(
             "INSERT OR IGNORE INTO track_link (track_id, platform, url) VALUES (?1, ?2, ?3);",
+        )?;
+        let mut del_bookmarks_stmt = tx.prepare("DELETE FROM bookmark WHERE track_id = ?1;")?;
+        let mut ins_bookmark_stmt = tx.prepare(
+            "INSERT INTO bookmark (track_id, position_ms, label, created_at) VALUES (?1, ?2, ?3, ?4);",
         )?;
 
         for (path, meta) in &doc.tracks_meta {
@@ -316,12 +454,26 @@ pub fn apply_backup_document(
                     tags_json,
                     meta.lyrics_lrc,
                     meta.lyrics_txt,
-                    track_id
+                    track_id,
+                    meta.rating.filter(|r| (1..=5).contains(r))
                 ])?;
 
                 del_links_stmt.execute([track_id])?;
                 for link in &meta.links {
                     ins_link_stmt.execute(rusqlite::params![track_id, link.platform, link.url])?;
+                }
+
+                // v3: los marcadores del backup reemplazan a los actuales (si los trae).
+                if !meta.bookmarks.is_empty() {
+                    del_bookmarks_stmt.execute([track_id])?;
+                    for b in &meta.bookmarks {
+                        ins_bookmark_stmt.execute(rusqlite::params![
+                            track_id,
+                            b.position_ms.max(0),
+                            b.label,
+                            b.created_at
+                        ])?;
+                    }
                 }
 
                 updated_tracks += 1;

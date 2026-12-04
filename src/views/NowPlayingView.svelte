@@ -512,6 +512,7 @@
             trackId={track?.id ?? null}
             lyrics={playerStore.lyrics}
             {positionMs}
+            {isPlaying}
             onSeek={(targetMs) => {
               onScrub?.(false, targetMs);
               onSeek?.(targetMs);
@@ -890,7 +891,7 @@
 
   .tab-choice-btn.is-active {
     background-color: var(--surface);
-    color: var(--brand-magenta-soft);
+    color: var(--dyn-accent);
     font-weight: var(--fw-bold);
     box-shadow: var(--neu-raised-sm);
   }
@@ -1100,7 +1101,7 @@
 
   .ring-indicator {
     fill: none;
-    stroke: var(--brand-magenta);
+    stroke: var(--dyn-accent);
     stroke-linecap: round;
     transition: stroke-dashoffset var(--dur-normal) var(--ease-out);
   }
@@ -1323,7 +1324,7 @@
 
   .collapsible-chevron.is-rotated {
     transform: rotate(180deg);
-    color: var(--brand-magenta);
+    color: var(--dyn-accent);
   }
 
   .collapsible-body {
@@ -1701,7 +1702,7 @@
   }
 
   :global([data-style='retro-jp']) .disc-progress-ring .ring-indicator {
-    stroke: var(--brand-magenta);
+    stroke: var(--dyn-accent);
     stroke-linecap: butt;
     stroke-width: 6;
   }

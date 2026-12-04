@@ -3,9 +3,17 @@
  */
 
 import {
+  DEFAULT_DSP_CONFIG,
+  DEFAULT_EQ_STATE,
+  eqDeletePreset,
+  eqImportAutoeq,
+  eqListPresets,
+  eqSavePreset,
+  listenAudioPath,
   listenPlayerError,
   listenPlayerPosition,
   listenPlayerState,
+  playerGetAudioPath,
   playerListDevices,
   playerNext,
   playerPlayTracks,
@@ -13,19 +21,28 @@ import {
   playerSeek,
   playerSetAbLoop,
   playerSetDevice,
+  playerSetDsp,
+  playerSetEq,
   playerSetSleepTimer,
   playerSetVolume,
   playerStop,
   playerToggle,
   queueGet,
+  settingsGet,
   trackGet,
   trackGetLyrics,
   trackGetWaveform,
   trackSaveLyrics,
+  trackSetEqPreset,
 } from '../ipc';
 import type {
   AbLoop,
   AudioDeviceInfo,
+  AudioPathInfo,
+  DspConfig,
+  EqPreset,
+  EqPresetInput,
+  EqState,
   LyricsData,
   PlayerErrorEvent,
   PlayerPositionEvent,
@@ -33,6 +50,7 @@ import type {
   PlayerStatus,
   TrackDetail,
 } from '../ipc';
+import { settingsStore } from './settings.svelte';
 
 export class PlayerStore {
   status = $state<PlayerStatus>('stopped');
@@ -50,6 +68,13 @@ export class PlayerStore {
   lyrics = $state<LyricsData | null>(null);
   audioDevices = $state<AudioDeviceInfo[]>([]);
 
+  /** v3 (WP44): ecualizador, DSP y ruta de audio (el backend persiste EQ y DSP en `Settings`). */
+  eq = $state<EqState>({ ...DEFAULT_EQ_STATE, bands: [] });
+  dsp = $state<DspConfig>({ ...DEFAULT_DSP_CONFIG });
+  eqPresets = $state<EqPreset[]>([]);
+  audioPath = $state<AudioPathInfo | null>(null);
+
+  private unlistenAudioPath: (() => void) | null = null;
   private unlistenState: (() => void) | null = null;
   private unlistenPos: (() => void) | null = null;
   private unlistenErr: (() => void) | null = null;
@@ -196,6 +221,11 @@ export class PlayerStore {
     this.unlistenErr = await listenPlayerError((event: PlayerErrorEvent) => {
       this.lastError = event;
     });
+
+    this.unlistenAudioPath = await listenAudioPath((info: AudioPathInfo) => {
+      this.audioPath = info;
+    });
+    await this.loadAudioSettings();
   }
 
   destroy(): void {
@@ -219,6 +249,10 @@ export class PlayerStore {
     if (this.unlistenErr) {
       this.unlistenErr();
       this.unlistenErr = null;
+    }
+    if (this.unlistenAudioPath) {
+      this.unlistenAudioPath();
+      this.unlistenAudioPath = null;
     }
     this.initialized = false;
   }
@@ -407,6 +441,77 @@ export class PlayerStore {
   async setDevice(name: string | null): Promise<void> {
     await playerSetDevice(name);
     await this.loadDevices();
+  }
+
+  /** Carga el EQ y el DSP guardados (`Settings.eq` / `Settings.dsp`) y la ruta de audio actual. */
+  async loadAudioSettings(): Promise<void> {
+    try {
+      const s = await settingsGet();
+      this.eq = { ...DEFAULT_EQ_STATE, ...s.eq, bands: [...(s.eq?.bands ?? [])] };
+      this.dsp = { ...DEFAULT_DSP_CONFIG, ...s.dsp };
+      this.audioPath = await playerGetAudioPath();
+    } catch {
+      // Sin backend (tests/navegador): se conservan los valores por defecto.
+    }
+  }
+
+  async loadAudioPath(): Promise<AudioPathInfo | null> {
+    try {
+      this.audioPath = await playerGetAudioPath();
+      return this.audioPath;
+    } catch {
+      return null;
+    }
+  }
+
+  async loadEqPresets(): Promise<EqPreset[]> {
+    this.eqPresets = await eqListPresets();
+    return this.eqPresets;
+  }
+
+  /** Aplica y persiste el EQ activo; mantiene `settingsStore` en sintonía con el backend. */
+  async setEq(state: EqState): Promise<EqState> {
+    const applied = await playerSetEq(state);
+    this.eq = applied;
+    settingsStore.patchLocal({ eq: applied });
+    return applied;
+  }
+
+  /** Aplica y persiste el DSP (cambios parciales sobre la configuración vigente). */
+  async setDsp(partial: Partial<DspConfig>): Promise<DspConfig> {
+    const applied = await playerSetDsp({ ...this.dsp, ...partial });
+    this.dsp = applied;
+    settingsStore.patchLocal({ dsp: applied });
+    return applied;
+  }
+
+  async saveEqPreset(preset: EqPresetInput): Promise<EqPreset> {
+    const saved = await eqSavePreset(preset);
+    await this.loadEqPresets();
+    return saved;
+  }
+
+  async deleteEqPreset(id: number): Promise<void> {
+    await eqDeletePreset(id);
+    if (this.eq.presetId === id) {
+      this.eq = { ...this.eq, presetId: null };
+      settingsStore.patchLocal({ eq: this.eq });
+    }
+    await this.loadEqPresets();
+  }
+
+  async importAutoeq(path: string, name?: string | null): Promise<EqPreset> {
+    const preset = await eqImportAutoeq(path, name);
+    await this.loadEqPresets();
+    return preset;
+  }
+
+  /** Asigna (o quita con `null`) el preset de EQ propio de una pista. */
+  async setTrackEqPreset(trackId: number, presetId: number | null): Promise<void> {
+    await trackSetEqPreset(trackId, presetId);
+    if (this.currentTrack && this.currentTrack.id === trackId) {
+      this.currentTrack = { ...this.currentTrack, eqPresetId: presetId };
+    }
   }
 }
 

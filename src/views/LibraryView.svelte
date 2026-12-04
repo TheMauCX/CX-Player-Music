@@ -5,6 +5,8 @@
   import DateFilterBar from '../lib/components/DateFilterBar.svelte';
   import VirtualList from '../lib/components/VirtualList.svelte';
   import StarIndicator from '../lib/components/StarIndicator.svelte';
+  import StarRating from '../lib/components/StarRating.svelte';
+  import { libraryStore } from '../lib/stores';
   import NeuButton from '../lib/components/NeuButton.svelte';
   import NeuIconButton from '../lib/components/NeuIconButton.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -44,6 +46,18 @@
     onMoveTrack?: (trackId: number, newPosition: number) => void;
     onEditTrack?: (trackId: number) => void;
     onBatchSaved?: () => void;
+    /** Filtro "valoración mínima" (0 = sin filtro). La barra de filtros v3 solo aparece si hay callbacks. */
+    minRating?: number;
+    onMinRatingChange?: (value: number) => void;
+    /** Filtro "solo perdidas" (pistas con `missing`). */
+    missingOnly?: boolean;
+    onMissingOnlyChange?: (value: boolean) => void;
+    /** `true` cuando la búsqueda no tuvo resultados exactos y se muestran resultados aproximados. */
+    fuzzyActive?: boolean;
+    /** Texto buscado, para el indicador de resultados aproximados. */
+    searchTerm?: string;
+    /** Se invoca tras cambiar una valoración (para reordenar/refiltrar). */
+    onRatingChanged?: (trackId: number, value: number | null) => void;
   }
 
   let {
@@ -76,7 +90,30 @@
     onMoveTrack,
     onEditTrack,
     onBatchSaved,
+    minRating = 0,
+    onMinRatingChange,
+    missingOnly = false,
+    onMissingOnlyChange,
+    fuzzyActive = false,
+    searchTerm = '',
+    onRatingChanged,
   }: Props = $props();
+
+  const hasV3Filters = $derived(Boolean(onMinRatingChange || onMissingOnlyChange));
+
+  /** Valoración vigente de una pista (la editada en esta sesión tiene prioridad). */
+  function ratingOf(track: TrackRow): number | null {
+    return libraryStore.ratingFor(track.id, track.rating);
+  }
+
+  async function handleSetRating(track: TrackRow, value: number | null) {
+    try {
+      await libraryStore.setRating(track.id, value);
+      onRatingChanged?.(track.id, value);
+    } catch (err) {
+      console.error('Error guardando la valoración:', err);
+    }
+  }
 
   // Estado de selección múltiple y edición en lote
   let selectedTrackIds = $state<Set<number>>(new Set());
@@ -343,6 +380,56 @@
     <DateFilterBar filter={dateFilter} onChange={onDateFilterChange} />
   {/if}
 
+  <!-- Filtros v3: valoración mínima, solo perdidas e indicador de búsqueda aproximada -->
+  {#if hasV3Filters && !(tracks.length === 0 && rootsCount === 0)}
+    <div class="v3-filter-bar" role="group" aria-label="Filtros de la biblioteca">
+      {#if onMinRatingChange}
+        <div class="filter-item">
+          <span class="filter-label" id="min-rating-label">Valoración mínima</span>
+          <StarRating
+            value={minRating > 0 ? minRating : null}
+            label="Valoración mínima"
+            size={16}
+            onChange={(v) => onMinRatingChange?.(v ?? 0)}
+          />
+          {#if minRating > 0}
+            <span class="filter-value mono-tabular">≥ {minRating}</span>
+            <button
+              type="button"
+              class="filter-clear-btn"
+              onclick={() => onMinRatingChange?.(0)}
+              aria-label="Quitar filtro de valoración mínima"
+            >
+              <Icon name="close" size={11} />
+            </button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if onMissingOnlyChange}
+        <button
+          type="button"
+          class="filter-toggle-btn"
+          class:is-active={missingOnly}
+          aria-pressed={missingOnly}
+          onclick={() => onMissingOnlyChange?.(!missingOnly)}
+        >
+          <Icon name="alert-triangle" size={13} />
+          <span>Solo perdidas</span>
+        </button>
+      {/if}
+
+      {#if fuzzyActive}
+        <span class="fuzzy-indicator" role="status" data-fuzzy="true">
+          <Icon name="search" size={13} />
+          <span>
+            Resultados aproximados{searchTerm.trim() ? ` para «${searchTerm.trim()}»` : ''}
+          </span>
+        </span>
+      {/if}
+    </div>
+  {/if}
+
   {#if tracks.length === 0 && rootsCount === 0}
     <!-- Onboarding de 1 paso integrado cuando no hay raíces ni pistas (§WP09) -->
     <div class="onboarding-full-frame">
@@ -482,6 +569,19 @@
         {/if}
       </button>
 
+      <!-- Valoración (v3) -->
+      <button
+        type="button"
+        class="col-btn col-rating"
+        onclick={() => onSort?.('rating')}
+        aria-label="Ordenar por valoración"
+      >
+        <span>Valor.</span>
+        {#if sortKey === 'rating'}
+          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+        {/if}
+      </button>
+
       <!-- Duración -->
       <button
         type="button"
@@ -616,6 +716,16 @@
             <!-- Reproducciones -->
             <div class="cell-plays mono-tabular">
               {item.playCount > 0 ? item.playCount.toLocaleString('es-ES') : '—'}
+            </div>
+
+            <!-- Valoración (v3): estrellas compactas editables -->
+            <div class="cell-rating">
+              <StarRating
+                compact
+                value={ratingOf(item)}
+                label="Valoración de {item.title ?? 'la pista'}"
+                onChange={(v) => handleSetRating(item, v)}
+              />
             </div>
 
             <!-- Duración -->
@@ -764,6 +874,8 @@
   onPlayNext={handlePlayNext}
   onAddToQueueEnd={handleAddToQueueEnd}
   onToggleFavorite={(t) => onToggleFavorite?.(t.id)}
+  currentRating={contextMenuTrack ? ratingOf(contextMenuTrack) : null}
+  onSetRating={(t, value) => void handleSetRating(t, value)}
   onAddToPlaylist={handleAddToPlaylist}
   onEditTrack={(t) => onEditTrack?.(t.id)}
   onClose={closeContextMenu}
@@ -934,6 +1046,12 @@
     width: 60px;
     text-align: right;
     justify-content: flex-end;
+    flex-shrink: 0;
+  }
+
+  .col-rating {
+    width: 84px;
+    justify-content: center;
     flex-shrink: 0;
   }
 
@@ -1151,6 +1269,151 @@
     flex-shrink: 0;
     color: var(--text-muted);
     font-size: var(--fs-xs);
+  }
+
+  .cell-rating {
+    width: 84px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  /* Barra de filtros v3 */
+  .v3-filter-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    padding: var(--space-2) var(--space-5);
+    border-bottom: 1px solid var(--divider);
+    background-color: var(--surface);
+  }
+
+  .filter-item {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .filter-label {
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    color: var(--text-secondary);
+  }
+
+  .filter-value {
+    font-size: var(--fs-xs);
+    color: var(--text-accent);
+  }
+
+  .filter-clear-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    border-radius: var(--radius-round);
+    cursor: pointer;
+  }
+
+  .filter-clear-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .filter-clear-btn:focus-visible,
+  .filter-toggle-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--glow-active);
+  }
+
+  .filter-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-3);
+    border: var(--control-border);
+    border-radius: var(--radius-control);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised-sm);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .filter-toggle-btn.is-active {
+    box-shadow: var(--neu-inset);
+    color: var(--text-accent);
+    font-weight: var(--fw-bold);
+  }
+
+  .fuzzy-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-3);
+    border-radius: var(--radius-control);
+    background-color: var(--brand-magenta-subtle);
+    color: var(--text-accent);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+  }
+
+  :global([data-style='retro-jp']) .filter-toggle-btn {
+    box-shadow: none;
+    border-color: var(--text-secondary);
+    font-family: var(--font-mono);
+  }
+
+  :global([data-style='retro-jp']) .filter-toggle-btn.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='retro-jp']) .fuzzy-indicator {
+    border: 1.5px solid var(--brand-magenta);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  :global([data-style='bw']) .v3-filter-bar {
+    background-color: var(--surface-elevated);
+  }
+
+  :global([data-style='bw']) .filter-toggle-btn {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    transition: none;
+  }
+
+  :global([data-style='bw']) .filter-toggle-btn.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .fuzzy-indicator {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  :global([data-style='bw']) .col-rating {
+    font-family: var(--font-mono);
   }
 
   .cell-duration {

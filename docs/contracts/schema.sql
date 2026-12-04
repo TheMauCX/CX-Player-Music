@@ -1,6 +1,9 @@
--- CX Player — Esquema SQLite congelado (WP01 + Extensión Fase 2 WP16 + Portadas propias v3)
--- Motor: SQLite 3 (rusqlite feature "bundled") + FTS5
--- Versión de esquema: PRAGMA user_version = 4
+-- CX Player — Esquema SQLite congelado (WP01 + Extensión Fase 2 WP16 + Portadas propias v3 + Fase 7 v5 WP39)
+-- Motor: SQLite 3 (rusqlite feature "bundled", SQLite >= 3.45) + FTS5 (tokenizadores unicode61 y trigram)
+-- Versión de esquema: PRAGMA user_version = 5
+-- Migración v4 -> v5 (implementa WP40 en `db/mod.rs`): solo ADD COLUMN y CREATE ... IF NOT EXISTS;
+-- después rellena `track_artist` / `track_genre` desde `track.artist|album_artist|genre`
+-- aplicando los separadores de `Settings` y reconstruye `track_fts_tri` con 'rebuild'.
 -- Al abrir cada conexión se debe ejecutar:
 --   PRAGMA journal_mode = WAL;
 --   PRAGMA foreign_keys = ON;
@@ -51,7 +54,18 @@ CREATE TABLE IF NOT EXISTS track (
   custom_tags TEXT,
   resume_pos_ms INTEGER,
   lyrics_txt TEXT,
-  lyrics_lrc TEXT
+  lyrics_lrc TEXT,
+  -- v5 (Fase 7)
+  rating INTEGER CHECK(rating IS NULL OR rating BETWEEN 1 AND 5),
+  skip_count INTEGER NOT NULL DEFAULT 0,
+  title_sort TEXT,
+  artist_sort TEXT,
+  album_sort TEXT,
+  album_artist_sort TEXT,
+  replaygain_source TEXT CHECK(replaygain_source IS NULL OR replaygain_source IN ('tag', 'analyzed')),
+  loudness_lufs REAL,
+  moodbar BLOB,
+  eq_preset_id INTEGER REFERENCES eq_preset(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS track_link (
@@ -81,7 +95,9 @@ CREATE TABLE IF NOT EXISTS play_event (
   id INTEGER PRIMARY KEY,
   track_id INTEGER NOT NULL REFERENCES track(id) ON DELETE CASCADE,
   played_at INTEGER NOT NULL,
-  listened_ms INTEGER NOT NULL
+  listened_ms INTEGER NOT NULL,
+  -- v5: 1 si la pista se saltó antes del umbral de escucha (`Settings.playCountThresholdPct`)
+  skipped INTEGER NOT NULL DEFAULT 0 CHECK(skipped IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS kv (
@@ -145,3 +161,89 @@ CREATE TABLE IF NOT EXISTS artist_cover (
   artist TEXT PRIMARY KEY,
   artwork_id INTEGER NOT NULL REFERENCES artwork(id) ON DELETE CASCADE
 );
+
+-- ---------------------------------------------------------------------------
+-- v5 (Fase 7, WP39): biblioteca, audio, marcadores y scrobbling
+-- ---------------------------------------------------------------------------
+
+-- Artistas normalizados por pista. `role`: 'main' (artista principal), 'feat' (invitado
+-- extraído de "feat."/"ft." o de los separadores) y 'album' (artista del álbum).
+-- `position` conserva el orden original dentro de cada rol.
+CREATE TABLE IF NOT EXISTS track_artist (
+  track_id INTEGER NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK(role IN ('main', 'feat', 'album')),
+  position INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (track_id, role, name)
+);
+
+-- Géneros normalizados por pista (separadores de `Settings.genreSeparators`).
+CREATE TABLE IF NOT EXISTS track_genre (
+  track_id INTEGER NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  PRIMARY KEY (track_id, name)
+);
+
+-- Presets de ecualizador paramétrico. `bands_json` = JSON de `EqBand[]` (máx. 10 bandas).
+CREATE TABLE IF NOT EXISTS eq_preset (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  preamp_db REAL NOT NULL DEFAULT 0,
+  bands_json TEXT NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('builtin', 'user', 'autoeq')),
+  created_at INTEGER NOT NULL
+);
+
+-- Marcadores dentro de una pista.
+CREATE TABLE IF NOT EXISTS bookmark (
+  id INTEGER PRIMARY KEY,
+  track_id INTEGER NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+  position_ms INTEGER NOT NULL,
+  label TEXT,
+  created_at INTEGER NOT NULL
+);
+
+-- Cola persistente de scrobbles pendientes (envío diferido sin conexión).
+-- Nunca contiene tokens: las credenciales viven en el almacén seguro del sistema (`keyring`).
+CREATE TABLE IF NOT EXISTS scrobble_queue (
+  id INTEGER PRIMARY KEY,
+  service TEXT NOT NULL CHECK(service IN ('listenbrainz', 'lastfm')),
+  payload_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_track_artist_name ON track_artist(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_track_genre_name ON track_genre(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_track_rating ON track(rating) WHERE rating IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_track_last_played ON track(last_played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_track_year ON track(year);
+CREATE INDEX IF NOT EXISTS idx_play_event_played_at ON play_event(played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bookmark_track ON bookmark(track_id, position_ms ASC);
+
+-- Índice de trigramas para búsqueda tolerante a erratas (`TracksQueryParams.fuzzy`).
+CREATE VIRTUAL TABLE IF NOT EXISTS track_fts_tri USING fts5(
+  title,
+  artist,
+  album,
+  content='track',
+  content_rowid='id',
+  tokenize="trigram remove_diacritics 1"
+);
+
+CREATE TRIGGER IF NOT EXISTS track_tri_ai AFTER INSERT ON track BEGIN
+  INSERT INTO track_fts_tri(rowid, title, artist, album)
+  VALUES (new.id, new.title, new.artist, new.album);
+END;
+
+CREATE TRIGGER IF NOT EXISTS track_tri_ad AFTER DELETE ON track BEGIN
+  INSERT INTO track_fts_tri(track_fts_tri, rowid, title, artist, album)
+  VALUES ('delete', old.id, old.title, old.artist, old.album);
+END;
+
+CREATE TRIGGER IF NOT EXISTS track_tri_au AFTER UPDATE OF title, artist, album ON track BEGIN
+  INSERT INTO track_fts_tri(track_fts_tri, rowid, title, artist, album)
+  VALUES ('delete', old.id, old.title, old.artist, old.album);
+  INSERT INTO track_fts_tri(rowid, title, artist, album)
+  VALUES (new.id, new.title, new.artist, new.album);
+END;

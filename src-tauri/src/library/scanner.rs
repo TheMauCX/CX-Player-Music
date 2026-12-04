@@ -1,6 +1,6 @@
 //! Escáner de archivos de audio e indexación incremental.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -10,13 +10,14 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use rayon::prelude::*;
 use walkdir::WalkDir;
 
+use crate::db::normalize;
 use crate::db::repo_tracks::{self, TrackUpsert};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 use crate::library::covers::{self, ProcessedCover};
 use crate::library::tags;
 use crate::library::waveform::{self, DEFAULT_WAVEFORM_BUCKETS};
-use crate::state::{LibraryScanEvent, Root, RootKind, ScanPhase};
+use crate::state::{LibraryScanEvent, Root, RootKind, ScanPhase, Settings};
 
 /// Tamaño del lote para inserciones agrupadas en SQLite.
 const BATCH_SIZE: usize = 100;
@@ -80,6 +81,68 @@ pub fn backfill_track_ctime(db: &Db) -> AppResult<usize> {
 /// Normaliza una ruta a formato consistente con separadores `/`.
 pub fn normalize_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+/// Pliega mayúsculas/minúsculas en Windows (sistema de archivos insensible) para comparar rutas.
+pub(crate) fn fold_case(s: &str) -> String {
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s.to_string()
+    }
+}
+
+/// Filtros de escaneo derivados de `Settings`: exclusiones por carpeta y mínimos de tamaño/duración.
+#[derive(Debug, Clone, Default)]
+pub struct ScanFilter {
+    /// Prefijos de carpeta excluidos (normalizados con `/`, sin barra final, plegados).
+    excluded: Vec<String>,
+    min_size_bytes: i64,
+    min_duration_ms: i64,
+}
+
+impl ScanFilter {
+    /// Construye el filtro a partir de `libraryExcludedPaths`, `minTrackSizeKb` y `minTrackDurationS`.
+    pub fn from_settings(settings: &Settings) -> Self {
+        let excluded = settings
+            .library_excluded_paths
+            .iter()
+            .map(|p| p.replace('\\', "/"))
+            .map(|p| p.trim_end_matches('/').to_string())
+            .filter(|p| !p.is_empty())
+            .map(|p| fold_case(&p))
+            .collect();
+        Self {
+            excluded,
+            min_size_bytes: i64::from(settings.min_track_size_kb) * 1024,
+            min_duration_ms: i64::from(settings.min_track_duration_s) * 1000,
+        }
+    }
+
+    /// `true` si la ruta es una carpeta excluida o está dentro de ella (prefijo de carpeta completo:
+    /// `/music/rock` no excluye `/music/rock2`).
+    pub fn is_excluded(&self, path: &str) -> bool {
+        if self.excluded.is_empty() {
+            return false;
+        }
+        let folded = fold_case(&path.replace('\\', "/"));
+        self.excluded.iter().any(|ex| {
+            folded == *ex
+                || folded
+                    .strip_prefix(ex.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+
+    /// `true` si el tamaño alcanza el mínimo (0 = sin mínimo).
+    pub fn size_ok(&self, size: i64) -> bool {
+        size >= self.min_size_bytes
+    }
+
+    /// `true` si la duración alcanza el mínimo (0 = sin mínimo). Una duración desconocida no se filtra.
+    pub fn duration_ok(&self, duration_ms: Option<i64>) -> bool {
+        self.min_duration_ms <= 0 || duration_ms.is_none_or(|d| d >= self.min_duration_ms)
+    }
 }
 
 /// Emisor de eventos de progreso con limitación de frecuencia (máx. 10 Hz)
@@ -154,6 +217,15 @@ struct Candidate {
     ctime: Option<i64>,
 }
 
+/// Resultado del procesamiento de un candidato dentro de un lote.
+enum ChunkItem {
+    Track(Box<ExtractedTrack>),
+    /// Descartado por el filtro de duración mínima.
+    Filtered(String),
+    /// Cancelado o con error de lectura.
+    Skipped,
+}
+
 /// Metadatos procesados listos para insertar en la base de datos.
 struct ExtractedTrack {
     root_id: i64,
@@ -176,33 +248,40 @@ struct ExtractedTrack {
     replaygain_db: Option<f64>,
     waveform: Option<Vec<u8>>,
     artwork: Option<ProcessedCover>,
+    title_sort: Option<String>,
+    artist_sort: Option<String>,
+    album_sort: Option<String>,
+    album_artist_sort: Option<String>,
 }
 
 /// Procesa un archivo individual: extrae metadatos técnicos y de etiquetas,
-/// y procesa la portada embebida o externa si existe.
+/// y procesa la portada embebida o de carpeta (si `useFolderCovers`) cuando hay `cache_dir`.
+///
+/// Devuelve `Ok(None)` si el archivo queda por debajo de `minTrackDurationS`.
 fn process_candidate(
     candidate: &Candidate,
     root_id: i64,
     root_kind: RootKind,
-    cache_dir: &Path,
-) -> AppResult<ExtractedTrack> {
+    cache_dir: Option<&Path>,
+    filter: &ScanFilter,
+    settings: &Settings,
+) -> AppResult<Option<ExtractedTrack>> {
     let metadata = tags::read_audio_metadata(&candidate.path_buf)?;
+    if !filter.duration_ok(metadata.duration_ms) {
+        return Ok(None);
+    }
 
-    let artwork = if let Some(ref pic_bytes) = metadata.embedded_picture {
-        covers::process_cover_image(pic_bytes, cache_dir).ok()
-    } else if let Some(parent) = candidate.path_buf.parent() {
-        if let Some(ext_cover_path) = covers::find_external_cover(parent) {
-            if let Ok(cover_bytes) = fs::read(&ext_cover_path) {
-                covers::process_cover_image(&cover_bytes, cache_dir).ok()
-            } else {
-                None
-            }
+    let artwork = cache_dir.and_then(|cache_dir| {
+        if let Some(ref pic_bytes) = metadata.embedded_picture {
+            covers::process_cover_image(pic_bytes, cache_dir).ok()
+        } else if settings.use_folder_covers {
+            let ext_cover_path = covers::find_external_cover(candidate.path_buf.parent()?)?;
+            let cover_bytes = fs::read(ext_cover_path).ok()?;
+            covers::process_cover_image(&cover_bytes, cache_dir).ok()
         } else {
             None
         }
-    } else {
-        None
-    };
+    });
 
     let waveform = if root_kind == RootKind::Local
         && candidate.size > 0
@@ -213,7 +292,7 @@ fn process_candidate(
         None
     };
 
-    Ok(ExtractedTrack {
+    Ok(Some(ExtractedTrack {
         root_id,
         path: candidate.path_str.clone(),
         size: candidate.size,
@@ -243,11 +322,18 @@ fn process_candidate(
         replaygain_db: metadata.replaygain_db,
         waveform,
         artwork,
-    })
+        title_sort: metadata.title_sort,
+        artist_sort: metadata.artist_sort,
+        album_sort: metadata.album_sort,
+        album_artist_sort: metadata.album_artist_sort,
+    }))
 }
 
 /// Persiste un lote de pistas y sus portadas en SQLite dentro de una sola transacción.
-fn save_batch(db: &Db, batch: &[ExtractedTrack]) -> AppResult<()> {
+///
+/// Tras el `upsert` guarda las etiquetas de ordenación (`*_sort`) y recalcula artistas y géneros
+/// normalizados con los separadores de `settings`.
+fn save_batch(db: &Db, batch: &[ExtractedTrack], settings: &Settings) -> AppResult<()> {
     if batch.is_empty() {
         return Ok(());
     }
@@ -290,12 +376,40 @@ fn save_batch(db: &Db, batch: &[ExtractedTrack]) -> AppResult<()> {
             });
         }
 
-        repo_tracks::upsert_tracks_batch(conn, &upserts)?;
+        let ids = repo_tracks::upsert_tracks_batch(conn, &upserts)?;
+
+        let tx = conn.transaction()?;
+        {
+            let mut sort_stmt = tx.prepare_cached(
+                "UPDATE track SET title_sort = ?1, artist_sort = ?2, album_sort = ?3, \
+                 album_artist_sort = ?4 WHERE id = ?5;",
+            )?;
+            for (track, id) in batch.iter().zip(ids.iter()) {
+                sort_stmt.execute(rusqlite::params![
+                    track.title_sort,
+                    track.artist_sort,
+                    track.album_sort,
+                    track.album_artist_sort,
+                    id
+                ])?;
+                normalize::replace_track_artists_genres(
+                    &tx,
+                    *id,
+                    track.artist.as_deref(),
+                    track.album_artist.as_deref(),
+                    track.genre.as_deref(),
+                    &settings.artist_separators,
+                    &settings.genre_separators,
+                )?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     })
 }
 
-/// Ejecuta el escaneo incremental y cancelable de una raíz de biblioteca.
+/// Ejecuta el escaneo incremental y cancelable de una raíz de biblioteca con los `Settings`
+/// guardados en la base de datos.
 pub fn scan_root<F>(
     db: &Db,
     root: &Root,
@@ -306,6 +420,24 @@ pub fn scan_root<F>(
 where
     F: Fn(LibraryScanEvent) + Send + Sync + 'static,
 {
+    let settings = db.read(repo_tracks::get_settings)?;
+    scan_root_with_settings(db, root, cache_dir, cancel, progress, &settings)
+}
+
+/// Como [`scan_root`], pero con unos `Settings` explícitos (exclusiones, mínimos, separadores y
+/// portadas de carpeta).
+pub fn scan_root_with_settings<F>(
+    db: &Db,
+    root: &Root,
+    cache_dir: &Path,
+    cancel: Arc<AtomicBool>,
+    progress: F,
+    settings: &Settings,
+) -> AppResult<ScanSummary>
+where
+    F: Fn(LibraryScanEvent) + Send + Sync + 'static,
+{
+    let filter = ScanFilter::from_settings(settings);
     let emitter = ScanProgressEmitter::new(progress);
     let root_path = Path::new(&root.path);
 
@@ -343,7 +475,10 @@ where
     });
 
     let mut candidates = Vec::new();
-    for entry in WalkDir::new(root_path).into_iter().flatten() {
+    let walker = WalkDir::new(root_path)
+        .into_iter()
+        .filter_entry(|e| !filter.is_excluded(&normalize_path(e.path())));
+    for entry in walker.flatten() {
         if cancel.load(Ordering::Relaxed) {
             emitter.emit(LibraryScanEvent {
                 root_id: root.id,
@@ -374,6 +509,9 @@ where
 
         if let Ok(meta) = entry.metadata() {
             let size = meta.len() as i64;
+            if !filter.size_ok(size) {
+                continue;
+            }
             let mtime = meta
                 .modified()
                 .ok()
@@ -407,16 +545,19 @@ where
     // -----------------------------------------------------------------------
     // Comparación incremental frente a SQLite
     // -----------------------------------------------------------------------
-    // Mapa: path -> (size, mtime, missing)
-    let existing_map: HashMap<String, (i64, i64, bool)> = db.read(|conn| {
-        let mut stmt =
-            conn.prepare("SELECT path, size, mtime, missing FROM track WHERE root_id = ?1;")?;
+    // Mapa: path -> (size, mtime, missing, duration_ms)
+    type ExistingRow = (i64, i64, bool, Option<i64>);
+    let existing_map: HashMap<String, ExistingRow> = db.read(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT path, size, mtime, missing, duration_ms FROM track WHERE root_id = ?1;",
+        )?;
         let rows = stmt.query_map([root.id], |r| {
             let path: String = r.get(0)?;
             let size: i64 = r.get(1)?;
             let mtime: i64 = r.get(2)?;
             let missing_int: i64 = r.get(3)?;
-            Ok((path, (size, mtime, missing_int != 0)))
+            let duration_ms: Option<i64> = r.get(4)?;
+            Ok((path, (size, mtime, missing_int != 0, duration_ms)))
         })?;
 
         let mut map = HashMap::new();
@@ -427,15 +568,27 @@ where
         Ok(map)
     })?;
 
-    let mut found_paths = Vec::with_capacity(total);
+    let mut found_paths: Vec<String> = Vec::with_capacity(total);
     let mut to_read = Vec::new();
     let mut to_unmark_missing = Vec::new();
     let mut unchanged_count = 0;
 
     for candidate in candidates {
+        let known = existing_map.get(&candidate.path_str);
+        if let Some(&(db_size, db_mtime, _, db_duration)) = known {
+            // Pista ya indexada que ahora queda por debajo de `minTrackDurationS`: no cuenta
+            // como encontrada (se marcará ausente) y no hace falta releerla.
+            if db_size == candidate.size
+                && db_mtime == candidate.mtime
+                && !filter.duration_ok(db_duration)
+            {
+                unchanged_count += 1;
+                continue;
+            }
+        }
         found_paths.push(candidate.path_str.clone());
 
-        if let Some(&(db_size, db_mtime, db_missing)) = existing_map.get(&candidate.path_str) {
+        if let Some(&(db_size, db_mtime, db_missing, _)) = known {
             if db_size == candidate.size && db_mtime == candidate.mtime {
                 unchanged_count += 1;
                 if db_missing {
@@ -474,6 +627,8 @@ where
     let processed_count = AtomicUsize::new(0);
     let error_count = AtomicUsize::new(0);
     let scanned_counter = AtomicUsize::new(unchanged_count);
+    // Archivos descartados por `minTrackDurationS`: no cuentan como encontrados (se marcan ausentes).
+    let mut filtered_paths: HashSet<String> = HashSet::new();
 
     if !to_read.is_empty() {
         let num_threads = match root.kind {
@@ -491,15 +646,22 @@ where
                 break;
             }
 
-            let chunk_results: Vec<Option<ExtractedTrack>> = pool.install(|| {
+            let chunk_results: Vec<ChunkItem> = pool.install(|| {
                 chunk
                     .par_iter()
                     .map(|candidate| {
                         if cancel.load(Ordering::Relaxed) {
-                            return None;
+                            return ChunkItem::Skipped;
                         }
 
-                        let res = process_candidate(candidate, root.id, root.kind, cache_dir);
+                        let res = process_candidate(
+                            candidate,
+                            root.id,
+                            root.kind,
+                            Some(cache_dir),
+                            &filter,
+                            settings,
+                        );
                         let cur_scanned = scanned_counter.fetch_add(1, Ordering::Relaxed) + 1;
 
                         emitter.emit(LibraryScanEvent {
@@ -511,23 +673,33 @@ where
                         });
 
                         match res {
-                            Ok(track) => {
+                            Ok(Some(track)) => {
                                 processed_count.fetch_add(1, Ordering::Relaxed);
-                                Some(track)
+                                ChunkItem::Track(Box::new(track))
                             }
+                            Ok(None) => ChunkItem::Filtered(candidate.path_str.clone()),
                             Err(err) => {
                                 eprintln!("Error parsing audio file {}: {err}", candidate.path_str);
                                 error_count.fetch_add(1, Ordering::Relaxed);
-                                None
+                                ChunkItem::Skipped
                             }
                         }
                     })
                     .collect()
             });
 
-            let valid_tracks: Vec<ExtractedTrack> = chunk_results.into_iter().flatten().collect();
+            let mut valid_tracks: Vec<ExtractedTrack> = Vec::new();
+            for item in chunk_results {
+                match item {
+                    ChunkItem::Track(track) => valid_tracks.push(*track),
+                    ChunkItem::Filtered(path) => {
+                        filtered_paths.insert(path);
+                    }
+                    ChunkItem::Skipped => {}
+                }
+            }
             if !valid_tracks.is_empty() {
-                save_batch(db, &valid_tracks)?;
+                save_batch(db, &valid_tracks, settings)?;
             }
         }
     }
@@ -538,6 +710,7 @@ where
     // Marcar ausentes (missing = 1) si no fue cancelado
     // -----------------------------------------------------------------------
     let missing_marked = if !is_cancelled {
+        found_paths.retain(|p| !filtered_paths.contains(p));
         let found_refs: Vec<&str> = found_paths.iter().map(|s| s.as_str()).collect();
         db.write(|conn| repo_tracks::mark_missing_except_paths(conn, root.id, &found_refs))?
     } else {
@@ -594,4 +767,216 @@ where
     }
 
     Ok(summaries)
+}
+
+/// Resultado de reconciliar un conjunto de rutas concretas con la base de datos
+/// (vigilancia de carpetas).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReconcileOutcome {
+    /// Pistas nuevas indexadas.
+    pub added: usize,
+    /// Pistas existentes releídas (cambio de `mtime`/`size`) o recuperadas tras estar ausentes.
+    pub updated: usize,
+    /// Pistas marcadas como ausentes (`missing = 1`); nunca se borran filas.
+    pub removed: usize,
+    /// Archivos que no se pudieron leer.
+    pub errors: usize,
+}
+
+impl ReconcileOutcome {
+    /// `true` si no hubo ningún cambio en la biblioteca.
+    pub fn is_empty(&self) -> bool {
+        self.added == 0 && self.updated == 0 && self.removed == 0
+    }
+}
+
+/// Construye el candidato de un archivo de audio existente que pasa los filtros de ruta y tamaño.
+fn candidate_for_file(path: &Path, filter: &ScanFilter) -> Option<Candidate> {
+    if !tags::is_supported_audio(path) {
+        return None;
+    }
+    let path_str = normalize_path(path);
+    if filter.is_excluded(&path_str) {
+        return None;
+    }
+    let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let size = meta.len() as i64;
+    if !filter.size_ok(size) {
+        return None;
+    }
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    Some(Candidate {
+        path_buf: path.to_path_buf(),
+        path_str,
+        size,
+        mtime,
+        ctime: file_ctime(&meta),
+    })
+}
+
+/// Reconcilia con SQLite una lista de rutas (archivos o carpetas) de una raíz, por la ruta
+/// incremental del escáner:
+///
+/// - archivo de audio existente: alta (si no estaba) o actualización (si cambió `mtime`/`size`);
+/// - carpeta existente: se recorre y se aplica lo anterior a sus archivos;
+/// - ruta inexistente: se marcan como ausentes la pista con esa ruta y las que cuelgan de ella
+///   (si era una carpeta). Nunca se borran filas.
+///
+/// `cache_dir` es opcional: sin él no se extraen portadas (las existentes se conservan).
+pub fn reconcile_paths(
+    db: &Db,
+    root: &Root,
+    paths: &[PathBuf],
+    cache_dir: Option<&Path>,
+    settings: &Settings,
+) -> AppResult<ReconcileOutcome> {
+    let filter = ScanFilter::from_settings(settings);
+    let mut outcome = ReconcileOutcome::default();
+
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut gone: Vec<String> = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            let walker = WalkDir::new(path)
+                .into_iter()
+                .filter_entry(|e| !filter.is_excluded(&normalize_path(e.path())));
+            for entry in walker.flatten() {
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                if let Some(c) = candidate_for_file(entry.path(), &filter) {
+                    if seen.insert(c.path_str.clone()) {
+                        candidates.push(c);
+                    }
+                }
+            }
+        } else if path.is_file() {
+            if let Some(c) = candidate_for_file(path, &filter) {
+                if seen.insert(c.path_str.clone()) {
+                    candidates.push(c);
+                }
+            }
+        } else {
+            gone.push(normalize_path(path));
+        }
+    }
+
+    // Comparación incremental contra las filas existentes (path -> size, mtime, missing).
+    let existing: HashMap<String, (i64, i64, bool)> = db.read(|conn| {
+        let mut stmt = conn.prepare_cached(
+            "SELECT size, mtime, missing FROM track WHERE root_id = ?1 AND path = ?2;",
+        )?;
+        let mut map = HashMap::new();
+        for c in &candidates {
+            let row = stmt.query_row(rusqlite::params![root.id, c.path_str], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)? != 0,
+                ))
+            });
+            match row {
+                Ok(v) => {
+                    map.insert(c.path_str.clone(), v);
+                }
+                Err(rusqlite::Error::QueryReturnedNoRows) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(map)
+    })?;
+
+    let mut to_read: Vec<Candidate> = Vec::new();
+    let mut to_revive: Vec<String> = Vec::new();
+    for c in candidates {
+        match existing.get(&c.path_str) {
+            Some(&(size, mtime, missing)) if size == c.size && mtime == c.mtime => {
+                if missing {
+                    to_revive.push(c.path_str);
+                }
+            }
+            _ => to_read.push(c),
+        }
+    }
+
+    if !to_revive.is_empty() {
+        db.write(|conn| {
+            let mut stmt =
+                conn.prepare("UPDATE track SET missing = 0 WHERE root_id = ?1 AND path = ?2;")?;
+            for path in &to_revive {
+                stmt.execute(rusqlite::params![root.id, path])?;
+            }
+            Ok(())
+        })?;
+        outcome.updated += to_revive.len();
+    }
+
+    if !to_read.is_empty() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .map_err(|e| AppError::Internal(format!("Failed to build thread pool: {e}")))?;
+        for chunk in to_read.chunks(BATCH_SIZE) {
+            let results: Vec<(String, AppResult<Option<ExtractedTrack>>)> = pool.install(|| {
+                chunk
+                    .par_iter()
+                    .map(|c| {
+                        let res =
+                            process_candidate(c, root.id, root.kind, cache_dir, &filter, settings);
+                        (c.path_str.clone(), res)
+                    })
+                    .collect()
+            });
+            let mut tracks = Vec::new();
+            for (path, res) in results {
+                match res {
+                    Ok(Some(track)) => {
+                        if existing.contains_key(&path) {
+                            outcome.updated += 1;
+                        } else {
+                            outcome.added += 1;
+                        }
+                        tracks.push(track);
+                    }
+                    // Por debajo de la duración mínima: si ya estaba indexada, pasa a ausente.
+                    Ok(None) => gone.push(path),
+                    Err(err) => {
+                        eprintln!("Error parsing audio file {path}: {err}");
+                        outcome.errors += 1;
+                    }
+                }
+            }
+            if !tracks.is_empty() {
+                save_batch(db, &tracks, settings)?;
+            }
+        }
+    }
+
+    if !gone.is_empty() {
+        outcome.removed += db.write(|conn| {
+            let tx = conn.transaction()?;
+            let mut removed = 0;
+            {
+                let mut stmt = tx.prepare(
+                    "UPDATE track SET missing = 1 \
+                     WHERE root_id = ?1 AND missing = 0 \
+                     AND (path = ?2 OR substr(path, 1, length(?2) + 1) = ?2 || '/');",
+                )?;
+                for path in &gone {
+                    let prefix = path.trim_end_matches('/');
+                    removed += stmt.execute(rusqlite::params![root.id, prefix])?;
+                }
+            }
+            tx.commit()?;
+            Ok(removed)
+        })?;
+    }
+
+    Ok(outcome)
 }

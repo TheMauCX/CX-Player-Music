@@ -9,6 +9,7 @@ import {
   queueMove,
   queueRemove,
   queueSetRepeat,
+  queueSetRepeatN,
   queueSetShuffle,
 } from '../ipc';
 import type { QueueAddMode, QueueState, RepeatMode } from '../ipc';
@@ -19,6 +20,10 @@ export class QueueStore {
   currentIndex = $state<number | null>(null);
   repeat = $state<RepeatMode>('off');
   shuffle = $state<boolean>(false);
+  /** v3: repeticiones restantes de la pista actual (`null` = desactivado). */
+  repeatN = $state<number | null>(null);
+  /** v3: índice de la última pista insertada con `next`/`afterLastInserted`. */
+  lastInsertedIndex = $state<number | null>(null);
 
   private unlistenQueue: (() => void) | null = null;
   private initialized = false;
@@ -83,6 +88,9 @@ export class QueueStore {
     this.currentIndex = state.currentIndex;
     this.repeat = state.repeat;
     this.shuffle = state.shuffle;
+    // Una cola guardada con v2 no trae estos campos: se leen como "desactivado".
+    this.repeatN = state.repeatN ?? null;
+    this.lastInsertedIndex = state.lastInsertedIndex ?? null;
   }
 
   async refresh(): Promise<void> {
@@ -108,6 +116,17 @@ export class QueueStore {
   async setRepeat(mode: RepeatMode): Promise<void> {
     const state = await queueSetRepeat(mode);
     this.syncState(state);
+  }
+
+  /** Repite `count` veces más la pista actual (1..99); `null` lo desactiva. */
+  async setRepeatN(count: number | null): Promise<void> {
+    const state = await queueSetRepeatN(count);
+    this.syncState(state);
+  }
+
+  /** Inserta tras lo último insertado con `next`/`afterLastInserted` (o tras la actual). */
+  async addAfterLastInserted(trackIds: number[]): Promise<void> {
+    await this.add(trackIds, 'afterLastInserted');
   }
 
   async toggleRepeat(): Promise<void> {

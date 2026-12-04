@@ -13,7 +13,10 @@ use rusqlite::{Connection, OpenFlags};
 use crate::error::{AppError, AppResult};
 
 pub mod backup;
+pub mod normalize;
+pub mod repo_extras;
 pub mod repo_playlists;
+pub mod repo_stats;
 pub mod repo_tracks;
 
 #[cfg(test)]
@@ -108,8 +111,10 @@ impl Db {
     }
 }
 
-/// Configura los pragmas obligatorios de cada conexión (`schema.sql`).
+/// Configura los pragmas obligatorios de cada conexión (`schema.sql`) y registra la
+/// *collation* `NATURAL` (orden natural v3).
 fn configure_connection(conn: &Connection, is_writer: bool) -> AppResult<()> {
+    normalize::register_natural_collation(conn)?;
     if is_writer {
         conn.execute_batch(
             r#"
@@ -143,7 +148,30 @@ CREATE TABLE IF NOT EXISTS artist_cover (
 );
 "#;
 
-/// Aplica las migraciones hasta dejar `PRAGMA user_version` en 4.
+/// Columnas v5 (Fase 7) de `track`, tal cual `docs/contracts/schema.sql`.
+const TRACK_V5_COLUMNS: [(&str, &str); 10] = [
+    (
+        "rating",
+        "INTEGER CHECK(rating IS NULL OR rating BETWEEN 1 AND 5)",
+    ),
+    ("skip_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("title_sort", "TEXT"),
+    ("artist_sort", "TEXT"),
+    ("album_sort", "TEXT"),
+    ("album_artist_sort", "TEXT"),
+    (
+        "replaygain_source",
+        "TEXT CHECK(replaygain_source IS NULL OR replaygain_source IN ('tag', 'analyzed'))",
+    ),
+    ("loudness_lufs", "REAL"),
+    ("moodbar", "BLOB"),
+    (
+        "eq_preset_id",
+        "INTEGER REFERENCES eq_preset(id) ON DELETE SET NULL",
+    ),
+];
+
+/// Aplica las migraciones hasta dejar `PRAGMA user_version` en 5.
 pub(crate) fn apply_migrations(conn: &Connection) -> AppResult<()> {
     let version: i32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
     if version < 1 {
@@ -164,6 +192,37 @@ pub(crate) fn apply_migrations(conn: &Connection) -> AppResult<()> {
         add_column_if_missing(conn, "track", "ctime", "INTEGER")?;
         conn.execute_batch("PRAGMA user_version = 4;")?;
     }
+    if version < 5 {
+        migrate_v4_to_v5(conn)?;
+    }
+    repo_extras::seed_builtin_eq_presets(conn)?;
+    Ok(())
+}
+
+/// Migración v4 → v5 (WP40), atómica: `ADD COLUMN` + `CREATE … IF NOT EXISTS` del bloque v5,
+/// *backfill* de `track_artist`/`track_genre`, reconstrucción de `track_fts_tri` y
+/// `PRAGMA user_version = 5`. Si falla, la base queda en v4 y se reintenta al abrir.
+fn migrate_v4_to_v5(conn: &Connection) -> AppResult<()> {
+    let tx = conn.unchecked_transaction()?;
+    for (column, col_type) in TRACK_V5_COLUMNS {
+        add_column_if_missing(&tx, "track", column, col_type)?;
+    }
+    add_column_if_missing(
+        &tx,
+        "play_event",
+        "skipped",
+        "INTEGER NOT NULL DEFAULT 0 CHECK(skipped IN (0, 1))",
+    )?;
+    // Todo el esquema es `IF NOT EXISTS`: crea solo las tablas, índices y triggers que falten.
+    tx.execute_batch(SCHEMA_SQL)?;
+
+    let settings = repo_tracks::get_settings(&tx)?;
+    normalize::backfill_all(&tx, &settings)?;
+    tx.execute_batch(
+        "INSERT INTO track_fts_tri(track_fts_tri) VALUES('rebuild');
+PRAGMA user_version = 5;",
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -177,14 +236,17 @@ fn add_column_if_missing(
     let mut stmt = conn.prepare(&pragma_sql)?;
     let mut rows = stmt.query([])?;
     let mut exists = false;
+    let mut table_exists = false;
     while let Some(row) = rows.next()? {
+        table_exists = true;
         let name: String = row.get(1)?;
         if name.eq_ignore_ascii_case(column) {
             exists = true;
             break;
         }
     }
-    if !exists {
+    // Si la tabla aún no existe, `SCHEMA_SQL` la creará ya con la columna.
+    if table_exists && !exists {
         let alter_sql = format!("ALTER TABLE {table} ADD COLUMN {column} {col_type};");
         conn.execute(&alter_sql, [])?;
     }

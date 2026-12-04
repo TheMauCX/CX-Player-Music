@@ -21,5 +21,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Los worktrees de subagentes (`.claude/worktrees`) contienen copias de los tests.
+    exclude: ['**/node_modules/**', '**/dist/**', '.claude/**', 'src-tauri/**'],
   },
 });

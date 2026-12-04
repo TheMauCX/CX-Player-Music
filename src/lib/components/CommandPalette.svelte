@@ -82,6 +82,72 @@
     },
     {
       type: 'command',
+      id: 'nav:genres',
+      label: 'Ir a Géneros',
+      category: 'Navegación',
+      icon: 'tag',
+      action: () => {
+        onNavigate('library');
+        onAction('nav:genres');
+      },
+    },
+    {
+      type: 'command',
+      id: 'nav:years',
+      label: 'Ir a Años y décadas',
+      category: 'Navegación',
+      icon: 'queue',
+      action: () => {
+        onNavigate('library');
+        onAction('nav:years');
+      },
+    },
+    {
+      type: 'command',
+      id: 'nav:history',
+      label: 'Ir a Historial',
+      category: 'Navegación',
+      icon: 'refresh',
+      action: () => {
+        onNavigate('library');
+        onAction('nav:history');
+      },
+    },
+    {
+      type: 'command',
+      id: 'nav:stats',
+      label: 'Ir a Estadísticas',
+      category: 'Navegación',
+      icon: 'sliders',
+      action: () => {
+        onNavigate('library');
+        onAction('nav:stats');
+      },
+    },
+    {
+      type: 'command',
+      id: 'nav:discover',
+      label: 'Ir a Descubrir',
+      category: 'Navegación',
+      icon: 'sparkle',
+      action: () => {
+        onNavigate('library');
+        onAction('nav:discover');
+      },
+    },
+    {
+      type: 'command',
+      id: 'nav:wrapped',
+      label: 'Ir a CX Wrapped',
+      category: 'Navegación',
+      icon: 'sparkle',
+      action: () => {
+        onNavigate('library');
+        onAction('nav:wrapped');
+      },
+    },
+    {
+      type: 'command',
       id: 'nav:favorites',
       label: 'Ir a Favoritos',
       category: 'Navegación',

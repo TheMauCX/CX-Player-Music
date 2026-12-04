@@ -7,21 +7,34 @@ import {
   artistSetCover,
   catalogCheck,
   catalogSync,
+  historyDelete,
+  historyQuery,
   libraryAddRoot,
+  libraryAnalyzeLoudness,
+  libraryCancelLoudness,
   libraryExportPack,
+  libraryFindDuplicates,
   libraryImportPack,
   libraryListAlbums,
   libraryListArtists,
   libraryListFolders,
+  libraryListGenres,
   libraryListRoots,
+  libraryListYears,
+  libraryPurgeMissing,
   libraryRemoveRoot,
+  libraryRemoveTracks,
   libraryRescan,
   listenLibraryScan,
+  listenLibraryWatch,
+  listenLoudnessProgress,
   listenPackProgress,
   onCatalogSync,
   pickFolderDialog,
   pickOpenFile,
   pickSaveFile,
+  statsSummary,
+  trackSetRating,
 } from '../ipc';
 import type {
   AlbumSummary,
@@ -29,11 +42,20 @@ import type {
   CatalogCheckResult,
   CatalogSyncOptions,
   CatalogSyncProgressEvent,
+  DuplicateGroup,
   FolderNode,
+  GenreSummary,
+  HistoryEntry,
+  HistoryQueryParams,
   LibraryScanEvent,
+  LibraryWatchEvent,
+  LoudnessProgressEvent,
   PackProgressEvent,
   Root,
   RootKind,
+  StatsRangeParams,
+  StatsSummary,
+  YearSummary,
 } from '../ipc';
 
 export type CatalogSyncUiState = 'idle' | 'checking' | 'syncing' | 'done' | 'error';
@@ -69,6 +91,20 @@ export class LibraryStore {
   catalogError = $state<string | null>(null);
   catalogBannerDismissed = $state<boolean>(false);
 
+  /** v3 (WP44): valoraciones modificadas en esta sesión (`trackId` -> 1..5 o `null`). */
+  ratings = $state<Record<number, number | null>>({});
+  genres = $state<GenreSummary[]>([]);
+  years = $state<YearSummary[]>([]);
+  duplicates = $state<DuplicateGroup[]>([]);
+  history = $state<HistoryEntry[]>([]);
+  historyTotal = $state<number>(0);
+  stats = $state<StatsSummary | null>(null);
+  loudnessProgress = $state<LoudnessProgressEvent | null>(null);
+  /** Último lote de cambios aplicado por la vigilancia de carpetas (`library://watch`). */
+  lastWatchEvent = $state<LibraryWatchEvent | null>(null);
+
+  private unlistenWatch: (() => void) | null = null;
+  private unlistenLoudness: (() => void) | null = null;
   private unlistenPack: (() => void) | null = null;
   private unlistenScan: (() => void) | null = null;
   private unlistenCatalog: (() => void) | null = null;
@@ -119,9 +155,26 @@ export class LibraryStore {
     });
 
     await this.ensureCatalogListener();
+
+    this.unlistenWatch = await listenLibraryWatch((event: LibraryWatchEvent) => {
+      this.lastWatchEvent = event;
+      void this.loadCollections();
+    });
+
+    this.unlistenLoudness = await listenLoudnessProgress((event: LoudnessProgressEvent) => {
+      this.loudnessProgress = event;
+    });
   }
 
   destroy(): void {
+    if (this.unlistenWatch) {
+      this.unlistenWatch();
+      this.unlistenWatch = null;
+    }
+    if (this.unlistenLoudness) {
+      this.unlistenLoudness();
+      this.unlistenLoudness = null;
+    }
     if (this.unlistenPack) {
       this.unlistenPack();
       this.unlistenPack = null;
@@ -379,6 +432,75 @@ export class LibraryStore {
     } catch (err) {
       this.pack = { operation: 'import', phase: 'error', done: 0, total: 1, message: String(err) };
     }
+  }
+
+  /** Asigna (1..5) o quita (`null`) la valoración de una pista. */
+  async setRating(trackId: number, value: number | null): Promise<void> {
+    await trackSetRating(trackId, value);
+    this.ratings = { ...this.ratings, [trackId]: value };
+  }
+
+  /** Valoración vigente: la modificada en esta sesión o, si no, la recibida del backend. */
+  ratingFor(trackId: number, fallback: number | null | undefined = null): number | null {
+    return trackId in this.ratings ? this.ratings[trackId] : (fallback ?? null);
+  }
+
+  async loadGenres(): Promise<GenreSummary[]> {
+    this.genres = await libraryListGenres();
+    return this.genres;
+  }
+
+  async loadYears(): Promise<YearSummary[]> {
+    this.years = await libraryListYears();
+    return this.years;
+  }
+
+  async findDuplicates(): Promise<DuplicateGroup[]> {
+    this.duplicates = await libraryFindDuplicates();
+    return this.duplicates;
+  }
+
+  /** Borra las pistas ausentes indicadas (nulo = todas) y refresca las colecciones. */
+  async purgeMissing(ids?: number[] | null): Promise<number> {
+    const removed = await libraryPurgeMissing(ids);
+    if (removed > 0) await this.loadCollections();
+    return removed;
+  }
+
+  /** Quita pistas de la biblioteca aunque sigan en disco (nunca borra archivos). */
+  async removeTracks(ids: number[]): Promise<number> {
+    const removed = await libraryRemoveTracks(ids);
+    if (removed > 0) await this.loadCollections();
+    return removed;
+  }
+
+  async loadHistory(params: HistoryQueryParams): Promise<HistoryEntry[]> {
+    const result = await historyQuery(params);
+    this.history = result.items;
+    this.historyTotal = result.total;
+    return this.history;
+  }
+
+  /** Borra eventos del historial y los quita de la lista cargada. */
+  async deleteHistory(eventIds: number[]): Promise<number> {
+    const deleted = await historyDelete(eventIds);
+    const gone = new Set(eventIds);
+    this.history = this.history.filter((e) => !gone.has(e.eventId));
+    this.historyTotal = Math.max(0, this.historyTotal - deleted);
+    return deleted;
+  }
+
+  async loadStats(range: StatsRangeParams = {}): Promise<StatsSummary> {
+    this.stats = await statsSummary(range);
+    return this.stats;
+  }
+
+  async analyzeLoudness(trackIds?: number[] | null, onlyMissing = true): Promise<void> {
+    await libraryAnalyzeLoudness(trackIds ?? null, onlyMissing);
+  }
+
+  async cancelLoudness(): Promise<void> {
+    await libraryCancelLoudness();
   }
 
   dismissPack(): void {

@@ -25,9 +25,14 @@ const COVER_FILENAMES: &[&str] = &[
     "folder.jpeg",
     "folder.png",
     "folder.webp",
+    "front.jpg",
+    "front.jpeg",
+    "front.png",
+    "front.webp",
 ];
 
-/// Busca un archivo de portada externo (`cover.jpg` o `folder.jpg`) en el directorio especificado.
+/// Busca un archivo de portada externo (`cover`, `folder` o `front`; `.jpg`/`.jpeg`/`.png`/`.webp`,
+/// sin distinguir mayúsculas) en el directorio especificado.
 pub fn find_external_cover(dir: &Path) -> Option<PathBuf> {
     // 1. Comprobación directa rápida
     for name in COVER_FILENAMES {

@@ -41,6 +41,12 @@ pub enum SortKey {
     Mtime,
     /// Fecha de creación del archivo.
     Ctime,
+    /// v3: valoración (NULL al final).
+    Rating,
+    /// v3: última escucha (NULL al final).
+    LastPlayedAt,
+    /// v3: número de saltos.
+    SkipCount,
 }
 
 /// Campo de fecha sobre el que se filtra en `TracksQueryParams`.
@@ -92,6 +98,34 @@ pub struct TrackRow {
     /// Fecha de creación del archivo (segundos Unix), si el sistema la informa.
     pub ctime: Option<i64>,
     pub missing: bool,
+    /// v3: valoración 1..5 (`None` = sin valorar).
+    #[serde(default)]
+    pub rating: Option<i32>,
+}
+
+/// v3: rol de un artista dentro de una pista (`track_artist.role`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArtistRole {
+    Main,
+    Feat,
+    Album,
+}
+
+/// v3: artista normalizado de una pista.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackArtist {
+    pub name: String,
+    pub role: ArtistRole,
+}
+
+/// v3: origen del valor de ReplayGain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplayGainSource {
+    Tag,
+    Analyzed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -133,25 +167,144 @@ pub struct TrackDetail {
     pub waveform: Option<Vec<f32>>,
     #[serde(default)]
     pub resume_pos_ms: Option<i64>,
+    /// v3: valoración 1..5.
+    #[serde(default)]
+    pub rating: Option<i32>,
+    #[serde(default)]
+    pub skip_count: i64,
+    #[serde(default)]
+    pub title_sort: Option<String>,
+    #[serde(default)]
+    pub artist_sort: Option<String>,
+    #[serde(default)]
+    pub album_sort: Option<String>,
+    #[serde(default)]
+    pub album_artist_sort: Option<String>,
+    #[serde(default)]
+    pub replaygain_source: Option<ReplayGainSource>,
+    /// v3: sonoridad integrada EBU R128 (LUFS).
+    #[serde(default)]
+    pub loudness_lufs: Option<f64>,
+    #[serde(default)]
+    pub eq_preset_id: Option<i64>,
+    #[serde(default)]
+    pub artists: Vec<TrackArtist>,
+    #[serde(default)]
+    pub genres: Vec<String>,
 }
 
+/// Parche parcial de metadatos (`ipc.md` §2.2): campo ausente = sin cambio,
+/// `null` = borrar el valor, valor = asignarlo.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackPatch {
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub title: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub artist: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub album: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub album_artist: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub track_no: Option<Option<i32>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub disc_no: Option<Option<i32>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub year: Option<Option<i32>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub genre: Option<Option<String>>,
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub notes: Option<Option<String>>,
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub custom_tags: Option<Option<Vec<String>>>,
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub replaygain_db: Option<Option<f64>>,
+    /// v3: valoración 1..5 o `null` para quitarla.
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rating: Option<Option<i32>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title_sort: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub artist_sort: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub album_sort: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub album_artist_sort: Option<Option<String>>,
+}
+
+/// Deserializa un campo de doble opción: ausente → `None` (vía `default`),
+/// `null` → `Some(None)` y un valor → `Some(Some(v))`.
+fn double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +334,27 @@ pub struct TracksQueryParams {
     /// Límite superior exclusivo (segundos Unix).
     #[serde(default)]
     pub date_to: Option<i64>,
+    /// v3: género exacto (`track_genre.name`, sin distinguir mayúsculas).
+    #[serde(default)]
+    pub genre: Option<String>,
+    /// v3: año mínimo inclusivo.
+    #[serde(default)]
+    pub year_from: Option<i32>,
+    /// v3: año máximo inclusivo.
+    #[serde(default)]
+    pub year_to: Option<i32>,
+    /// v3: valoración mínima 1..5.
+    #[serde(default)]
+    pub min_rating: Option<i32>,
+    /// v3: solo pistas con `missing = 1`.
+    #[serde(default)]
+    pub missing_only: Option<bool>,
+    /// v3: búsqueda tolerante a erratas con `track_fts_tri`.
+    #[serde(default)]
+    pub fuzzy: Option<bool>,
+    /// v3: orden natural (por defecto `Settings.natural_sort`).
+    #[serde(default)]
+    pub natural_sort: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -221,6 +395,42 @@ pub struct FolderNode {
     pub track_count: i64,
 }
 
+/// v3: resumen de la vista Géneros.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenreSummary {
+    pub genre: String,
+    pub track_count: i64,
+    pub duration_ms: i64,
+    pub artwork_path: Option<String>,
+}
+
+/// v3: resumen de la vista Años/Décadas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YearSummary {
+    pub year: Option<i32>,
+    pub decade: Option<i32>,
+    pub track_count: i64,
+    pub duration_ms: i64,
+}
+
+/// v3: criterio de agrupación de duplicados.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DuplicateReason {
+    Metadata,
+    FileSize,
+}
+
+/// v3: grupo de pistas duplicadas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup {
+    pub reason: DuplicateReason,
+    pub track_ids: Vec<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RepeatMode {
@@ -234,6 +444,9 @@ pub enum RepeatMode {
 pub enum QueueAddMode {
     Next,
     End,
+    /// v3: encadena tras la última pista insertada con `Next`/`AfterLastInserted`.
+    #[serde(rename = "afterLastInserted")]
+    AfterLastInserted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +466,12 @@ pub struct QueueState {
     pub current_index: Option<usize>,
     pub repeat: RepeatMode,
     pub shuffle: bool,
+    /// v3: repeticiones restantes de la pista actual (`None` = desactivado).
+    #[serde(default)]
+    pub repeat_n: Option<u32>,
+    /// v3: índice de la última pista insertada con `Next`/`AfterLastInserted`.
+    #[serde(default)]
+    pub last_inserted_index: Option<usize>,
 }
 
 impl Default for QueueState {
@@ -263,6 +482,8 @@ impl Default for QueueState {
             current_index: None,
             repeat: RepeatMode::Off,
             shuffle: false,
+            repeat_n: None,
+            last_inserted_index: None,
         }
     }
 }
@@ -294,6 +515,18 @@ pub enum SmartRuleField {
     Favorite,
     RootKind,
     CustomTags,
+    /// v3
+    Rating,
+    /// v3
+    LastPlayedAt,
+    /// v3
+    AddedAt,
+    /// v3
+    DurationMs,
+    /// v3
+    Codec,
+    /// v3
+    SkipCount,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,6 +536,49 @@ pub enum SmartRuleOp {
     Equals,
     Gte,
     Lte,
+    /// v3
+    #[serde(rename = "notContains")]
+    NotContains,
+    /// v3: `value = "min..max"`.
+    Between,
+    /// v3: `value` = días.
+    #[serde(rename = "inLastDays")]
+    InLastDays,
+    /// v3: incluye fechas NULL.
+    #[serde(rename = "notInLastDays")]
+    NotInLastDays,
+    /// v3: NULL o vacío.
+    #[serde(rename = "isEmpty")]
+    IsEmpty,
+}
+
+impl SmartRuleField {
+    /// `true` para los campos añadidos en v3 (Fase 7).
+    pub const fn is_v3(self) -> bool {
+        matches!(
+            self,
+            Self::Rating
+                | Self::LastPlayedAt
+                | Self::AddedAt
+                | Self::DurationMs
+                | Self::Codec
+                | Self::SkipCount
+        )
+    }
+}
+
+impl SmartRuleOp {
+    /// `true` para los operadores añadidos en v3 (Fase 7).
+    pub const fn is_v3(self) -> bool {
+        matches!(
+            self,
+            Self::NotContains
+                | Self::Between
+                | Self::InLastDays
+                | Self::NotInLastDays
+                | Self::IsEmpty
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,6 +596,12 @@ pub struct SmartPlaylistRules {
     pub rules: Vec<SmartRule>,
     #[serde(default)]
     pub limit: Option<i64>,
+    /// v3: orden aplicado antes de `limit`.
+    #[serde(default)]
+    pub sort_by: Option<SortKey>,
+    /// v3
+    #[serde(default)]
+    pub sort_dir: Option<SortDir>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -392,6 +674,41 @@ fn default_ui_scale() -> f32 {
     1.0
 }
 
+fn default_artist_separators() -> Vec<String> {
+    [";", " feat. ", " ft. ", " featuring "]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
+}
+
+fn default_genre_separators() -> Vec<String> {
+    [";", "/", ","].iter().map(|s| (*s).to_string()).collect()
+}
+
+fn default_play_count_threshold_pct() -> u32 {
+    50
+}
+
+fn default_play_count_min_seconds() -> u32 {
+    30
+}
+
+fn default_shortcuts() -> Vec<ShortcutBinding> {
+    [
+        (ShortcutAction::Toggle, "Ctrl+Alt+Space"),
+        (ShortcutAction::Next, "Ctrl+Alt+Right"),
+        (ShortcutAction::Prev, "Ctrl+Alt+Left"),
+        (ShortcutAction::VolumeUp, "Ctrl+Alt+Up"),
+        (ShortcutAction::VolumeDown, "Ctrl+Alt+Down"),
+    ]
+    .iter()
+    .map(|(action, accelerator)| ShortcutBinding {
+        action: *action,
+        accelerator: (*accelerator).to_string(),
+    })
+    .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -425,6 +742,61 @@ pub struct Settings {
     pub catalog_auto_sync: bool,
     #[serde(default)]
     pub catalog_dest_dir: Option<String>,
+    // --- v3 (Fase 7): biblioteca ---
+    #[serde(default)]
+    pub library_excluded_paths: Vec<String>,
+    #[serde(default)]
+    pub min_track_duration_s: u32,
+    #[serde(default)]
+    pub min_track_size_kb: u32,
+    #[serde(default = "default_artist_separators")]
+    pub artist_separators: Vec<String>,
+    #[serde(default = "default_genre_separators")]
+    pub genre_separators: Vec<String>,
+    #[serde(default = "default_true")]
+    pub watch_folders: bool,
+    #[serde(default = "default_true")]
+    pub use_folder_covers: bool,
+    #[serde(default = "default_true")]
+    pub natural_sort: bool,
+    // --- v3: audio ---
+    #[serde(default)]
+    pub eq: EqState,
+    #[serde(default = "default_true")]
+    pub per_track_eq: bool,
+    #[serde(default)]
+    pub dsp: DspConfig,
+    #[serde(default = "default_true")]
+    pub pause_on_headphone_disconnect: bool,
+    #[serde(default = "default_true")]
+    pub follow_default_device: bool,
+    // --- v3: historial ---
+    #[serde(default = "default_play_count_threshold_pct")]
+    pub play_count_threshold_pct: u32,
+    #[serde(default = "default_play_count_min_seconds")]
+    pub play_count_min_seconds: u32,
+    // --- v3: letras y visual ---
+    #[serde(default)]
+    pub lyrics_auto_fetch: bool,
+    #[serde(default)]
+    pub cover_auto_fetch: bool,
+    #[serde(default)]
+    pub dynamic_colors: bool,
+    #[serde(default)]
+    pub show_moodbar: bool,
+    // --- v3: integraciones ---
+    #[serde(default)]
+    pub global_shortcuts_enabled: bool,
+    #[serde(default = "default_shortcuts")]
+    pub global_shortcuts: Vec<ShortcutBinding>,
+    #[serde(default)]
+    pub discord_rpc: bool,
+    #[serde(default)]
+    pub scrobble_listenbrainz: bool,
+    #[serde(default)]
+    pub scrobble_lastfm: bool,
+    #[serde(default)]
+    pub subsonic_server: SubsonicServerConfig,
 }
 
 impl Default for Settings {
@@ -448,6 +820,31 @@ impl Default for Settings {
             catalog_url: None,
             catalog_auto_sync: true,
             catalog_dest_dir: None,
+            library_excluded_paths: Vec::new(),
+            min_track_duration_s: 0,
+            min_track_size_kb: 0,
+            artist_separators: default_artist_separators(),
+            genre_separators: default_genre_separators(),
+            watch_folders: true,
+            use_folder_covers: true,
+            natural_sort: true,
+            eq: EqState::default(),
+            per_track_eq: true,
+            dsp: DspConfig::default(),
+            pause_on_headphone_disconnect: true,
+            follow_default_device: true,
+            play_count_threshold_pct: default_play_count_threshold_pct(),
+            play_count_min_seconds: default_play_count_min_seconds(),
+            lyrics_auto_fetch: false,
+            cover_auto_fetch: false,
+            dynamic_colors: false,
+            show_moodbar: false,
+            global_shortcuts_enabled: false,
+            global_shortcuts: default_shortcuts(),
+            discord_rpc: false,
+            scrobble_listenbrainz: false,
+            scrobble_lastfm: false,
+            subsonic_server: SubsonicServerConfig::default(),
         }
     }
 }
@@ -648,6 +1045,380 @@ pub struct CatalogSyncProgressEvent {
     pub message: Option<String>,
 }
 
+// ---------------------------------------------------------------------------
+// v3 (Fase 7, WP39): audio, historial, marcadores e integraciones (`ipc.md` §2.10–§2.14)
+// ---------------------------------------------------------------------------
+
+/// Tipo de filtro biquad de una banda de ecualizador.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EqBandKind {
+    Peaking,
+    LowShelf,
+    HighShelf,
+    LowPass,
+    HighPass,
+}
+
+/// Banda de ecualizador paramétrico.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EqBand {
+    pub kind: EqBandKind,
+    pub freq_hz: f32,
+    pub gain_db: f32,
+    pub q: f32,
+}
+
+/// Origen de un preset de ecualizador.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EqPresetSource {
+    Builtin,
+    User,
+    Autoeq,
+}
+
+/// Preset de ecualizador guardado (`eq_preset`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EqPreset {
+    pub id: i64,
+    pub name: String,
+    pub preamp_db: f32,
+    pub bands: Vec<EqBand>,
+    pub source: EqPresetSource,
+    pub created_at: i64,
+}
+
+/// Datos para crear (`id = None`) o actualizar un preset de usuario.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EqPresetInput {
+    #[serde(default)]
+    pub id: Option<i64>,
+    pub name: String,
+    pub preamp_db: f32,
+    pub bands: Vec<EqBand>,
+}
+
+/// Estado del ecualizador activo (persistido en `Settings.eq`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EqState {
+    pub enabled: bool,
+    pub preset_id: Option<i64>,
+    pub preamp_db: f32,
+    pub bands: Vec<EqBand>,
+}
+
+/// Parámetros de procesado: crossfade, silencios, velocidad y mono (persistido en `Settings.dsp`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DspConfig {
+    pub crossfade_ms: u32,
+    pub crossfade_on_manual_skip: bool,
+    pub skip_silence: bool,
+    pub speed: f32,
+    pub preserve_pitch: bool,
+    pub mono: bool,
+}
+
+impl Default for DspConfig {
+    fn default() -> Self {
+        Self {
+            crossfade_ms: 0,
+            crossfade_on_manual_skip: false,
+            skip_silence: false,
+            speed: 1.0,
+            preserve_pitch: true,
+            mono: false,
+        }
+    }
+}
+
+/// Etapa de la ruta de audio (archivo → salida).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioPathStage {
+    pub label: String,
+    pub detail: String,
+    pub active: bool,
+}
+
+/// Ruta de audio completa de la pista actual.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioPathInfo {
+    pub track_id: Option<i64>,
+    pub source_codec: Option<String>,
+    pub source_sample_rate: Option<u32>,
+    pub source_bit_depth: Option<u32>,
+    pub source_channels: Option<u16>,
+    pub output_device: Option<String>,
+    pub output_sample_rate: Option<u32>,
+    pub output_channels: Option<u16>,
+    pub bit_perfect: bool,
+    pub stages: Vec<AudioPathStage>,
+}
+
+/// Fase del análisis de sonoridad EBU R128.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoudnessPhase {
+    Working,
+    Done,
+    Error,
+}
+
+/// Progreso del análisis de sonoridad (`loudness://progress`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoudnessProgressEvent {
+    pub phase: LoudnessPhase,
+    pub done: usize,
+    pub total: usize,
+    pub current_track_id: Option<i64>,
+    pub message: Option<String>,
+}
+
+/// Parámetros de `history_query`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryQueryParams {
+    pub offset: i64,
+    pub limit: i64,
+    #[serde(default)]
+    pub from: Option<i64>,
+    #[serde(default)]
+    pub to: Option<i64>,
+    #[serde(default)]
+    pub track_id: Option<i64>,
+    #[serde(default)]
+    pub include_skipped: Option<bool>,
+}
+
+/// Entrada del historial de escucha (`play_event`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub event_id: i64,
+    pub track_id: i64,
+    pub played_at: i64,
+    pub listened_ms: i64,
+    pub skipped: bool,
+}
+
+/// Resultado paginado de `history_query`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryQueryResult {
+    pub total: i64,
+    pub items: Vec<HistoryEntry>,
+}
+
+/// Rango temporal de estadísticas (segundos Unix).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsRangeParams {
+    #[serde(default)]
+    pub from: Option<i64>,
+    #[serde(default)]
+    pub to: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopTrack {
+    pub track_id: i64,
+    pub plays: i64,
+    pub listened_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopArtist {
+    pub artist: String,
+    pub plays: i64,
+    pub listened_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopGenre {
+    pub genre: String,
+    pub plays: i64,
+    pub listened_ms: i64,
+}
+
+/// Resumen de estadísticas de un rango.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsSummary {
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub total_plays: i64,
+    pub total_listened_ms: i64,
+    pub unique_tracks: i64,
+    pub unique_artists: i64,
+    pub top_tracks: Vec<TopTrack>,
+    pub top_artists: Vec<TopArtist>,
+    pub top_genres: Vec<TopGenre>,
+    /// Longitud exacta 24 (hora local).
+    pub plays_by_hour: Vec<i64>,
+    /// Longitud exacta 7 (0 = lunes).
+    pub plays_by_weekday: Vec<i64>,
+}
+
+/// Resumen anual "CX Wrapped" (`WrappedReport extends StatsSummary`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WrappedReport {
+    #[serde(flatten)]
+    pub summary: StatsSummary,
+    pub year: i32,
+    pub top_month: Option<u32>,
+    pub longest_streak_days: i64,
+    pub new_discoveries: i64,
+    pub first_track_id: Option<i64>,
+}
+
+/// Escuchas de "En este día" agrupadas por años atrás.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnThisDayGroup {
+    pub years_ago: i32,
+    pub track_ids: Vec<i64>,
+}
+
+/// Marcador dentro de una pista.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub id: i64,
+    pub track_id: i64,
+    pub position_ms: i64,
+    pub label: Option<String>,
+    pub created_at: i64,
+}
+
+/// Acción asignable a un atajo global.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShortcutAction {
+    Toggle,
+    Next,
+    Prev,
+    Stop,
+    VolumeUp,
+    VolumeDown,
+    ToggleFavorite,
+    ToggleMiniPlayer,
+}
+
+/// Atajo global configurado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutBinding {
+    pub action: ShortcutAction,
+    pub accelerator: String,
+}
+
+/// Estado de registro de un atajo global.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutStatus {
+    pub action: ShortcutAction,
+    pub accelerator: String,
+    pub registered: bool,
+    pub error: Option<String>,
+}
+
+/// Servicio de scrobbling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScrobbleService {
+    Listenbrainz,
+    Lastfm,
+}
+
+/// Inicio de autenticación de scrobbling.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrobbleAuthStart {
+    pub service: ScrobbleService,
+    pub auth_url: Option<String>,
+}
+
+/// Estado de un servicio de scrobbling.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrobbleStatus {
+    pub service: ScrobbleService,
+    pub enabled: bool,
+    pub connected: bool,
+    pub username: Option<String>,
+    pub pending: i64,
+    pub last_error: Option<String>,
+}
+
+fn default_subsonic_port() -> u16 {
+    4533
+}
+
+fn default_subsonic_username() -> String {
+    "cx".to_string()
+}
+
+/// Configuración del servidor Subsonic integrado (la contraseña vive en `keyring`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_subsonic_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub bind_lan: bool,
+    #[serde(default = "default_subsonic_username")]
+    pub username: String,
+}
+
+impl Default for SubsonicServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: default_subsonic_port(),
+            bind_lan: false,
+            username: default_subsonic_username(),
+        }
+    }
+}
+
+/// Estado del servidor Subsonic integrado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicServerStatus {
+    pub running: bool,
+    pub address: Option<String>,
+    pub port: u16,
+    pub active_streams: u32,
+    pub error: Option<String>,
+}
+
+/// Cambios aplicados por la vigilancia de carpetas (`library://watch`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryWatchEvent {
+    pub root_id: i64,
+    pub added: usize,
+    pub updated: usize,
+    pub removed: usize,
+}
+
+/// Moodbar: longitud exacta 3 × 200, energía `[graves, medios, agudos]` en `0..1` por segmento.
+pub type MoodbarData = Vec<f32>;
+
 /// Estado global gestionado por Tauri (`app.manage(AppState)`), ampliado en WP08 y Fase 2 (WP16).
 pub struct AppState {
     pub db: Arc<Db>,
@@ -664,6 +1435,13 @@ pub struct AppState {
     pub viz_enabled: Arc<AtomicBool>,
     pub cache_dir: PathBuf,
     pub catalog_sync_lock: Arc<tokio::sync::Mutex<()>>,
+    /// WP44: vigilancia de carpetas activa (se reinicia al cambiar raíces o ajustes de biblioteca).
+    pub watcher: Mutex<Option<crate::library::watcher::LibraryWatcher>>,
+    /// WP44: cancelación y estado del análisis de sonoridad EBU R128.
+    pub loudness_cancel: Arc<AtomicBool>,
+    pub loudness_running: Arc<AtomicBool>,
+    /// WP44: seguimiento del tiempo escuchado de la pista actual (umbral de escucha §2.11).
+    pub listen: Mutex<crate::commands::audio_v3::ListenTracker>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -696,6 +1474,10 @@ impl AppState {
             viz_enabled: Arc::new(AtomicBool::new(true)),
             cache_dir,
             catalog_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+            watcher: Mutex::new(None),
+            loudness_cancel: Arc::new(AtomicBool::new(false)),
+            loudness_running: Arc::new(AtomicBool::new(false)),
+            listen: Mutex::new(crate::commands::audio_v3::ListenTracker::default()),
         }
     }
 }

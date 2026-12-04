@@ -1,5 +1,14 @@
 <script lang="ts">
-  import type { LinkPlatform, TrackDetail, TrackLink, TrackPatch } from '../ipc/types';
+  import type {
+    ArtistRole,
+    LinkPlatform,
+    TrackArtist,
+    TrackDetail,
+    TrackLink,
+    TrackPatch,
+  } from '../ipc/types';
+  import { libraryStore } from '../stores';
+  import StarRating from './StarRating.svelte';
   import {
     coverSrc,
     detectLinkPlatform,
@@ -9,6 +18,8 @@
     trackSetLinks,
     trackUpdate,
   } from '../ipc';
+  import { untrack } from 'svelte';
+  import { playerStore } from '../stores';
   import NeuButton from './NeuButton.svelte';
   import NeuIconButton from './NeuIconButton.svelte';
   import Icon, { type IconName } from './Icon.svelte';
@@ -44,6 +55,22 @@
   let newTagInput = $state('');
   let replaygainDb = $state<number | null>(null);
 
+  // WP45: valoración, etiquetas de ordenación y artistas/géneros normalizados (solo lectura)
+  let rating = $state<number | null>(null);
+  let titleSort = $state('');
+  let artistSort = $state('');
+  let albumSort = $state('');
+  let albumArtistSort = $state('');
+  let trackArtists = $state<TrackArtist[]>([]);
+  let trackGenres = $state<string[]>([]);
+
+  const ARTIST_ROLE_LABELS: Record<ArtistRole, string> = {
+    main: 'Principal',
+    feat: 'Invitado (feat.)',
+    album: 'Artista del álbum',
+  };
+  const ARTIST_ROLES: ArtistRole[] = ['main', 'feat', 'album'];
+
   // Portada
   let currentArtworkPath = $state<string | null>(null);
   let newCoverB64 = $state<string | null>(null);
@@ -57,6 +84,36 @@
 
   // Casilla de escritura en archivo
   let writeToFile = $state(false);
+
+  // WP46: preset de ecualizador propio de la pista (se aplica al instante, sin "Guardar cambios")
+  let trackEqPresetId = $state<number | null>(null);
+  let eqPresetError = $state<string | null>(null);
+
+  $effect(() => {
+    if (open && trackId !== null) {
+      untrack(() => {
+        if (playerStore.eqPresets.length === 0) {
+          void playerStore.loadEqPresets().catch(() => {
+            // Sin backend: la lista queda vacía.
+          });
+        }
+      });
+    }
+  });
+
+  async function handleTrackEqPresetChange(event: Event) {
+    const select = event.currentTarget as HTMLSelectElement;
+    if (trackId === null) return;
+    const next = select.value === '' ? null : Number(select.value);
+    eqPresetError = null;
+    try {
+      await playerStore.setTrackEqPreset(trackId, next);
+      trackEqPresetId = next;
+    } catch (err) {
+      eqPresetError = (err as Error)?.message || 'No se pudo asignar el preset de ecualizador';
+      select.value = trackEqPresetId === null ? '' : String(trackEqPresetId);
+    }
+  }
 
   const PLATFORMS: { id: LinkPlatform | 'apple-music'; label: string }[] = [
     { id: 'youtube', label: 'YouTube' },
@@ -95,6 +152,15 @@
           notes = detail.notes ?? '';
           customTags = Array.isArray(detail.customTags) ? [...detail.customTags] : [];
           replaygainDb = detail.replaygainDb ?? null;
+          trackEqPresetId = detail.eqPresetId ?? null;
+          eqPresetError = null;
+          rating = libraryStore.ratingFor(detail.id, detail.rating);
+          titleSort = detail.titleSort ?? '';
+          artistSort = detail.artistSort ?? '';
+          albumSort = detail.albumSort ?? '';
+          albumArtistSort = detail.albumArtistSort ?? '';
+          trackArtists = (detail.artists ?? []).map((a) => ({ ...a }));
+          trackGenres = [...(detail.genres ?? [])];
           isLoading = false;
         })
         .catch((err) => {
@@ -309,6 +375,18 @@
         replaygainDb: replaygainDb !== null && !isNaN(replaygainDb) ? Number(replaygainDb) : null,
       };
 
+      // Etiquetas de ordenación (v3): solo se envían las modificadas; `null` borra la etiqueta.
+      const sortFields = [
+        ['titleSort', titleSort, originalDetail.titleSort],
+        ['artistSort', artistSort, originalDetail.artistSort],
+        ['albumSort', albumSort, originalDetail.albumSort],
+        ['albumArtistSort', albumArtistSort, originalDetail.albumArtistSort],
+      ] as const;
+      for (const [field, current, original] of sortFields) {
+        const next = current.trim();
+        if (next !== (original ?? '')) patch[field] = next || null;
+      }
+
       // 1. Guardar metadatos
       let updated = await trackUpdate(trackId, patch, writeToFile);
 
@@ -322,6 +400,13 @@
 
       // 3. Guardar enlaces externos
       updated = await trackSetLinks(trackId, links, writeToFile);
+
+      // 4. Valoración (v3): `track_set_rating` admite `null` para quitarla
+      const originalRating = libraryStore.ratingFor(originalDetail.id, originalDetail.rating);
+      if (rating !== originalRating) {
+        await libraryStore.setRating(trackId, rating);
+        updated = { ...updated, rating };
+      }
 
       isSaving = false;
       onSaved?.(updated);
@@ -523,6 +608,112 @@
             </div>
           </section>
 
+          <!-- Sección WP45: valoración, etiquetas de ordenación y artistas/géneros -->
+          <section class="section-box" data-section="rating-sort">
+            <span class="section-label">Valoración y ordenación</span>
+
+            <div class="form-group">
+              <span class="field-label" id="track-rating-label">Valoración</span>
+              <div class="rating-row">
+                <StarRating
+                  value={rating}
+                  size={24}
+                  label="Valoración de la pista"
+                  onChange={(v) => (rating = v)}
+                />
+                <span class="rating-readout mono-tabular">
+                  {rating ? `${rating} / 5` : 'Sin valorar'}
+                </span>
+              </div>
+              <span class="field-hint-text"
+                >Teclas 1–5 para valorar y 0 para quitar la valoración.</span
+              >
+            </div>
+
+            <div class="fields-grid">
+              <div class="form-group">
+                <label for="track-title-sort-input" class="field-label">Título (ordenación)</label>
+                <input
+                  id="track-title-sort-input"
+                  type="text"
+                  class="neu-input"
+                  bind:value={titleSort}
+                  placeholder="Por defecto, el título"
+                />
+              </div>
+              <div class="form-group">
+                <label for="track-artist-sort-input" class="field-label">
+                  Artista (ordenación)
+                </label>
+                <input
+                  id="track-artist-sort-input"
+                  type="text"
+                  class="neu-input"
+                  bind:value={artistSort}
+                  placeholder="Ej. Beatles, The"
+                />
+              </div>
+              <div class="form-group">
+                <label for="track-album-sort-input" class="field-label">Álbum (ordenación)</label>
+                <input
+                  id="track-album-sort-input"
+                  type="text"
+                  class="neu-input"
+                  bind:value={albumSort}
+                  placeholder="Por defecto, el álbum"
+                />
+              </div>
+              <div class="form-group">
+                <label for="track-album-artist-sort-input" class="field-label">
+                  Artista del álbum (ordenación)
+                </label>
+                <input
+                  id="track-album-artist-sort-input"
+                  type="text"
+                  class="neu-input"
+                  bind:value={albumArtistSort}
+                  placeholder="Por defecto, el artista del álbum"
+                />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <span class="field-label">Artistas por rol (solo lectura)</span>
+              {#if trackArtists.length === 0}
+                <span class="no-tags-hint">Sin artistas normalizados para esta pista.</span>
+              {:else}
+                <div class="roles-list">
+                  {#each ARTIST_ROLES as role (role)}
+                    {@const names = trackArtists.filter((a) => a.role === role)}
+                    {#if names.length > 0}
+                      <div class="role-group">
+                        <span class="role-label">{ARTIST_ROLE_LABELS[role]}</span>
+                        <div class="readonly-chips">
+                          {#each names as a, i (`${role}-${i}-${a.name}`)}
+                            <span class="readonly-chip">{a.name}</span>
+                          {/each}
+                        </div>
+                      </div>
+                    {/if}
+                  {/each}
+                </div>
+              {/if}
+            </div>
+
+            <div class="form-group">
+              <span class="field-label">Géneros normalizados (solo lectura)</span>
+              {#if trackGenres.length === 0}
+                <span class="no-tags-hint">Sin géneros normalizados para esta pista.</span>
+              {:else}
+                <div class="readonly-chips">
+                  {#each trackGenres as g (g)}
+                    <span class="readonly-chip">{g}</span>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          </section>
+
           <!-- Sección: Etiquetas libres y notas -->
           <section class="section-box">
             <span class="section-label">Etiquetas libres y notas</span>
@@ -690,6 +881,33 @@
                   Aviso: Al modificar el archivo en Google Drive, la aplicación de escritorio de
                   Google Drive volverá a subir el archivo modificado a la nube.
                 </span>
+              </div>
+            {/if}
+          </section>
+
+          <!-- WP46: preset de ecualizador por pista (bloque autocontenido) -->
+          <section class="section-box eq-track-section">
+            <label class="section-label" for="track-eq-preset-select">
+              Preset de ecualizador de la pista
+            </label>
+            <select
+              id="track-eq-preset-select"
+              class="neu-select"
+              value={trackEqPresetId === null ? '' : String(trackEqPresetId)}
+              onchange={handleTrackEqPresetChange}
+            >
+              <option value="">Automático (ecualizador global)</option>
+              {#each playerStore.eqPresets as preset (preset.id)}
+                <option value={String(preset.id)}>{preset.name}</option>
+              {/each}
+            </select>
+            <span class="eq-track-hint">
+              Se aplica al instante cuando suena esta pista (si la opción está activada en Ajustes).
+            </span>
+            {#if eqPresetError}
+              <div class="field-error-msg" role="alert">
+                <Icon name="alert-triangle" size={13} />
+                <span>{eqPresetError}</span>
               </div>
             {/if}
           </section>
@@ -1192,6 +1410,62 @@
     align-items: center;
   }
 
+  .rating-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .rating-readout {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+  }
+
+  .field-hint-text {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+  }
+
+  .roles-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .role-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .role-label {
+    min-width: 120px;
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+  }
+
+  .readonly-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .readonly-chip {
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-row-hover);
+    border: var(--control-border);
+    color: var(--text-primary);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+  }
+
+  :global([data-style='bw']) .readonly-chip {
+    background-color: var(--surface);
+    border: 1px solid var(--divider);
+  }
+
   .tag-chip {
     display: inline-flex;
     align-items: center;
@@ -1629,5 +1903,11 @@
     border: 1px solid var(--surface-contrast);
     border-radius: var(--radius-sm);
     font-family: var(--font-mono);
+  }
+
+  /* WP46: preset de EQ por pista */
+  .eq-track-hint {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
   }
 </style>

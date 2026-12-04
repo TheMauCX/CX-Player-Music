@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { MOODBAR_SEGMENTS, moodbarSegment } from '../ipc';
   import type { AbLoop } from '../ipc/types';
+  import { settingsStore, visualStore } from '../stores';
 
   interface Props {
     waveform: number[] | null;
@@ -36,6 +38,95 @@
       const angle = (i / 64) * Math.PI * 4;
       return 0.25 + 0.5 * Math.abs(Math.sin(angle));
     });
+  });
+
+  // --- Moodbar (design-tokens §6.2): solo con `showMoodbar` y datos válidos ---
+  let moodCanvas = $state<HTMLCanvasElement | null>(null);
+  let areaWidth = $state(0);
+  let areaHeight = $state(0);
+  const moodbar = $derived(
+    settingsStore.settings.showMoodbar === true ? visualStore.moodbar : null,
+  );
+
+  // Mide el área útil para dimensionar el canvas con la densidad de píxeles del dispositivo
+  $effect(() => {
+    const el = areaEl;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect) {
+        areaWidth = rect.width;
+        areaHeight = rect.height;
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  /** Color de un token (`--mood-*`) como `[r, g, b]`, resuelto por el navegador (sin literales). */
+  function readTokenRgb(
+    scratch: CanvasRenderingContext2D,
+    canvas: HTMLCanvasElement,
+    token: string,
+  ) {
+    const value = getComputedStyle(canvas).getPropertyValue(token).trim();
+    scratch.clearRect(0, 0, 1, 1);
+    scratch.fillStyle = value;
+    scratch.fillRect(0, 0, 1, 1);
+    const px = scratch.getImageData(0, 0, 1, 1).data;
+    return [px[0], px[1], px[2]] as const;
+  }
+
+  /** Dibuja la moodbar: cada segmento mezcla los tres tokens según su energía [graves, medios, agudos]. */
+  function drawMoodbar(canvas: HTMLCanvasElement, data: readonly number[], w: number, h: number) {
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(h * dpr));
+    const ctx = canvas.getContext('2d');
+    const scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = 1;
+    scratchCanvas.height = 1;
+    const scratch = scratchCanvas.getContext('2d', { willReadFrequently: true });
+    const strip = document.createElement('canvas');
+    strip.width = MOODBAR_SEGMENTS;
+    strip.height = 1;
+    const stripCtx = strip.getContext('2d');
+    if (!ctx || !scratch || !stripCtx) return;
+
+    const low = readTokenRgb(scratch, canvas, '--mood-low');
+    const mid = readTokenRgb(scratch, canvas, '--mood-mid');
+    const high = readTokenRgb(scratch, canvas, '--mood-high');
+    const image = stripCtx.createImageData(MOODBAR_SEGMENTS, 1);
+    for (let i = 0; i < MOODBAR_SEGMENTS; i++) {
+      const [l, m, hi] = moodbarSegment(data, i);
+      const sum = l + m + hi;
+      const weights = sum > 0.001 ? [l / sum, m / sum, hi / sum] : [0, 1, 0];
+      for (let c = 0; c < 3; c++) {
+        image.data[i * 4 + c] = Math.round(
+          low[c] * weights[0] + mid[c] * weights[1] + high[c] * weights[2],
+        );
+      }
+      // La intensidad total del segmento modula la opacidad (silencio = casi transparente).
+      const peak = Math.max(l, m, hi);
+      image.data[i * 4 + 3] = Math.round(255 * (0.25 + 0.75 * peak));
+    }
+    stripCtx.putImageData(image, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(strip, 0, 0, MOODBAR_SEGMENTS, 1, 0, 0, canvas.width, canvas.height);
+  }
+
+  $effect(() => {
+    const canvas = moodCanvas;
+    const data = moodbar;
+    const w = areaWidth;
+    const h = areaHeight;
+    // Los tokens cambian con el estilo, el tema y el contraste: redibuja al cambiarlos.
+    void settingsStore.settings.uiStyle;
+    void settingsStore.settings.theme;
+    void settingsStore.settings.highContrast;
+    if (!canvas || !data || w <= 0 || h <= 0) return;
+    drawMoodbar(canvas, data, w, h);
   });
 
   const progressRatio = $derived(
@@ -124,6 +215,7 @@
 <div
   bind:this={trackEl}
   class="waveform-seekbar"
+  class:has-moodbar={moodbar !== null}
   role="slider"
   tabindex="0"
   aria-valuemin={0}
@@ -147,6 +239,13 @@
         class:is-active={abLoop?.active}
         style="left: {leftPct}%; width: {widthPct}%;"
       ></div>
+    {/if}
+
+    <!-- Moodbar (colores de los tokens --mood-*), detrás de las barras -->
+    {#if moodbar}
+      <canvas bind:this={moodCanvas} class="mood-canvas" aria-hidden="true"></canvas>
+      <!-- Atenúa la parte aún no reproducida para que el progreso se lea sobre la moodbar -->
+      <div class="mood-unplayed" style="left: {progressRatio * 100}%;" aria-hidden="true"></div>
     {/if}
 
     <!-- Barras del waveform -->
@@ -243,8 +342,48 @@
   }
 
   .waveform-bar.is-played {
-    background-color: var(--brand-magenta);
+    background-color: var(--dyn-accent);
     opacity: 1;
+  }
+
+  /* Moodbar: franja de color de los tokens --mood-* detrás de las barras */
+  .mood-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: var(--radius-sm);
+    opacity: 0.9;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .mood-unplayed {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    background-color: var(--surface);
+    opacity: 0.55;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .bars-container {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Con moodbar las barras pasan a siluetas neutras: la parte reproducida destaca más */
+  .waveform-seekbar.has-moodbar .waveform-bar {
+    background-color: var(--text-primary);
+    opacity: 0.28;
+  }
+
+  .waveform-seekbar.has-moodbar .waveform-bar.is-played {
+    background-color: var(--text-primary);
+    opacity: 0.8;
   }
 
   /* Zona sombreada del bucle A-B */
@@ -271,7 +410,7 @@
     top: 4px;
     bottom: 4px;
     width: 2px;
-    background-color: var(--brand-magenta);
+    background-color: var(--dyn-accent);
     transform: translateX(-50%);
     pointer-events: none;
     z-index: 3;
@@ -286,7 +425,7 @@
     border-radius: var(--radius-round);
     background-color: var(--surface);
     box-shadow: var(--neu-raised-sm);
-    border: 2px solid var(--brand-magenta);
+    border: 2px solid var(--dyn-accent);
   }
 
   /* Marcadores A y B */

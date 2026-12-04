@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use crate::error::AppResult;
 
+use super::dsp::DspLink;
 use super::source::TapSink;
 
 /// Duración de la rampa de volumen al pausar y reanudar.
@@ -21,6 +22,31 @@ pub struct TrackInfo {
     pub duration: Option<Duration>,
     pub sample_rate: u32,
     pub channels: u16,
+    /// Nombre corto del códec de origen (p. ej. `flac`).
+    pub codec: Option<&'static str>,
+    /// Profundidad de bits de origen, si se conoce.
+    pub bits_per_sample: Option<u32>,
+}
+
+/// Dispositivo y configuración de salida efectivos del backend.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutputInfo {
+    /// Nombre visible del dispositivo (o etiqueta del backend).
+    pub device: Option<String>,
+    /// Descripción de la API de salida (p. ej. "WASAPI").
+    pub host: Option<String>,
+    pub sample_rate: Option<u32>,
+    pub channels: Option<u16>,
+}
+
+/// Sonda de dispositivos: devuelve la instantánea actual (`None` = no disponible).
+pub type DeviceProbe = Arc<dyn Fn() -> Option<DeviceSnapshot> + Send + Sync>;
+
+/// Instantánea de los dispositivos de salida del sistema.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeviceSnapshot {
+    pub available: Vec<String>,
+    pub default: Option<String>,
 }
 
 /// Estado compartido entre el hilo de control y la fuente que corre en el callback de audio.
@@ -33,6 +59,12 @@ pub struct PlaybackControls {
     frames_played: AtomicU64,
     sample_rate: AtomicU32,
     finished: AtomicBool,
+    /// Fundido de entrada (crossfade) en ms que la fuente aplica desde su primer frame.
+    crossfade_in_ms: AtomicU32,
+    /// Fundido de salida (crossfade) en ms solicitado por el hilo de control (0 = ninguno).
+    crossfade_out_ms: AtomicU32,
+    /// Frame de origen donde termina la pista al saltar silencios finales (0 = sin recorte).
+    end_frame: AtomicU64,
 }
 
 impl PlaybackControls {
@@ -43,7 +75,42 @@ impl PlaybackControls {
             frames_played: AtomicU64::new(0),
             sample_rate: AtomicU32::new(0),
             finished: AtomicBool::new(false),
+            crossfade_in_ms: AtomicU32::new(0),
+            crossfade_out_ms: AtomicU32::new(0),
+            end_frame: AtomicU64::new(0),
         })
+    }
+
+    /// Fundido de entrada de igual potencia (`sin`) en ms; se fija ANTES de construir la fuente.
+    pub fn set_crossfade_in_ms(&self, ms: u32) {
+        self.crossfade_in_ms.store(ms, Ordering::Relaxed);
+    }
+
+    pub fn crossfade_in_ms(&self) -> u32 {
+        self.crossfade_in_ms.load(Ordering::Relaxed)
+    }
+
+    /// Inicia un fundido de salida de igual potencia (`cos`) de `ms`; al terminar, la fuente acaba.
+    pub fn start_crossfade_out(&self, ms: u32) {
+        self.crossfade_out_ms.store(ms.max(1), Ordering::Release);
+    }
+
+    pub fn crossfade_out_ms(&self) -> u32 {
+        self.crossfade_out_ms.load(Ordering::Acquire)
+    }
+
+    /// Frame de origen (a la frecuencia de la pista) donde se corta el silencio final; 0 = ninguno.
+    pub fn set_end_frame(&self, frame: u64) {
+        self.end_frame.store(frame, Ordering::Relaxed);
+    }
+
+    pub fn end_frame(&self) -> u64 {
+        self.end_frame.load(Ordering::Relaxed)
+    }
+
+    /// Frecuencia de la fuente (0 si aún no se ha construido).
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate.load(Ordering::Relaxed)
     }
 
     /// Objetivo de ganancia de la rampa de fade (`0.0..=1.0`).
@@ -117,14 +184,29 @@ impl PlaybackControls {
 pub trait AudioBackend {
     /// Decodifica `path`, descarta la pista anterior y empieza a reproducir la nueva.
     ///
-    /// La fuente debe respetar `controls` (fade, posición y fin de pista) y empujar
-    /// muestras al `tap` de forma no bloqueante.
+    /// La fuente debe respetar `controls` (fade, posición y fin de pista), aplicar la cadena
+    /// DSP de `dsp` y empujar muestras al `tap` de forma no bloqueante.
     fn load(
         &mut self,
         path: &Path,
         controls: Arc<PlaybackControls>,
         tap: TapSink,
+        dsp: DspLink,
     ) -> AppResult<TrackInfo>;
+
+    /// Como [`AudioBackend::load`], pero la pista anterior NO se descarta: sigue sonando
+    /// (con su fundido de salida) mezclada con la nueva hasta terminar. Crossfade.
+    ///
+    /// Por defecto equivale a `load` (sin solapamiento).
+    fn load_crossfade(
+        &mut self,
+        path: &Path,
+        controls: Arc<PlaybackControls>,
+        tap: TapSink,
+        dsp: DspLink,
+    ) -> AppResult<TrackInfo> {
+        self.load(path, controls, tap, dsp)
+    }
 
     /// Reanuda la salida tras `pause`.
     fn play(&mut self);
@@ -153,4 +235,23 @@ pub trait AudioBackend {
 
     /// Gancho periódico para backends sin callback propio (p. ej. el backend headless).
     fn service(&mut self) {}
+
+    /// Dispositivo y formato de salida efectivos (para la ruta de audio).
+    fn output_info(&self) -> OutputInfo {
+        OutputInfo::default()
+    }
+
+    /// Nombre real del dispositivo abierto, si se conoce (para detectar su desconexión).
+    fn output_device_name(&self) -> Option<String> {
+        None
+    }
+
+    /// Sonda de dispositivos (`Send`) que el motor ejecuta en su hilo monitor dedicado
+    /// (`cx-audio-devices`, ~1 s). `None` = el backend no puede consultar dispositivos.
+    ///
+    /// La enumeración puede tardar cientos de ms (WASAPI), por eso nunca corre en el hilo
+    /// de control ni en el *callback* de audio.
+    fn device_probe(&self) -> Option<DeviceProbe> {
+        None
+    }
 }

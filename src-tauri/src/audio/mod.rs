@@ -2,6 +2,7 @@
 
 pub mod analyzer;
 pub mod backend;
+pub mod dsp;
 pub mod engine;
 pub mod headless;
 pub mod opus_decoder;
@@ -13,10 +14,17 @@ pub use analyzer::{
     band_frequency_bounds, frequency_to_band, precalculate_hann_window, AnalyzerWorker,
     SpectrumAnalyzer, ANALYZER_INTERVAL, FFT_SIZE, MAX_FREQ, MIN_FREQ, NUM_BANDS,
 };
-pub use backend::{AudioBackend, PlaybackControls, TrackInfo, FADE_DURATION};
+pub use backend::{
+    AudioBackend, DeviceProbe, DeviceSnapshot, OutputInfo, PlaybackControls, TrackInfo,
+    FADE_DURATION,
+};
+pub use dsp::{
+    compute_eq, parse_autoeq, validate_dsp, DspControls, DspLink, EqCoefficients, SpeedMode,
+    MAX_CROSSFADE_MS, MAX_EQ_BANDS, MAX_SPEED, MIN_SPEED,
+};
 pub use engine::{
-    AudioCommand, AudioEngine, EngineChannels, EngineEvent, TapStream, POSITION_INTERVAL,
-    TAP_CAPACITY,
+    trailing_silence_cut, AudioCommand, AudioEngine, EngineChannels, EngineEvent, TapStream,
+    DEVICE_POLL_INTERVAL, POSITION_INTERVAL, TAP_CAPACITY,
 };
 pub use headless::HeadlessBackend;
 pub use rodio_backend::{list_audio_devices, RodioBackend};

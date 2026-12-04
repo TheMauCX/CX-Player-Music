@@ -169,8 +169,25 @@ impl QueueManager {
     }
 
     /// Inicializa el gestor envolviendo un `QueueState` existente.
+    ///
+    /// Sanea los campos v3: un `QueueState` guardado sin `repeatN`/`lastInsertedIndex` (v2) se
+    /// restaura tal cual, y los valores fuera de rango se descartan en lugar de fallar.
     pub fn from_state(state: QueueState) -> Self {
-        Self { state }
+        let mut manager = Self { state };
+        manager.sanitize_v3_fields();
+        manager
+    }
+
+    /// Descarta `repeat_n` y `last_inserted_index` que no encajen con la cola actual.
+    fn sanitize_v3_fields(&mut self) {
+        let len = self.state.track_ids.len();
+        let has_current = self.state.current_index.is_some_and(|i| i < len);
+        if !has_current || self.state.repeat_n == Some(0) {
+            self.state.repeat_n = None;
+        }
+        if self.state.last_inserted_index.is_some_and(|i| i >= len) {
+            self.state.last_inserted_index = None;
+        }
     }
 
     /// Referencia inmutable al estado de la cola.
@@ -205,6 +222,8 @@ impl QueueManager {
         self.state.track_ids.clear();
         self.state.original_track_ids.clear();
         self.state.current_index = None;
+        self.state.repeat_n = None;
+        self.state.last_inserted_index = None;
     }
 
     /// Establece la cola a partir de una lista de identificadores y un índice inicial.
@@ -229,6 +248,10 @@ impl QueueManager {
         start_index: usize,
         rng: &mut SplitMix64,
     ) {
+        // Una cola nueva descarta la repetición y la cadena de inserciones de la anterior.
+        self.state.repeat_n = None;
+        self.state.last_inserted_index = None;
+
         if track_ids.is_empty() {
             self.state.track_ids.clear();
             self.state.original_track_ids.clear();
@@ -256,53 +279,81 @@ impl QueueManager {
         }
     }
 
-    /// Inserta pistas inmediatamente después de `current_index` (`Next`) o al final (`End`),
-    /// actualizando también `original_track_ids`.
+    /// Inserta pistas según `mode`, manteniendo también `original_track_ids`:
+    ///
+    /// - `End`: al final de la cola (no altera la cadena de inserciones).
+    /// - `Next`: justo después de la pista actual; empieza una cadena nueva.
+    /// - `AfterLastInserted`: justo después de la última pista insertada con `Next` /
+    ///   `AfterLastInserted` si sigue siendo válida (existe y no ha quedado por detrás de la
+    ///   pista actual) y, si no, justo después de la pista actual.
+    ///
+    /// `Next` y `AfterLastInserted` actualizan `last_inserted_index` a la última pista insertada.
     pub fn add(&mut self, track_ids: Vec<i64>, mode: QueueAddMode) {
         if track_ids.is_empty() {
             return;
         }
 
-        match mode {
-            QueueAddMode::End => {
-                self.state.track_ids.extend(track_ids.iter().copied());
-                self.state.original_track_ids.extend(track_ids);
-            }
-            QueueAddMode::Next => {
-                if let Some(curr) = self.state.current_index {
-                    let curr_id = self.state.track_ids.get(curr).copied();
+        if mode == QueueAddMode::End {
+            self.state.track_ids.extend(track_ids.iter().copied());
+            self.state.original_track_ids.extend(track_ids);
+            return;
+        }
 
-                    let insert_pos = (curr + 1).min(self.state.track_ids.len());
-                    for (offset, &id) in track_ids.iter().enumerate() {
-                        self.state.track_ids.insert(insert_pos + offset, id);
-                    }
+        let len = self.state.track_ids.len();
+        let count = track_ids.len();
+        let current = self.state.current_index.filter(|&c| c < len);
+        let chained = if mode == QueueAddMode::AfterLastInserted {
+            self.valid_last_inserted(current)
+        } else {
+            None
+        };
 
-                    if let Some(curr_track_id) = curr_id {
-                        if let Some(orig_pos) = self
-                            .state
-                            .original_track_ids
-                            .iter()
-                            .position(|&id| id == curr_track_id)
-                        {
-                            for (offset, &id) in track_ids.iter().enumerate() {
-                                self.state
-                                    .original_track_ids
-                                    .insert(orig_pos + 1 + offset, id);
-                            }
-                        } else {
-                            self.state.original_track_ids.extend(track_ids);
-                        }
-                    } else {
-                        self.state.original_track_ids.extend(track_ids);
-                    }
-                } else {
-                    for (offset, &id) in track_ids.iter().enumerate() {
-                        self.state.track_ids.insert(offset, id);
-                        self.state.original_track_ids.insert(offset, id);
-                    }
+        // Posición de inserción en el orden vivo y pista tras la que se inserta.
+        let insert_pos = match (chained, current) {
+            (Some(last), _) => last + 1,
+            (None, Some(curr)) => curr + 1,
+            (None, None) => 0,
+        };
+        let anchor_id = insert_pos
+            .checked_sub(1)
+            .and_then(|i| self.state.track_ids.get(i).copied());
+        let orig_in_sync = !self.state.shuffle
+            && self.state.original_track_ids.len() == self.state.track_ids.len();
+
+        for (offset, &id) in track_ids.iter().enumerate() {
+            self.state.track_ids.insert(insert_pos + offset, id);
+        }
+
+        // Sin shuffle `original_track_ids` es el mismo orden: se inserta por índice (robusto
+        // ante ids repetidos). Con shuffle se inserta tras la misma pista de anclaje en el orden
+        // original, de modo que al desbarajar las pistas siguen a su ancla.
+        let orig_pos = if orig_in_sync {
+            Some(insert_pos)
+        } else {
+            anchor_id
+                .and_then(|a| self.state.original_track_ids.iter().position(|&id| id == a))
+                .map(|p| p + 1)
+                .or(if anchor_id.is_none() { Some(0) } else { None })
+        };
+        match orig_pos {
+            Some(pos) => {
+                let pos = pos.min(self.state.original_track_ids.len());
+                for (offset, &id) in track_ids.iter().enumerate() {
+                    self.state.original_track_ids.insert(pos + offset, id);
                 }
             }
+            None => self.state.original_track_ids.extend(track_ids),
         }
+
+        self.state.last_inserted_index = Some(insert_pos + count - 1);
+    }
+
+    /// `last_inserted_index` si apunta a una pista que todavía está por sonar (o suena ahora).
+    fn valid_last_inserted(&self, current: Option<usize>) -> Option<usize> {
+        let last = self.state.last_inserted_index?;
+        let alive = last < self.state.track_ids.len();
+        let ahead = current.is_none_or(|c| last >= c);
+        (alive && ahead).then_some(last)
     }
 
     /// Elimina la pista en `index`, ajustando `current_index` si se borra antes, en o después de la actual.
@@ -322,6 +373,15 @@ impl QueueManager {
             self.state.original_track_ids.remove(pos);
         }
 
+        // La cadena de inserciones sigue apuntando a la misma pista; si se quita la propia
+        // última insertada, retrocede a la anterior (o se descarta si no queda ninguna).
+        self.state.last_inserted_index = match self.state.last_inserted_index {
+            Some(_) if self.state.track_ids.is_empty() => None,
+            Some(last) if index < last => Some(last - 1),
+            Some(last) if index == last => last.checked_sub(1),
+            other => other,
+        };
+
         if let Some(curr) = self.state.current_index {
             if self.state.track_ids.is_empty() {
                 self.state.current_index = None;
@@ -330,9 +390,13 @@ impl QueueManager {
             } else if index > curr {
                 self.state.current_index = Some(curr);
             } else {
-                // index == curr
+                // index == curr: la pista actual cambia, así que la repetición ya no aplica.
                 self.state.current_index = Some(curr.min(self.state.track_ids.len() - 1));
+                self.state.repeat_n = None;
             }
+        }
+        if self.state.current_index.is_none() {
+            self.state.repeat_n = None;
         }
 
         Some(removed)
@@ -359,17 +423,22 @@ impl QueueManager {
             self.state.original_track_ids.insert(to, orig_item);
         }
 
-        if let Some(curr) = self.state.current_index {
-            let new_curr = if curr == from {
+        let relocate = |idx: usize| {
+            if idx == from {
                 to
-            } else if from < curr && to >= curr {
-                curr - 1
-            } else if from > curr && to <= curr {
-                curr + 1
+            } else if from < idx && to >= idx {
+                idx - 1
+            } else if from > idx && to <= idx {
+                idx + 1
             } else {
-                curr
-            };
-            self.state.current_index = Some(new_curr);
+                idx
+            }
+        };
+        if let Some(curr) = self.state.current_index {
+            self.state.current_index = Some(relocate(curr));
+        }
+        if let Some(last) = self.state.last_inserted_index {
+            self.state.last_inserted_index = Some(relocate(last));
         }
 
         true
@@ -378,6 +447,17 @@ impl QueueManager {
     /// Modifica el modo de repetición (`Off`, `One`, `All`).
     pub fn set_repeat(&mut self, mode: RepeatMode) {
         self.state.repeat = mode;
+    }
+
+    /// Fija las repeticiones restantes de la pista actual (`None` o `0` las desactiva).
+    ///
+    /// Sin pista actual no hay nada que repetir y `repeat_n` queda en `None`.
+    pub fn set_repeat_n(&mut self, count: Option<u32>) {
+        let has_current = self
+            .state
+            .current_index
+            .is_some_and(|i| i < self.state.track_ids.len());
+        self.state.repeat_n = count.filter(|&n| n > 0 && has_current);
     }
 
     /// Activa o desactiva el modo aleatorio (`shuffle`).
@@ -399,6 +479,8 @@ impl QueueManager {
     /// Re-baraja la cola manteniendo la pista actual en el índice 0 con semilla fija (útil para tests).
     pub fn shuffle_with_seed(&mut self, seed: u64) {
         let mut rng = SplitMix64::new(seed);
+        // Barajar reordena la cola: la cadena de inserciones empieza de nuevo tras la actual.
+        self.state.last_inserted_index = None;
         if !self.state.shuffle {
             self.set_shuffle_with_rng(true, &mut rng);
         } else if !self.state.track_ids.is_empty() {
@@ -423,6 +505,9 @@ impl QueueManager {
         if enabled == self.state.shuffle {
             return;
         }
+        // Barajar o desbarajar reordena la cola: la cadena de inserciones empieza de nuevo
+        // tras la pista actual, así `lastInsertedIndex` nunca apunta a otra pista.
+        self.state.last_inserted_index = None;
 
         if enabled {
             self.state.shuffle = true;
@@ -481,6 +566,9 @@ impl QueueManager {
         if curr >= ids.len() {
             return None;
         }
+        if self.state.repeat_n.is_some_and(|n| n > 0) {
+            return Some(ids[curr]);
+        }
         match self.state.repeat {
             RepeatMode::One => Some(ids[curr]),
             RepeatMode::All => Some(ids[if curr + 1 < ids.len() { curr + 1 } else { 0 }]),
@@ -489,6 +577,8 @@ impl QueueManager {
     }
 
     /// Avanza automáticamente al finalizar la pista actual:
+    /// - `repeat_n > 0`: repite la actual y decrementa `repeat_n` (al llegar a 0 pasa a `None`),
+    ///   con independencia de `repeat` y también en la última pista de la cola.
     /// - `RepeatMode::One`: repite la actual.
     /// - `RepeatMode::All`: vuelve a `0` al terminar la última.
     /// - `RepeatMode::Off`: devuelve `None` al llegar al final de la cola.
@@ -502,9 +592,19 @@ impl QueueManager {
             Some(idx) if idx < self.state.track_ids.len() => idx,
             _ => {
                 self.state.current_index = None;
+                self.state.repeat_n = None;
                 return None;
             }
         };
+
+        if let Some(n) = self.state.repeat_n {
+            if n > 0 {
+                self.state.repeat_n = if n > 1 { Some(n - 1) } else { None };
+                self.state.current_index = Some(curr);
+                return Some(self.state.track_ids[curr]);
+            }
+            self.state.repeat_n = None;
+        }
 
         match self.state.repeat {
             RepeatMode::One => {
@@ -515,6 +615,8 @@ impl QueueManager {
                 let next_idx = if curr + 1 < self.state.track_ids.len() {
                     curr + 1
                 } else {
+                    // Al dar la vuelta la cadena de inserciones deja de ser "lo siguiente".
+                    self.state.last_inserted_index = None;
                     0
                 };
                 self.state.current_index = Some(next_idx);
@@ -535,7 +637,10 @@ impl QueueManager {
     /// Salto manual a la siguiente pista:
     /// - Con `RepeatMode::All`: al llegar al final vuelve al inicio (`0`).
     /// - Con `RepeatMode::Off` o `RepeatMode::One`: se detiene al final (`None`).
+    ///
+    /// Saltar de pista cancela `repeat_n`: la repetición pertenecía a la pista que se abandona.
     pub fn next_manual(&mut self) -> Option<i64> {
+        self.state.repeat_n = None;
         if self.state.track_ids.is_empty() {
             self.state.current_index = None;
             return None;
@@ -556,6 +661,7 @@ impl QueueManager {
         } else {
             match self.state.repeat {
                 RepeatMode::All => {
+                    self.state.last_inserted_index = None;
                     self.state.current_index = Some(0);
                     Some(self.state.track_ids[0])
                 }
@@ -584,8 +690,10 @@ impl QueueManager {
         let current_track = self.state.track_ids[curr];
 
         if position_ms > 3000 {
+            // Reiniciar la misma pista conserva `repeat_n`.
             PrevAction::Restart(current_track)
         } else if curr > 0 {
+            self.state.repeat_n = None;
             let prev_idx = curr - 1;
             self.state.current_index = Some(prev_idx);
             PrevAction::Previous(self.state.track_ids[prev_idx])
@@ -593,6 +701,7 @@ impl QueueManager {
             // curr == 0
             match self.state.repeat {
                 RepeatMode::All if self.state.track_ids.len() > 1 => {
+                    self.state.repeat_n = None;
                     let last_idx = self.state.track_ids.len() - 1;
                     self.state.current_index = Some(last_idx);
                     PrevAction::Previous(self.state.track_ids[last_idx])
@@ -610,6 +719,7 @@ impl QueueManager {
     /// Restaura la cola de reproducción a partir de un snapshot de sesión.
     pub fn restore_snapshot(&mut self, snapshot: &SessionSnapshot) {
         self.state = snapshot.queue.clone();
+        self.sanitize_v3_fields();
     }
 }
 
@@ -939,5 +1049,256 @@ mod tests {
         SessionSnapshot::delete_from_db(&db).expect("delete snapshot");
         let after_delete = SessionSnapshot::load_from_db(&db).expect("load after delete");
         assert!(after_delete.is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // WP50: inserción encadenada, repetir N y compatibilidad con QueueState v2
+    // -----------------------------------------------------------------------
+
+    fn queue_of(ids: &[i64], start: usize) -> QueueManager {
+        let mut qm = QueueManager::new();
+        qm.set_queue(ids.to_vec(), start);
+        qm
+    }
+
+    #[test]
+    fn test_after_last_inserted_chains_in_order() {
+        let mut qm = queue_of(&[1, 2, 3], 0);
+        qm.add(vec![10, 11], QueueAddMode::Next);
+        assert_eq!(qm.state.track_ids, vec![1, 10, 11, 2, 3]);
+        assert_eq!(qm.state.last_inserted_index, Some(2));
+
+        qm.add(vec![20], QueueAddMode::AfterLastInserted);
+        qm.add(vec![30, 31], QueueAddMode::AfterLastInserted);
+        assert_eq!(qm.state.track_ids, vec![1, 10, 11, 20, 30, 31, 2, 3]);
+        assert_eq!(qm.state.last_inserted_index, Some(5));
+        assert_eq!(qm.state.original_track_ids, qm.state.track_ids);
+
+        // `End` no altera la cadena.
+        qm.add(vec![99], QueueAddMode::End);
+        assert_eq!(qm.state.last_inserted_index, Some(5));
+        // `Next` empieza una cadena nueva justo tras la actual.
+        qm.add(vec![40], QueueAddMode::Next);
+        assert_eq!(qm.state.track_ids[..3], [1, 40, 10]);
+        assert_eq!(qm.state.last_inserted_index, Some(1));
+    }
+
+    #[test]
+    fn test_after_last_inserted_without_chain_uses_current() {
+        let mut qm = queue_of(&[1, 2, 3], 1);
+        qm.add(vec![10], QueueAddMode::AfterLastInserted);
+        assert_eq!(qm.state.track_ids, vec![1, 2, 10, 3]);
+        assert_eq!(qm.state.last_inserted_index, Some(2));
+    }
+
+    #[test]
+    fn test_after_last_inserted_invalid_after_playing_past_it() {
+        let mut qm = queue_of(&[1, 2, 3], 0);
+        qm.add(vec![10], QueueAddMode::Next); // [1,10,2,3], last = 1
+        assert_eq!(qm.next_manual(), Some(10));
+        // La última insertada está sonando: la cadena sigue válida y se inserta tras ella.
+        qm.add(vec![20], QueueAddMode::AfterLastInserted);
+        assert_eq!(qm.state.track_ids, vec![1, 10, 20, 2, 3]);
+        // Se pasa de largo: ya no es válida y se inserta tras la actual.
+        assert_eq!(qm.next_manual(), Some(20));
+        assert_eq!(qm.next_manual(), Some(2));
+        qm.add(vec![30], QueueAddMode::AfterLastInserted);
+        assert_eq!(qm.state.track_ids, vec![1, 10, 20, 2, 30, 3]);
+        assert_eq!(qm.state.last_inserted_index, Some(4));
+    }
+
+    #[test]
+    fn test_after_last_inserted_stays_valid_on_move_and_remove() {
+        let mut qm = queue_of(&[1, 2, 3, 4], 0);
+        qm.add(vec![10, 11], QueueAddMode::Next); // [1,10,11,2,3,4], last = 2 (id 11)
+        let last_id =
+            |qm: &QueueManager| qm.state.last_inserted_index.map(|i| qm.state.track_ids[i]);
+        assert_eq!(last_id(&qm), Some(11));
+
+        // Mover una pista de delante/detrás sigue apuntando a la misma pista.
+        assert!(qm.move_item(5, 1)); // 4 pasa delante
+        assert_eq!(last_id(&qm), Some(11));
+        assert!(qm.move_item(0, 5)); // la actual (1) se va al final
+        assert_eq!(last_id(&qm), Some(11));
+        // Mover la propia pista.
+        let own = qm.state.last_inserted_index.unwrap();
+        assert!(qm.move_item(own, 4));
+        assert_eq!(last_id(&qm), Some(11));
+
+        // Quitar una pista anterior desplaza el índice.
+        let idx_other = qm.state.track_ids.iter().position(|&id| id == 3).unwrap();
+        qm.remove(idx_other);
+        assert_eq!(last_id(&qm), Some(11));
+
+        // Quitar la propia última insertada retrocede a la anterior.
+        let idx_last = qm.state.last_inserted_index.unwrap();
+        qm.remove(idx_last);
+        assert_eq!(qm.state.last_inserted_index, idx_last.checked_sub(1));
+        if let Some(i) = qm.state.last_inserted_index {
+            assert!(i < qm.state.track_ids.len());
+        }
+    }
+
+    #[test]
+    fn test_remove_all_clears_chain_and_repeat() {
+        let mut qm = queue_of(&[1], 0);
+        qm.add(vec![2], QueueAddMode::Next);
+        qm.set_repeat_n(Some(2));
+        qm.remove(1);
+        // Retrocede a la anterior (la actual): la cadena sigue anclada a ella.
+        assert_eq!(qm.state.last_inserted_index, Some(0));
+        qm.remove(0);
+        assert_eq!(qm.state.last_inserted_index, None);
+        assert_eq!(qm.state.current_index, None);
+        assert_eq!(qm.state.repeat_n, None);
+    }
+
+    #[test]
+    fn test_chained_insertion_with_shuffle() {
+        let mut qm = queue_of(&[1, 2, 3, 4, 5], 0);
+        qm.set_shuffle_with_seed(true, 7);
+        let current = qm.current_track_id().unwrap();
+        assert_eq!(qm.state.current_index, Some(0));
+        assert_eq!(qm.state.last_inserted_index, None);
+
+        qm.add(vec![100, 101], QueueAddMode::Next);
+        qm.add(vec![102], QueueAddMode::AfterLastInserted);
+        assert_eq!(qm.state.track_ids[..4], [current, 100, 101, 102]);
+        assert_eq!(qm.state.last_inserted_index, Some(3));
+        assert_eq!(qm.state.track_ids.len(), 8);
+
+        // Con shuffle activo, `original_track_ids` conserva el orden de inserción relativo.
+        let orig = &qm.state.original_track_ids;
+        let p = orig.iter().position(|&id| id == current).unwrap();
+        assert_eq!(orig[p + 1..p + 4], [100, 101, 102]);
+
+        // Barajar de nuevo o desbarajar reinicia la cadena sin dejar índices colgando.
+        qm.shuffle_with_seed(3);
+        assert_eq!(qm.state.last_inserted_index, None);
+        qm.add(vec![103], QueueAddMode::AfterLastInserted);
+        assert_eq!(qm.state.track_ids[1], 103);
+        qm.set_shuffle(false);
+        assert_eq!(qm.state.last_inserted_index, None);
+        assert_eq!(qm.state.track_ids, qm.state.original_track_ids);
+        assert_eq!(qm.current_track_id(), Some(current));
+        qm.add(vec![104], QueueAddMode::AfterLastInserted);
+        let ci = qm.state.current_index.unwrap();
+        assert_eq!(qm.state.track_ids[ci + 1], 104);
+    }
+
+    #[test]
+    fn test_set_queue_resets_chain_and_repeat() {
+        let mut qm = queue_of(&[1, 2], 0);
+        qm.add(vec![9], QueueAddMode::Next);
+        qm.set_repeat_n(Some(3));
+        qm.set_queue(vec![5, 6], 0);
+        assert_eq!(qm.state.last_inserted_index, None);
+        assert_eq!(qm.state.repeat_n, None);
+    }
+
+    #[test]
+    fn test_repeat_n_repeats_then_advances() {
+        let mut qm = queue_of(&[1, 2, 3], 0);
+        qm.set_repeat_n(Some(2));
+        assert_eq!(qm.peek_next_on_ended(), Some(1));
+
+        assert_eq!(qm.advance_on_ended(), Some(1));
+        assert_eq!(qm.state.repeat_n, Some(1));
+        assert_eq!(qm.state.current_index, Some(0));
+        assert_eq!(qm.peek_next_on_ended(), Some(1));
+
+        assert_eq!(qm.advance_on_ended(), Some(1));
+        assert_eq!(qm.state.repeat_n, None);
+        assert_eq!(qm.peek_next_on_ended(), Some(2));
+
+        assert_eq!(qm.advance_on_ended(), Some(2));
+        assert_eq!(qm.state.current_index, Some(1));
+    }
+
+    #[test]
+    fn test_repeat_n_on_last_track_with_repeat_off() {
+        let mut qm = queue_of(&[1, 2], 1);
+        qm.set_repeat_n(Some(1));
+        assert_eq!(qm.advance_on_ended(), Some(2));
+        assert_eq!(qm.state.repeat_n, None);
+        assert_eq!(qm.advance_on_ended(), None);
+    }
+
+    #[test]
+    fn test_repeat_n_cancelled_by_manual_skip_but_not_by_restart() {
+        let mut qm = queue_of(&[1, 2, 3], 1);
+        qm.set_repeat_n(Some(3));
+        assert_eq!(qm.prev_manual(10_000), PrevAction::Restart(2));
+        assert_eq!(qm.state.repeat_n, Some(3));
+        assert_eq!(qm.next_manual(), Some(3));
+        assert_eq!(qm.state.repeat_n, None);
+
+        qm.set_repeat_n(Some(2));
+        assert_eq!(qm.prev_manual(0), PrevAction::Previous(2));
+        assert_eq!(qm.state.repeat_n, None);
+    }
+
+    #[test]
+    fn test_set_repeat_n_requires_current_and_positive() {
+        let mut qm = QueueManager::new();
+        qm.set_repeat_n(Some(3));
+        assert_eq!(qm.state.repeat_n, None);
+
+        let mut qm = queue_of(&[1, 2], 0);
+        qm.set_repeat_n(Some(0));
+        assert_eq!(qm.state.repeat_n, None);
+        qm.set_repeat_n(Some(5));
+        assert_eq!(qm.state.repeat_n, Some(5));
+        qm.set_repeat_n(None);
+        assert_eq!(qm.state.repeat_n, None);
+    }
+
+    #[test]
+    fn test_repeat_n_dropped_when_current_removed() {
+        let mut qm = queue_of(&[1, 2, 3], 1);
+        qm.set_repeat_n(Some(2));
+        qm.remove(0);
+        assert_eq!(qm.state.repeat_n, Some(2));
+        qm.remove(0);
+        assert_eq!(qm.state.repeat_n, None);
+    }
+
+    #[test]
+    fn test_queue_state_v2_json_restores_without_errors() {
+        // Sesión guardada antes de v3: sin `repeatN` ni `lastInsertedIndex`.
+        let json = r#"{"queue":{"trackIds":[1,2,3],"originalTrackIds":[1,2,3],"currentIndex":1,
+            "repeat":"all","shuffle":false},"positionMs":4200,"volume":0.5}"#;
+        let snapshot: SessionSnapshot = serde_json::from_str(json).expect("v2 debe deserializar");
+        assert_eq!(snapshot.queue.repeat_n, None);
+        assert_eq!(snapshot.queue.last_inserted_index, None);
+
+        let mut qm = QueueManager::new();
+        qm.restore_snapshot(&snapshot);
+        assert_eq!(qm.current_track_id(), Some(2));
+        qm.add(vec![9], QueueAddMode::AfterLastInserted);
+        assert_eq!(qm.state.track_ids, vec![1, 2, 9, 3]);
+        assert_eq!(qm.advance_on_ended(), Some(9));
+    }
+
+    #[test]
+    fn test_restore_sanitizes_out_of_range_v3_fields() {
+        let state = QueueState {
+            track_ids: vec![1, 2],
+            original_track_ids: vec![1, 2],
+            current_index: Some(0),
+            repeat: RepeatMode::Off,
+            shuffle: false,
+            repeat_n: Some(4),
+            last_inserted_index: Some(9),
+        };
+        let qm = QueueManager::from_state(state);
+        assert_eq!(qm.state.last_inserted_index, None);
+        assert_eq!(qm.state.repeat_n, Some(4));
+
+        let empty = QueueManager::from_state(QueueState {
+            repeat_n: Some(2),
+            ..QueueState::default()
+        });
+        assert_eq!(empty.state.repeat_n, None);
     }
 }

@@ -6,8 +6,9 @@ use tauri::Emitter;
 
 use crate::error::{AppError, AppResult};
 use crate::state::{
-    LibraryScanEvent, PackProgressEvent, PlayerErrorEvent, PlayerPositionEvent, PlayerStateEvent,
-    QueueState, UpdateProgressEvent,
+    AudioPathInfo, LibraryScanEvent, LibraryWatchEvent, LoudnessProgressEvent, PackProgressEvent,
+    PlayerErrorEvent, PlayerPositionEvent, PlayerStateEvent, QueueState, ScrobbleStatus,
+    SubsonicServerStatus, UpdateProgressEvent,
 };
 
 pub use crate::state::{CatalogSyncPhase, CatalogSyncProgressEvent};
@@ -27,6 +28,16 @@ pub const EVENT_UPDATE_PROGRESS: &str = "app://update-progress";
 /// Progreso de sincronización del catálogo remoto.
 pub const EVENT_CATALOG_SYNC: &str = "catalog://sync";
 pub const EVENT_VIZ_BANDS: &str = "viz://bands";
+/// v3: cambios aplicados por la vigilancia de carpetas.
+pub const EVENT_LIBRARY_WATCH: &str = "library://watch";
+/// v3: progreso del análisis de sonoridad EBU R128.
+pub const EVENT_LOUDNESS_PROGRESS: &str = "loudness://progress";
+/// v3: ruta de audio (cambio de pista, dispositivo, EQ o DSP).
+pub const EVENT_AUDIO_PATH: &str = "player://audio-path";
+/// v3: estado del scrobbling (emisor reservado para WP48).
+pub const EVENT_SCROBBLE_STATUS: &str = "scrobble://status";
+/// v3: estado del servidor Subsonic (emisor reservado para WP49).
+pub const EVENT_SUBSONIC_STATUS: &str = "subsonic://status";
 
 /// Emite el evento `player://state` al cambiar estado, pista o volumen.
 pub fn emit_player_state<R: tauri::Runtime>(
@@ -70,6 +81,51 @@ pub fn emit_library_scan<R: tauri::Runtime>(
     payload: &LibraryScanEvent,
 ) -> AppResult<()> {
     app.emit(EVENT_LIBRARY_SCAN, payload)
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Emite `library://watch` tras aplicar los cambios detectados en una raíz vigilada.
+pub fn emit_library_watch<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &LibraryWatchEvent,
+) -> AppResult<()> {
+    app.emit(EVENT_LIBRARY_WATCH, payload)
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Emite `loudness://progress` durante el análisis de sonoridad (máx. 4 Hz) y al terminar.
+pub fn emit_loudness_progress<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &LoudnessProgressEvent,
+) -> AppResult<()> {
+    app.emit(EVENT_LOUDNESS_PROGRESS, payload)
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Emite `player://audio-path` al cambiar de pista, de dispositivo o de parámetros DSP/EQ.
+pub fn emit_audio_path<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &AudioPathInfo,
+) -> AppResult<()> {
+    app.emit(EVENT_AUDIO_PATH, payload)
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Emite `scrobble://status` (todavía sin uso: lo conecta el WP48).
+pub fn emit_scrobble_status<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &ScrobbleStatus,
+) -> AppResult<()> {
+    app.emit(EVENT_SCROBBLE_STATUS, payload)
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Emite `subsonic://status` (todavía sin uso: lo conecta el WP49).
+pub fn emit_subsonic_status<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &SubsonicServerStatus,
+) -> AppResult<()> {
+    app.emit(EVENT_SUBSONIC_STATUS, payload)
         .map_err(|e| AppError::Internal(e.to_string()))
 }
 

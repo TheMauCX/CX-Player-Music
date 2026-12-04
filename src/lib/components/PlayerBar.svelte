@@ -10,6 +10,9 @@
   import WaveformSeekbar from './WaveformSeekbar.svelte';
   import Icon from './Icon.svelte';
   import StarIndicator from './StarIndicator.svelte';
+  import EqPanel from './EqPanel.svelte';
+  import AudioPathPanel from './AudioPathPanel.svelte';
+  import BookmarksPopover from './BookmarksPopover.svelte';
 
   interface Props {
     track: TrackRow | null;
@@ -68,6 +71,56 @@
   let previousVolume = $state(80);
   let isSleepMenuOpen = $state(false);
 
+  // WP46: acceso rápido al EQ, indicador de velocidad y ruta de audio
+  let isEqOpen = $state(false);
+  let isAudioPathOpen = $state(false);
+  let eqQuickWrap = $state<HTMLElement | null>(null);
+  const eqActive = $derived(playerStore.eq.enabled);
+  const playbackSpeed = $derived(playerStore.dsp.speed);
+  const speedActive = $derived(Math.abs(playbackSpeed - 1) > 0.001);
+  const speedText = $derived(`${Number(playbackSpeed.toFixed(2))}×`);
+
+  function toggleEqPopover() {
+    isEqOpen = !isEqOpen;
+    if (isEqOpen) {
+      isAudioPathOpen = false;
+      isSleepMenuOpen = false;
+    }
+  }
+
+  function toggleAudioPathPopover() {
+    isAudioPathOpen = !isAudioPathOpen;
+    if (isAudioPathOpen) {
+      isEqOpen = false;
+      isSleepMenuOpen = false;
+    }
+  }
+
+  // WP50: marcadores
+  let isBookmarksOpen = $state(false);
+
+  function toggleBookmarksPopover() {
+    isBookmarksOpen = !isBookmarksOpen;
+    if (isBookmarksOpen) {
+      isEqOpen = false;
+      isAudioPathOpen = false;
+      isSleepMenuOpen = false;
+    }
+  }
+
+  function resetPlaybackSpeed() {
+    void playerStore.setDsp({ speed: 1 });
+  }
+
+  function handleWindowKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && isEqOpen) isEqOpen = false;
+  }
+
+  function handleWindowPointerDown(e: PointerEvent) {
+    if (!isEqOpen || !eqQuickWrap) return;
+    if (e.target instanceof Node && !eqQuickWrap.contains(e.target)) isEqOpen = false;
+  }
+
   function toggleMute() {
     if (volume > 0) {
       previousVolume = volume;
@@ -112,6 +165,8 @@
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   }
 </script>
+
+<svelte:window onkeydown={handleWindowKeyDown} onpointerdown={handleWindowPointerDown} />
 
 <footer class="playerbar-shell" aria-label="Reproductor de audio">
   <!-- Izquierda: Portada raised + Info del track + Favorito -->
@@ -265,6 +320,78 @@
             {/each}
           </div>
         {/if}
+      </div>
+
+      <!-- WP46: EQ (acceso rápido), velocidad y ruta de audio -->
+      <div class="audio-quick-controls">
+        <div class="audio-quick-wrap" bind:this={eqQuickWrap}>
+          <button
+            type="button"
+            class="sleep-toggle-btn quick-audio-btn"
+            class:is-active={eqActive}
+            onclick={toggleEqPopover}
+            aria-expanded={isEqOpen}
+            aria-label={eqActive ? 'Ecualizador activado' : 'Ecualizador desactivado'}
+            title={eqActive ? 'Ecualizador activado' : 'Ecualizador desactivado'}
+          >
+            <Icon name="sliders" size={14} />
+            <span class="quick-audio-label">EQ{eqActive ? ' ON' : ''}</span>
+          </button>
+          {#if isEqOpen}
+            <div class="eq-quick-popover" role="dialog" aria-label="Ecualizador">
+              <EqPanel compact />
+            </div>
+          {/if}
+        </div>
+
+        {#if speedActive}
+          <button
+            type="button"
+            class="sleep-toggle-btn quick-audio-btn is-active speed-pill"
+            onclick={resetPlaybackSpeed}
+            title="Velocidad {speedText}: clic para volver a 1×"
+            aria-label="Velocidad de reproducción {speedText}. Clic para restablecer a 1×"
+          >
+            <span class="speed-text">{speedText}</span>
+          </button>
+        {/if}
+
+        <div class="audio-quick-wrap">
+          <button
+            type="button"
+            class="sleep-toggle-btn quick-audio-btn"
+            class:is-active={isAudioPathOpen}
+            onclick={toggleAudioPathPopover}
+            aria-expanded={isAudioPathOpen}
+            title="Ruta de audio"
+            aria-label="Ruta de audio"
+          >
+            <Icon name="disc" size={14} />
+          </button>
+          <AudioPathPanel open={isAudioPathOpen} onClose={() => (isAudioPathOpen = false)} />
+        </div>
+
+        <!-- WP50: marcadores de la pista actual -->
+        <div class="audio-quick-wrap">
+          <button
+            type="button"
+            class="sleep-toggle-btn quick-audio-btn"
+            class:is-active={isBookmarksOpen}
+            onclick={toggleBookmarksPopover}
+            aria-expanded={isBookmarksOpen}
+            title="Marcadores"
+            aria-label="Marcadores de la pista"
+          >
+            <Icon name="tag" size={14} />
+          </button>
+          <BookmarksPopover
+            open={isBookmarksOpen}
+            {track}
+            {positionMs}
+            onSeek={(targetMs) => onSeek?.(targetMs)}
+            onClose={() => (isBookmarksOpen = false)}
+          />
+        </div>
       </div>
     </div>
 
@@ -674,6 +801,56 @@
     font-family: var(--font-mono);
     font-size: 10px;
     font-weight: var(--fw-bold);
+  }
+
+  /* WP46: controles rápidos de audio (EQ, velocidad, ruta) */
+  .audio-quick-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .audio-quick-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .quick-audio-label,
+  .speed-text {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: var(--fw-bold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .eq-quick-popover {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    right: 0;
+    width: 300px;
+    max-width: calc(100vw - 32px);
+    box-sizing: border-box;
+    padding: var(--space-3);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised);
+    border-radius: var(--radius-control);
+    z-index: 60;
+  }
+
+  :global([data-contrast='high']) .eq-quick-popover {
+    border: 1px solid var(--border-contrast);
+  }
+
+  :global([data-style='retro-jp']) .eq-quick-popover {
+    background-color: var(--surface-elevated);
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='bw']) .eq-quick-popover {
+    border-radius: 0;
+    border: var(--control-border);
+    border-color: var(--border-contrast);
   }
 
   .sleep-dropdown-menu {

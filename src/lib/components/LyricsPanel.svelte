@@ -1,92 +1,99 @@
 <script lang="ts">
+  import {
+    activeLineIndex as findActiveLine,
+    activeWordIndex,
+    parseExtendedLrc,
+    plainTextFromLrc,
+    wordProgress,
+  } from '../ipc';
   import type { LyricsData } from '../ipc/types';
+  import { visualStore } from '../stores';
   import NeuButton from './NeuButton.svelte';
   import Icon from './Icon.svelte';
+  import LyricsSyncEditor from './LyricsSyncEditor.svelte';
 
   interface Props {
     trackId: number | null;
     lyrics: LyricsData | null;
     positionMs: number;
+    /** Estado de reproducción: el editor de sincronización estima la posición entre eventos. */
+    isPlaying?: boolean;
     onSeek?: (targetMs: number) => void;
     onSaveLyrics?: (syncedLrc: string | null, plainText: string | null) => Promise<void> | void;
   }
 
-  interface LrcLine {
-    id: number;
-    timeMs: number;
-    text: string;
-  }
-
-  let { trackId, lyrics, positionMs, onSeek, onSaveLyrics }: Props = $props();
+  let { trackId, lyrics, positionMs, isPlaying = false, onSeek, onSaveLyrics }: Props = $props();
 
   let isEditing = $state(false);
+  let isSyncing = $state(false);
   let editLrcText = $state('');
   let editPlainText = $state('');
   let isSaving = $state(false);
   let editModeTab = $state<'synced' | 'plain'>('synced');
+  let reducedMotion = $state(false);
 
   let scrollContainerEl = $state<HTMLDivElement | null>(null);
 
-  // Parsea el contenido .lrc en una lista estructurada y ordenada
-  const parsedLrc = $derived.by<LrcLine[]>(() => {
-    const raw = lyrics?.syncedLrc;
-    if (!raw) return [];
+  // Parsea LRC / LRC extendido (marcas por palabra) en una lista ordenada
+  const parsedLrc = $derived(parseExtendedLrc(lyrics?.syncedLrc));
 
-    const lines: LrcLine[] = [];
-    const rawLines = raw.split(/\r?\n/);
-    const lrcRegex = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+  // Línea activa en el instante de reproducción
+  const activeLineIndex = $derived(findActiveLine(parsedLrc, positionMs));
 
-    let lineCounter = 0;
-    for (const rawLine of rawLines) {
-      const trimmed = rawLine.trim();
-      if (!trimmed) continue;
+  // Palabra activa y su progreso (solo si la línea activa trae marcas por palabra)
+  const activeLine = $derived(activeLineIndex >= 0 ? parsedLrc[activeLineIndex] : null);
+  const activeWord = $derived(
+    activeLine && activeLine.words.length > 0 ? activeWordIndex(activeLine, positionMs) : -1,
+  );
+  const activeWordPct = $derived(
+    activeLine && activeWord >= 0
+      ? Math.round(
+          wordProgress(
+            activeLine,
+            activeWord,
+            positionMs,
+            parsedLrc[activeLineIndex + 1]?.timeMs ?? null,
+          ) * 100,
+        )
+      : 0,
+  );
 
-      // Un mismo verso puede tener múltiples timestamps: [00:12.00][00:24.00] Letra
-      const matches = Array.from(trimmed.matchAll(lrcRegex));
-      if (matches.length > 0) {
-        const text = trimmed.replace(lrcRegex, '').trim();
-        for (const match of matches) {
-          const minutes = parseInt(match[1], 10);
-          const seconds = parseInt(match[2], 10);
-          const fracStr = match[3] ?? '0';
-          let millis = 0;
-          if (fracStr.length === 1) millis = parseInt(fracStr, 10) * 100;
-          else if (fracStr.length === 2) millis = parseInt(fracStr, 10) * 10;
-          else millis = parseInt(fracStr.slice(0, 3), 10);
+  const hasAnyLyrics = $derived(
+    parsedLrc.length > 0 || Boolean(lyrics?.plainText && lyrics.plainText.trim().length > 0),
+  );
+  const isFetching = $derived(visualStore.lyricsFetchState === 'loading');
+  const notice = $derived(
+    visualStore.lyricsMessageTrackId !== null && visualStore.lyricsMessageTrackId === trackId
+      ? visualStore.lyricsMessage
+      : null,
+  );
 
-          const timeMs = minutes * 60000 + seconds * 1000 + millis;
-          lines.push({
-            id: ++lineCounter,
-            timeMs,
-            text,
-          });
-        }
-      }
-    }
-
-    return lines.sort((a, b) => a.timeMs - b.timeMs);
-  });
-
-  // Determina cuál es la línea activa en el instante de reproducción
-  const activeLineIndex = $derived.by(() => {
-    if (parsedLrc.length === 0) return -1;
-    let foundIndex = -1;
-    for (let i = 0; i < parsedLrc.length; i++) {
-      if (parsedLrc[i].timeMs <= positionMs) {
-        foundIndex = i;
-      } else {
-        break;
-      }
-    }
-    return foundIndex;
-  });
-
-  // Auto-scroll suave centrado al verso activo
+  // Movimiento reducido: sin relleno progresivo ni desplazamiento suave
   $effect(() => {
-    if (!isEditing && scrollContainerEl && activeLineIndex >= 0) {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => {
+      reducedMotion = query.matches || document.documentElement.hasAttribute('data-reduced-motion');
+    };
+    update();
+    query.addEventListener('change', update);
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-reduced-motion'],
+    });
+    return () => {
+      query.removeEventListener('change', update);
+      observer.disconnect();
+    };
+  });
+
+  // Auto-scroll centrado al verso activo
+  $effect(() => {
+    if (!isEditing && !isSyncing && scrollContainerEl && activeLineIndex >= 0) {
       const activeEl = scrollContainerEl.querySelector<HTMLElement>('[data-active="true"]');
       activeEl?.scrollIntoView({
-        behavior: 'smooth',
+        behavior: reducedMotion ? 'auto' : 'smooth',
         block: 'center',
       });
     }
@@ -97,6 +104,13 @@
     void trackId;
     editLrcText = lyrics?.syncedLrc ?? '';
     editPlainText = lyrics?.plainText ?? '';
+  });
+
+  // Al cambiar de pista se cierran los editores
+  $effect(() => {
+    void trackId;
+    isEditing = false;
+    isSyncing = false;
   });
 
   function startEditing() {
@@ -118,12 +132,7 @@
 
       // Si sólo se editó LRC, derivamos un texto plano limpio para consistencia
       if (finalLrc && !finalPlain) {
-        finalPlain = finalLrc
-          .replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '')
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean)
-          .join('\n');
+        finalPlain = plainTextFromLrc(finalLrc);
       }
 
       await onSaveLyrics?.(finalLrc, finalPlain);
@@ -133,12 +142,29 @@
     }
   }
 
+  async function handleSyncSave(syncedLrc: string, plainText: string | null) {
+    await onSaveLyrics?.(syncedLrc, plainText);
+    isSyncing = false;
+  }
+
+  async function fetchOnline() {
+    if (trackId !== null) await visualStore.fetchLyricsOnline(trackId);
+  }
+
+  async function importFile() {
+    if (trackId !== null) await visualStore.importLyrics(trackId);
+  }
+
   function handleLineClick(timeMs: number) {
     onSeek?.(timeMs);
   }
 </script>
 
-<div class="lyrics-panel-shell" aria-label="Panel de letras">
+<div
+  class="lyrics-panel-shell"
+  class:is-reduced-motion={reducedMotion}
+  aria-label="Panel de letras"
+>
   <div class="lyrics-header">
     <div class="lyrics-title-row">
       <Icon name="music" size={16} />
@@ -149,7 +175,28 @@
     </div>
 
     <div class="lyrics-actions">
-      {#if !isEditing}
+      {#if !isEditing && !isSyncing}
+        <NeuButton
+          variant="default"
+          size="sm"
+          onclick={importFile}
+          disabled={trackId === null}
+          ariaLabel="Importar letras desde un archivo .lrc, .ttml o .srt"
+        >
+          <Icon name="folder" size={13} />
+          <span>Importar</span>
+        </NeuButton>
+        {#if hasAnyLyrics}
+          <NeuButton
+            variant="default"
+            size="sm"
+            onclick={() => (isSyncing = true)}
+            ariaLabel="Abrir el editor de sincronización de letras"
+          >
+            <Icon name="sliders" size={13} />
+            <span>Sincronizar</span>
+          </NeuButton>
+        {/if}
         <NeuButton
           variant="default"
           size="sm"
@@ -163,7 +210,20 @@
     </div>
   </div>
 
-  {#if isEditing}
+  {#if notice}
+    <p class="lyrics-notice" role="status">{notice}</p>
+  {/if}
+
+  {#if isSyncing}
+    <LyricsSyncEditor
+      {lyrics}
+      {positionMs}
+      {isPlaying}
+      {onSeek}
+      onSave={handleSyncSave}
+      onCancel={() => (isSyncing = false)}
+    />
+  {:else if isEditing}
     <!-- Formulario de edición manual de letras -->
     <div class="lyrics-editor-frame">
       <div class="editor-tabs">
@@ -188,7 +248,8 @@
       {#if editModeTab === 'synced'}
         <div class="textarea-field">
           <label for="lrc-textarea" class="field-label">
-            Formato: <code>[mm:ss.xx] verso de la canción</code>
+            Formato: <code>[mm:ss.xx] verso</code> o por palabra
+            <code>[mm:ss.xx]&lt;mm:ss.xx&gt;palabra &lt;mm:ss.xx&gt;otra</code>
           </label>
           <textarea
             id="lrc-textarea"
@@ -249,7 +310,23 @@
               onclick={() => handleLineClick(line.timeMs)}
               title="Saltar a este verso"
             >
-              <span class="lyric-text">{line.text || '♪'}</span>
+              {#if isActive && line.words.length > 0}
+                <!-- Karaoke: resaltado palabra a palabra -->
+                <span class="lyric-text lyric-words">
+                  {#each line.words as word, wi (wi)}
+                    <span
+                      class="lyric-word"
+                      class:is-sung={wi < activeWord}
+                      class:is-current={wi === activeWord}
+                      style={wi === activeWord && !reducedMotion
+                        ? `--word-progress: ${activeWordPct}%`
+                        : undefined}>{word.text}</span
+                    >
+                  {/each}
+                </span>
+              {:else}
+                <span class="lyric-text">{line.text || '♪'}</span>
+              {/if}
             </button>
           {/each}
         </div>
@@ -262,13 +339,29 @@
           <Icon name="music" size={32} />
           <p class="empty-lyrics-msg">No hay letras disponibles para esta pista.</p>
           <p class="empty-lyrics-sub">
-            Puedes agregar letras sincronizadas en formato <code>.lrc</code> o texto plano usando el botón
-            Editar.
+            Puedes agregar letras sincronizadas (<code>.lrc</code>, <code>.ttml</code>,
+            <code>.srt</code>) o texto plano, o buscarlas en LRCLIB.
           </p>
-          <NeuButton variant="accent" size="sm" onclick={startEditing}>
-            <Icon name="pencil" size={13} />
-            <span>Agregar letras ahora</span>
-          </NeuButton>
+          <div class="empty-lyrics-actions">
+            <NeuButton
+              variant="accent"
+              size="sm"
+              onclick={fetchOnline}
+              disabled={trackId === null || isFetching}
+              ariaLabel="Buscar letras en LRCLIB"
+            >
+              <Icon name="search" size={13} />
+              <span>{isFetching ? 'Buscando…' : 'Buscar en LRCLIB'}</span>
+            </NeuButton>
+            <NeuButton variant="default" size="sm" onclick={startEditing}>
+              <Icon name="pencil" size={13} />
+              <span>Agregar letras ahora</span>
+            </NeuButton>
+          </div>
+          <p class="empty-lyrics-privacy">
+            «Buscar en LRCLIB» consulta lrclib.net con el artista, el título, el álbum y la duración
+            de la pista.
+          </p>
         </div>
       {/if}
     </div>
@@ -323,7 +416,9 @@
 
   .lyrics-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: var(--space-2);
   }
 
@@ -371,12 +466,84 @@
   }
 
   .lyric-line-btn.is-active {
-    color: var(--brand-magenta-soft);
+    color: var(--dyn-accent);
     font-size: var(--fs-lg);
     font-weight: var(--fw-bold);
-    background-color: var(--brand-magenta-subtle);
+    background-color: var(--dyn-accent-soft);
     box-shadow: var(--neu-raised-sm);
     transform: scale(1.02);
+    /* Karaoke: color de palabra cantada y por cantar de la línea activa */
+    --word-sung: var(--dyn-accent);
+    --word-unsung: var(--text-secondary);
+  }
+
+  /* Karaoke: las palabras conservan sus espacios y cambian solo de color */
+  .lyric-word {
+    white-space: pre-wrap;
+    color: var(--word-unsung);
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+
+  .lyric-word.is-sung {
+    color: var(--word-sung);
+  }
+
+  /* Palabra en curso: relleno progresivo de izquierda a derecha (solo color) */
+  .lyric-word.is-current {
+    background-image: linear-gradient(
+      to right,
+      var(--word-sung) var(--word-progress, 100%),
+      var(--word-unsung) var(--word-progress, 100%)
+    );
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    transition: none;
+  }
+
+  /* Movimiento reducido: sin relleno progresivo; la palabra cambia de color al llegar */
+  .is-reduced-motion .lyric-word,
+  .is-reduced-motion .lyric-line-btn {
+    transition: none;
+  }
+
+  .is-reduced-motion .lyric-word.is-current {
+    background-image: none;
+    color: var(--word-sung);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lyric-word,
+    .lyric-line-btn {
+      transition: none;
+    }
+
+    .lyric-word.is-current {
+      background-image: none;
+      color: var(--word-sung);
+    }
+  }
+
+  .lyrics-notice {
+    margin: var(--space-2) 0 0;
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .empty-lyrics-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-2);
+  }
+
+  .empty-lyrics-privacy {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    max-width: 380px;
+    margin: 0;
+    line-height: 1.5;
   }
 
   .lyric-line-btn:focus-visible {
@@ -555,6 +722,8 @@
   }
 
   :global([data-style='retro-jp']) .lyric-line-btn.is-active {
+    --word-sung: var(--text-on-contrast);
+    --word-unsung: color-mix(in srgb, var(--text-on-contrast) 55%, var(--surface-contrast));
     background-color: var(--surface-contrast);
     color: var(--text-on-contrast);
     border-color: var(--brand-magenta);
@@ -643,6 +812,8 @@
   }
 
   :global([data-style='bw']) .lyric-line-btn.is-active {
+    --word-sung: var(--text-on-contrast);
+    --word-unsung: color-mix(in srgb, var(--text-on-contrast) 55%, var(--surface-contrast));
     background-color: var(--surface-contrast);
     color: var(--text-on-contrast);
     border-color: var(--surface-contrast);

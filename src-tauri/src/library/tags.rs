@@ -46,6 +46,28 @@ pub struct AudioMetadata {
     pub replaygain_db: Option<f64>,
     pub embedded_picture: Option<Vec<u8>>,
     pub links: Vec<TrackLink>,
+    /// Etiquetas de ordenación (`TSOT`/`TITLESORT`, `TSOP`, `TSOA`, `TSO2`, `soaa`…).
+    pub title_sort: Option<String>,
+    pub artist_sort: Option<String>,
+    pub album_sort: Option<String>,
+    pub album_artist_sort: Option<String>,
+}
+
+/// Claves de lofty de las cuatro etiquetas de ordenación, en el orden
+/// título, artista, álbum, artista del álbum.
+const SORT_KEYS: [ItemKey; 4] = [
+    ItemKey::TrackTitleSortOrder,
+    ItemKey::TrackArtistSortOrder,
+    ItemKey::AlbumTitleSortOrder,
+    ItemKey::AlbumArtistSortOrder,
+];
+
+/// Lee una etiqueta de texto recortada y no vacía.
+fn trimmed_text(tag: &lofty::tag::Tag, key: &ItemKey) -> Option<String> {
+    tag.get_string(key)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 fn parse_replaygain_db(raw: &str) -> Option<f64> {
@@ -132,6 +154,10 @@ pub fn read_audio_metadata(path: &Path) -> AppResult<AudioMetadata> {
         replaygain_db: None,
         embedded_picture: None,
         links: Vec::new(),
+        title_sort: None,
+        artist_sort: None,
+        album_sort: None,
+        album_artist_sort: None,
     };
 
     if let Some(tag) = tagged_file
@@ -204,6 +230,29 @@ pub fn read_audio_metadata(path: &Path) -> AppResult<AudioMetadata> {
             }
         }
     }
+
+    // Etiquetas de ordenación: se toma la primera etiqueta del archivo que tenga cada una.
+    let mut sort_values: [Option<String>; 4] = [None, None, None, None];
+    let ordered_tags = tagged_file
+        .tag(lofty::tag::TagType::Id3v2)
+        .into_iter()
+        .chain(tagged_file.primary_tag())
+        .chain(tagged_file.tags());
+    for tag in ordered_tags {
+        for (slot, key) in sort_values.iter_mut().zip(SORT_KEYS.iter()) {
+            if slot.is_none() {
+                *slot = trimmed_text(tag, key);
+            }
+        }
+        if sort_values.iter().all(Option::is_some) {
+            break;
+        }
+    }
+    let [title_sort, artist_sort, album_sort, album_artist_sort] = sort_values;
+    metadata.title_sort = title_sort;
+    metadata.artist_sort = artist_sort;
+    metadata.album_sort = album_sort;
+    metadata.album_artist_sort = album_artist_sort;
 
     if metadata.replaygain_db.is_none() {
         for tag in tagged_file.tags() {
@@ -278,7 +327,7 @@ fn get_or_create_writable_tag(tagged_file: &mut lofty::file::TaggedFile) -> &mut
 
 /// Escribe metadatos y enlaces opcionales en el archivo físico utilizando `lofty`.
 ///
-/// Modifica título, artista, álbum, artista del álbum, año, género, número de pista y disco.
+/// Modifica título, artista, álbum, artista del álbum, año, género, número de pista, disco y etiquetas de ordenación.
 /// Los enlaces se almacenan en el campo `ItemKey::Unknown("LINKS")` que `lofty` traduce a `TXXX:LINKS`
 /// en ID3v2 o a comentario `LINKS` en Vorbis/FLAC/Opus.
 pub fn write_tags_to_file(
@@ -329,6 +378,24 @@ pub fn write_tags_to_file(
         match genre_opt {
             Some(g) if !g.trim().is_empty() => tag.set_genre(g.clone()),
             _ => tag.remove_genre(),
+        }
+    }
+
+    let sort_patches = [
+        (&patch.title_sort, &SORT_KEYS[0]),
+        (&patch.artist_sort, &SORT_KEYS[1]),
+        (&patch.album_sort, &SORT_KEYS[2]),
+        (&patch.album_artist_sort, &SORT_KEYS[3]),
+    ];
+    for (value, key) in sort_patches {
+        match value {
+            Some(Some(v)) if !v.trim().is_empty() => {
+                tag.insert_text(key.clone(), v.trim().to_string());
+            }
+            Some(_) => {
+                tag.remove_key(key);
+            }
+            None => {}
         }
     }
 

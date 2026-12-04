@@ -1,5 +1,6 @@
 /**
- * Tipos compartidos congelados de la frontera IPC (WP01 + Extensión Fase 2 WP16).
+ * Tipos compartidos congelados de la frontera IPC (WP01 + Fase 2 WP16 + Fase 7 v3 WP39).
+ * Los campos `// v3` son opcionales para mantener compatibilidad con datos v2.
  * Espejo exacto campo a campo de `docs/contracts/ipc.md` y `src-tauri/src/{error.rs, state.rs}`.
  */
 
@@ -11,7 +12,9 @@ export type ErrorCode =
   | 'INVALID_INPUT'
   | 'AUDIO_ERROR'
   | 'TAG_ERROR'
-  | 'INTERNAL_ERROR';
+  | 'INTERNAL_ERROR'
+  | 'NETWORK_ERROR' // v3
+  | 'AUTH_ERROR'; // v3
 
 export interface AppError {
   code: ErrorCode;
@@ -38,7 +41,13 @@ export type SortKey =
   /** Fecha de modificación del archivo. */
   | 'mtime'
   /** Fecha de creación del archivo. */
-  | 'ctime';
+  | 'ctime'
+  /** v3: valoración (NULL al final). */
+  | 'rating'
+  /** v3: última escucha (NULL al final). */
+  | 'lastPlayedAt'
+  /** v3: número de saltos. */
+  | 'skipCount';
 
 /** Campo de fecha sobre el que se filtra una consulta de pistas. */
 export type DateField = 'mtime' | 'ctime' | 'addedAt';
@@ -76,7 +85,21 @@ export interface TrackRow {
   /** Fecha de creación del archivo (segundos Unix); `null` si el sistema no la informa. */
   ctime: number | null;
   missing: boolean;
+  /** v3: valoración 1..5 (`null` = sin valorar). */
+  rating?: number | null;
 }
+
+/** v3: rol de un artista dentro de una pista. */
+export type ArtistRole = 'main' | 'feat' | 'album';
+
+/** v3: artista normalizado de una pista. */
+export interface TrackArtist {
+  name: string;
+  role: ArtistRole;
+}
+
+/** v3: origen del valor de ReplayGain. */
+export type ReplayGainSource = 'tag' | 'analyzed';
 
 export interface TrackDetail extends TrackRow {
   size: number;
@@ -91,6 +114,17 @@ export interface TrackDetail extends TrackRow {
   customTags?: string[];
   waveform?: number[] | null;
   resumePosMs?: number | null;
+  skipCount?: number; // v3
+  titleSort?: string | null; // v3
+  artistSort?: string | null; // v3
+  albumSort?: string | null; // v3
+  albumArtistSort?: string | null; // v3
+  replaygainSource?: ReplayGainSource | null; // v3
+  /** v3: sonoridad integrada EBU R128 (LUFS). */
+  loudnessLufs?: number | null;
+  eqPresetId?: number | null; // v3
+  artists?: TrackArtist[]; // v3
+  genres?: string[]; // v3
 }
 
 export interface TrackPatch {
@@ -105,6 +139,11 @@ export interface TrackPatch {
   notes?: string | null;
   customTags?: string[] | null;
   replaygainDb?: number | null;
+  rating?: number | null; // v3
+  titleSort?: string | null; // v3
+  artistSort?: string | null; // v3
+  albumSort?: string | null; // v3
+  albumArtistSort?: string | null; // v3
 }
 
 export interface TracksQueryParams {
@@ -125,6 +164,20 @@ export interface TracksQueryParams {
   dateFrom?: number;
   /** Límite superior exclusivo (segundos Unix). */
   dateTo?: number;
+  /** v3: género exacto (`track_genre.name`). */
+  genre?: string;
+  /** v3: año mínimo inclusivo. */
+  yearFrom?: number;
+  /** v3: año máximo inclusivo. */
+  yearTo?: number;
+  /** v3: valoración mínima 1..5. */
+  minRating?: number;
+  /** v3: solo pistas con archivo perdido. */
+  missingOnly?: boolean;
+  /** v3: búsqueda tolerante a erratas. */
+  fuzzy?: boolean;
+  /** v3: orden natural; por defecto `Settings.naturalSort`. */
+  naturalSort?: boolean;
 }
 
 export interface TracksQueryResult {
@@ -157,8 +210,34 @@ export interface FolderNode {
   trackCount: number;
 }
 
+/** v3: resumen de la vista Géneros. */
+export interface GenreSummary {
+  genre: string;
+  trackCount: number;
+  durationMs: number;
+  artworkPath: string | null;
+}
+
+/** v3: resumen de la vista Años/Décadas. */
+export interface YearSummary {
+  year: number | null;
+  decade: number | null;
+  trackCount: number;
+  durationMs: number;
+}
+
+/** v3: criterio de agrupación de duplicados. */
+export type DuplicateReason = 'metadata' | 'fileSize';
+
+/** v3: grupo de pistas duplicadas (>= 2 ids). */
+export interface DuplicateGroup {
+  reason: DuplicateReason;
+  trackIds: number[];
+}
+
 export type RepeatMode = 'off' | 'one' | 'all';
-export type QueueAddMode = 'next' | 'end';
+/** v3: `afterLastInserted` encadena tras lo último insertado con `next`/`afterLastInserted`. */
+export type QueueAddMode = 'next' | 'end' | 'afterLastInserted';
 export type PlayerStatus = 'playing' | 'paused' | 'stopped' | 'loading';
 
 export interface QueueState {
@@ -167,6 +246,10 @@ export interface QueueState {
   currentIndex: number | null;
   repeat: RepeatMode;
   shuffle: boolean;
+  /** v3: repeticiones restantes de la pista actual (`null` = desactivado). */
+  repeatN?: number | null;
+  /** v3: índice de la última pista insertada con `next`/`afterLastInserted`. */
+  lastInsertedIndex?: number | null;
 }
 
 export interface AbLoop {
@@ -189,9 +272,24 @@ export type SmartRuleField =
   | 'playCount'
   | 'favorite'
   | 'rootKind'
-  | 'customTags';
+  | 'customTags'
+  | 'rating' // v3
+  | 'lastPlayedAt' // v3
+  | 'addedAt' // v3
+  | 'durationMs' // v3
+  | 'codec' // v3
+  | 'skipCount'; // v3
 
-export type SmartRuleOp = 'contains' | 'equals' | 'gte' | 'lte';
+export type SmartRuleOp =
+  | 'contains'
+  | 'equals'
+  | 'gte'
+  | 'lte'
+  | 'notContains' // v3
+  | 'between' // v3: value = "min..max"
+  | 'inLastDays' // v3: value = días
+  | 'notInLastDays' // v3: incluye fechas NULL
+  | 'isEmpty'; // v3: NULL o vacío
 
 export interface SmartRule {
   field: SmartRuleField;
@@ -203,6 +301,9 @@ export interface SmartPlaylistRules {
   matchAll: boolean;
   rules: SmartRule[];
   limit?: number | null;
+  /** v3: orden aplicado antes de `limit`. */
+  sortBy?: SortKey | null;
+  sortDir?: SortDir | null; // v3
 }
 
 export interface Playlist {
@@ -255,7 +356,302 @@ export interface Settings {
   catalogUrl?: string | null;
   catalogAutoSync?: boolean;
   catalogDestDir?: string | null;
+  // --- v3 (Fase 7): biblioteca ---
+  libraryExcludedPaths?: string[];
+  minTrackDurationS?: number;
+  minTrackSizeKb?: number;
+  artistSeparators?: string[];
+  genreSeparators?: string[];
+  watchFolders?: boolean;
+  useFolderCovers?: boolean;
+  naturalSort?: boolean;
+  // --- v3: audio ---
+  eq?: EqState;
+  perTrackEq?: boolean;
+  dsp?: DspConfig;
+  pauseOnHeadphoneDisconnect?: boolean;
+  followDefaultDevice?: boolean;
+  // --- v3: historial ---
+  playCountThresholdPct?: number;
+  playCountMinSeconds?: number;
+  // --- v3: letras y visual ---
+  lyricsAutoFetch?: boolean;
+  coverAutoFetch?: boolean;
+  dynamicColors?: boolean;
+  showMoodbar?: boolean;
+  // --- v3: integraciones (tokens y contraseñas viven en keyring, nunca aquí) ---
+  globalShortcutsEnabled?: boolean;
+  globalShortcuts?: ShortcutBinding[];
+  discordRpc?: boolean;
+  scrobbleListenbrainz?: boolean;
+  scrobbleLastfm?: boolean;
+  subsonicServer?: SubsonicServerConfig;
 }
+
+// ---------------------------------------------------------------------------
+// v3 (Fase 7, WP39): audio, historial, marcadores e integraciones (ipc.md §2.10–§2.14)
+// ---------------------------------------------------------------------------
+
+export type EqBandKind = 'peaking' | 'lowShelf' | 'highShelf' | 'lowPass' | 'highPass';
+
+export interface EqBand {
+  kind: EqBandKind;
+  /** 20..20000 */
+  freqHz: number;
+  /** -24..24 (ignorado en lowPass/highPass) */
+  gainDb: number;
+  /** 0.1..10 */
+  q: number;
+}
+
+export type EqPresetSource = 'builtin' | 'user' | 'autoeq';
+
+export interface EqPreset {
+  id: number;
+  name: string;
+  preampDb: number;
+  /** Máximo 10 bandas. */
+  bands: EqBand[];
+  source: EqPresetSource;
+  createdAt: number;
+}
+
+export interface EqPresetInput {
+  id?: number | null;
+  name: string;
+  preampDb: number;
+  bands: EqBand[];
+}
+
+export interface EqState {
+  enabled: boolean;
+  /** `null` = curva personalizada en `bands`. */
+  presetId: number | null;
+  preampDb: number;
+  bands: EqBand[];
+}
+
+export const DEFAULT_EQ_STATE: Readonly<EqState> = {
+  enabled: false,
+  presetId: null,
+  preampDb: 0,
+  bands: [],
+};
+
+export interface DspConfig {
+  /** 0..12000 (0 = desactivado, se mantiene gapless). */
+  crossfadeMs: number;
+  crossfadeOnManualSkip: boolean;
+  skipSilence: boolean;
+  /** 0.5..2.0 */
+  speed: number;
+  preservePitch: boolean;
+  mono: boolean;
+}
+
+export const DEFAULT_DSP_CONFIG: Readonly<DspConfig> = {
+  crossfadeMs: 0,
+  crossfadeOnManualSkip: false,
+  skipSilence: false,
+  speed: 1.0,
+  preservePitch: true,
+  mono: false,
+};
+
+export interface AudioPathStage {
+  label: string;
+  detail: string;
+  active: boolean;
+}
+
+export interface AudioPathInfo {
+  trackId: number | null;
+  sourceCodec: string | null;
+  sourceSampleRate: number | null;
+  sourceBitDepth: number | null;
+  sourceChannels: number | null;
+  outputDevice: string | null;
+  outputSampleRate: number | null;
+  outputChannels: number | null;
+  bitPerfect: boolean;
+  stages: AudioPathStage[];
+}
+
+export type LoudnessPhase = 'working' | 'done' | 'error';
+
+export interface LoudnessProgressEvent {
+  phase: LoudnessPhase;
+  done: number;
+  total: number;
+  currentTrackId: number | null;
+  message: string | null;
+}
+
+export interface HistoryQueryParams {
+  offset: number;
+  /** Máximo 500. */
+  limit: number;
+  from?: number;
+  to?: number;
+  trackId?: number;
+  includeSkipped?: boolean;
+}
+
+export interface HistoryEntry {
+  eventId: number;
+  trackId: number;
+  playedAt: number;
+  listenedMs: number;
+  skipped: boolean;
+}
+
+export interface HistoryQueryResult {
+  total: number;
+  items: HistoryEntry[];
+}
+
+export interface StatsRangeParams {
+  from?: number;
+  to?: number;
+}
+
+export interface TopTrack {
+  trackId: number;
+  plays: number;
+  listenedMs: number;
+}
+
+export interface TopArtist {
+  artist: string;
+  plays: number;
+  listenedMs: number;
+}
+
+export interface TopGenre {
+  genre: string;
+  plays: number;
+  listenedMs: number;
+}
+
+export interface StatsSummary {
+  from: number | null;
+  to: number | null;
+  totalPlays: number;
+  totalListenedMs: number;
+  uniqueTracks: number;
+  uniqueArtists: number;
+  topTracks: TopTrack[];
+  topArtists: TopArtist[];
+  topGenres: TopGenre[];
+  /** Longitud exacta 24 (hora local). */
+  playsByHour: number[];
+  /** Longitud exacta 7 (0 = lunes). */
+  playsByWeekday: number[];
+}
+
+export interface WrappedReport extends StatsSummary {
+  year: number;
+  topMonth: number | null;
+  longestStreakDays: number;
+  newDiscoveries: number;
+  firstTrackId: number | null;
+}
+
+export interface OnThisDayGroup {
+  yearsAgo: number;
+  trackIds: number[];
+}
+
+export interface Bookmark {
+  id: number;
+  trackId: number;
+  positionMs: number;
+  label: string | null;
+  createdAt: number;
+}
+
+export type ShortcutAction =
+  | 'toggle'
+  | 'next'
+  | 'prev'
+  | 'stop'
+  | 'volumeUp'
+  | 'volumeDown'
+  | 'toggleFavorite'
+  | 'toggleMiniPlayer';
+
+export interface ShortcutBinding {
+  action: ShortcutAction;
+  /** Sintaxis de tauri-plugin-global-shortcut, ej. "Ctrl+Alt+Space". */
+  accelerator: string;
+}
+
+export const DEFAULT_SHORTCUTS: readonly ShortcutBinding[] = [
+  { action: 'toggle', accelerator: 'Ctrl+Alt+Space' },
+  { action: 'next', accelerator: 'Ctrl+Alt+Right' },
+  { action: 'prev', accelerator: 'Ctrl+Alt+Left' },
+  { action: 'volumeUp', accelerator: 'Ctrl+Alt+Up' },
+  { action: 'volumeDown', accelerator: 'Ctrl+Alt+Down' },
+];
+
+export interface ShortcutStatus {
+  action: ShortcutAction;
+  accelerator: string;
+  registered: boolean;
+  error: string | null;
+}
+
+export type ScrobbleService = 'listenbrainz' | 'lastfm';
+
+export interface ScrobbleAuthStart {
+  service: ScrobbleService;
+  /** lastfm: URL a abrir en el navegador; listenbrainz: `null` (el usuario pega su token). */
+  authUrl: string | null;
+}
+
+export interface ScrobbleStatus {
+  service: ScrobbleService;
+  enabled: boolean;
+  connected: boolean;
+  username: string | null;
+  pending: number;
+  lastError: string | null;
+}
+
+export interface SubsonicServerConfig {
+  enabled: boolean;
+  /** 1024..65535 */
+  port: number;
+  /** false = solo 127.0.0.1; true = red local. */
+  bindLan: boolean;
+  /** La contraseña vive en keyring. */
+  username: string;
+}
+
+export const DEFAULT_SUBSONIC_SERVER: Readonly<SubsonicServerConfig> = {
+  enabled: false,
+  port: 4533,
+  bindLan: false,
+  username: 'cx',
+};
+
+export interface SubsonicServerStatus {
+  running: boolean;
+  address: string | null;
+  port: number;
+  activeStreams: number;
+  error: string | null;
+}
+
+export interface LibraryWatchEvent {
+  rootId: number;
+  added: number;
+  updated: number;
+  removed: number;
+}
+
+/** Moodbar: longitud exacta 3 × 200, `[graves, medios, agudos]` en 0..1 por segmento. */
+export type MoodbarData = number[];
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = {
   uiStyle: 'neumorphic',
@@ -276,6 +672,31 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   catalogUrl: null,
   catalogAutoSync: true,
   catalogDestDir: null,
+  libraryExcludedPaths: [],
+  minTrackDurationS: 0,
+  minTrackSizeKb: 0,
+  artistSeparators: [';', ' feat. ', ' ft. ', ' featuring '],
+  genreSeparators: [';', '/', ','],
+  watchFolders: true,
+  useFolderCovers: true,
+  naturalSort: true,
+  eq: DEFAULT_EQ_STATE,
+  perTrackEq: true,
+  dsp: DEFAULT_DSP_CONFIG,
+  pauseOnHeadphoneDisconnect: true,
+  followDefaultDevice: true,
+  playCountThresholdPct: 50,
+  playCountMinSeconds: 30,
+  lyricsAutoFetch: false,
+  coverAutoFetch: false,
+  dynamicColors: false,
+  showMoodbar: false,
+  globalShortcutsEnabled: false,
+  globalShortcuts: [...DEFAULT_SHORTCUTS],
+  discordRpc: false,
+  scrobbleListenbrainz: false,
+  scrobbleLastfm: false,
+  subsonicServer: DEFAULT_SUBSONIC_SERVER,
 };
 
 export interface PlayerStateEvent {
@@ -403,4 +824,9 @@ export const IPC_EVENTS = {
   EXIT_MINI_MODE: 'app://exit-mini-mode',
   UPDATE_PROGRESS: 'app://update-progress',
   CATALOG_SYNC: 'catalog://sync',
+  LIBRARY_WATCH: 'library://watch', // v3
+  LOUDNESS_PROGRESS: 'loudness://progress', // v3
+  AUDIO_PATH: 'player://audio-path', // v3
+  SCROBBLE_STATUS: 'scrobble://status', // v3
+  SUBSONIC_STATUS: 'subsonic://status', // v3
 } as const;

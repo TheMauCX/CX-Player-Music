@@ -7,3 +7,5 @@ plan_reproductor.md
 AGENTS.md
 assets/
 docs/
+.claude/
+src-tauri/gen/

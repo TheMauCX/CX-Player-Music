@@ -150,7 +150,17 @@ const mockQueue: QueueState = {
   currentIndex: 0,
   repeat: 'off',
   shuffle: false,
+  repeatN: null,
+  lastInsertedIndex: null,
 };
+
+/** Mock de `queue_set_repeat_n` (misma regla que `QueueManager::set_repeat_n`). */
+export function mockQueueSetRepeatN(count: number | null): QueueState {
+  const hasCurrent =
+    mockQueue.currentIndex !== null && mockQueue.currentIndex < mockQueue.trackIds.length;
+  mockQueue.repeatN = count !== null && count > 0 && hasCurrent ? count : null;
+  return { ...mockQueue };
+}
 
 const mockPlayerState: PlayerStateEvent = {
   status: 'stopped',
@@ -625,6 +635,9 @@ export async function playerPlayTracks(trackIds: number[], startIndex = 0): Prom
     mockQueue.trackIds = [...trackIds];
     mockQueue.originalTrackIds = [...trackIds];
     mockQueue.currentIndex = clampedIndex;
+    // Una cola nueva descarta la repetición y la cadena de inserciones de la anterior.
+    mockQueue.repeatN = null;
+    mockQueue.lastInsertedIndex = null;
     mockPlayerState.status = 'playing';
     mockPlayerState.trackId = trackIds[clampedIndex] ?? null;
 
@@ -646,11 +659,14 @@ export async function playerToggle(): Promise<void> {
 
 export async function playerNext(): Promise<void> {
   if (!isTauri()) {
+    // Saltar de pista cancela `repeatN` (como `QueueManager::next_manual`).
+    mockQueue.repeatN = null;
     if (mockQueue.currentIndex !== null && mockQueue.currentIndex + 1 < mockQueue.trackIds.length) {
       mockQueue.currentIndex += 1;
       mockPlayerState.trackId = mockQueue.trackIds[mockQueue.currentIndex];
       mockPlayerState.status = 'playing';
     } else if (mockQueue.repeat === 'all' && mockQueue.trackIds.length > 0) {
+      mockQueue.lastInsertedIndex = null;
       mockQueue.currentIndex = 0;
       mockPlayerState.trackId = mockQueue.trackIds[0];
       mockPlayerState.status = 'playing';
@@ -667,6 +683,7 @@ export async function playerNext(): Promise<void> {
 export async function playerPrev(): Promise<void> {
   if (!isTauri()) {
     if (mockQueue.currentIndex !== null && mockQueue.currentIndex > 0) {
+      mockQueue.repeatN = null;
       mockQueue.currentIndex -= 1;
       mockPlayerState.trackId = mockQueue.trackIds[mockQueue.currentIndex];
       mockPlayerState.status = 'playing';
@@ -811,29 +828,64 @@ export async function queueGet(): Promise<QueueState> {
 
 export async function queueAdd(trackIds: number[], mode: QueueAddMode): Promise<QueueState> {
   if (!isTauri()) {
-    if (mode === 'end') {
-      mockQueue.trackIds.push(...trackIds);
-      mockQueue.originalTrackIds.push(...trackIds);
-    } else if (mockQueue.currentIndex !== null) {
-      const idx = mockQueue.currentIndex + 1;
-      mockQueue.trackIds.splice(idx, 0, ...trackIds);
-      mockQueue.originalTrackIds.push(...trackIds);
-    } else {
-      mockQueue.trackIds.push(...trackIds);
-      mockQueue.originalTrackIds.push(...trackIds);
-    }
+    mockQueueAdd(trackIds, mode);
     mockBus.emit<QueueState>(IPC_EVENTS.QUEUE_CHANGED, { ...mockQueue });
     return { ...mockQueue };
   }
   return invoke<QueueState>('queue_add', { trackIds, mode });
 }
 
+/** Mock de `QueueManager::add`: `end`, `next` y `afterLastInserted` (inserción encadenada). */
+function mockQueueAdd(trackIds: number[], mode: QueueAddMode): void {
+  if (trackIds.length === 0) return;
+  if (mode === 'end') {
+    mockQueue.trackIds.push(...trackIds);
+    mockQueue.originalTrackIds.push(...trackIds);
+    return;
+  }
+  const len = mockQueue.trackIds.length;
+  const current =
+    mockQueue.currentIndex !== null && mockQueue.currentIndex < len ? mockQueue.currentIndex : null;
+  const last = mockQueue.lastInsertedIndex ?? null;
+  const chained =
+    mode === 'afterLastInserted' &&
+    last !== null &&
+    last < len &&
+    (current === null || last >= current)
+      ? last
+      : null;
+  const insertPos = chained !== null ? chained + 1 : current !== null ? current + 1 : 0;
+  const origInSync = !mockQueue.shuffle && mockQueue.originalTrackIds.length === len;
+  mockQueue.trackIds.splice(insertPos, 0, ...trackIds);
+  if (origInSync) {
+    mockQueue.originalTrackIds.splice(insertPos, 0, ...trackIds);
+  } else {
+    mockQueue.originalTrackIds.push(...trackIds);
+  }
+  mockQueue.lastInsertedIndex = insertPos + trackIds.length - 1;
+}
+
 export async function queueRemove(index: number): Promise<QueueState> {
   if (!isTauri()) {
     if (index >= 0 && index < mockQueue.trackIds.length) {
       mockQueue.trackIds.splice(index, 1);
+      const last = mockQueue.lastInsertedIndex ?? null;
+      if (last !== null) {
+        mockQueue.lastInsertedIndex =
+          mockQueue.trackIds.length === 0
+            ? null
+            : index < last
+              ? last - 1
+              : index === last
+                ? last > 0
+                  ? last - 1
+                  : null
+                : last;
+      }
       if (mockQueue.currentIndex !== null && index < mockQueue.currentIndex) {
         mockQueue.currentIndex -= 1;
+      } else if (mockQueue.currentIndex === index) {
+        mockQueue.repeatN = null;
       }
     }
     mockBus.emit<QueueState>(IPC_EVENTS.QUEUE_CHANGED, { ...mockQueue });
@@ -854,6 +906,17 @@ export async function queueMove(from: number, to: number): Promise<QueueState> {
       mockQueue.trackIds.splice(to, 0, item);
       if (mockQueue.currentIndex === from) {
         mockQueue.currentIndex = to;
+      }
+      const last = mockQueue.lastInsertedIndex ?? null;
+      if (last !== null) {
+        mockQueue.lastInsertedIndex =
+          last === from
+            ? to
+            : from < last && to >= last
+              ? last - 1
+              : from > last && to <= last
+                ? last + 1
+                : last;
       }
     }
     mockBus.emit<QueueState>(IPC_EVENTS.QUEUE_CHANGED, { ...mockQueue });

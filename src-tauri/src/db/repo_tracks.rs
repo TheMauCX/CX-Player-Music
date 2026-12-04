@@ -4,11 +4,13 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::db::{normalize, repo_stats};
 use crate::error::{AppError, AppResult};
 use crate::state::{
-    AlbumSummary, ArtistSummary, DateField, FolderNode, Root, RootKind, Settings,
-    SmartPlaylistRules, SmartRule, SmartRuleField, SmartRuleOp, SortDir, SortKey, TrackDetail,
-    TrackLink, TrackPatch, TrackRow, TracksQueryParams, TracksQueryResult,
+    AlbumSummary, ArtistSummary, DateField, DuplicateGroup, DuplicateReason, FolderNode,
+    GenreSummary, ReplayGainSource, Root, RootKind, Settings, SmartPlaylistRules, SmartRule,
+    SmartRuleField, SmartRuleOp, SortDir, SortKey, TrackArtist, TrackDetail, TrackLink, TrackPatch,
+    TrackRow, TracksQueryParams, TracksQueryResult, YearSummary,
 };
 
 fn now_timestamp() -> AppResult<i64> {
@@ -232,11 +234,13 @@ pub fn upsert_track(conn: &Connection, track: &TrackUpsert) -> AppResult<i64> {
         INSERT INTO track (
             root_id, path, size, mtime, title, artist, album, album_artist,
             track_no, disc_no, year, genre, duration_ms, sample_rate, bitrate,
-            codec, artwork_id, replaygain_db, waveform, added_at, missing, ctime
+            codec, artwork_id, replaygain_db, waveform, added_at, missing, ctime,
+            replaygain_source
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
             ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-            ?16, ?17, ?18, ?19, ?20, 0, ?21
+            ?16, ?17, ?18, ?19, ?20, 0, ?21,
+            CASE WHEN ?18 IS NULL THEN NULL ELSE 'tag' END
         )
         ON CONFLICT(path) DO UPDATE SET
             root_id = excluded.root_id,
@@ -255,7 +259,16 @@ pub fn upsert_track(conn: &Connection, track: &TrackUpsert) -> AppResult<i64> {
             bitrate = excluded.bitrate,
             codec = excluded.codec,
             artwork_id = COALESCE(excluded.artwork_id, track.artwork_id),
-            replaygain_db = excluded.replaygain_db,
+            replaygain_db = CASE
+                WHEN excluded.replaygain_db IS NOT NULL THEN excluded.replaygain_db
+                WHEN track.replaygain_source = 'analyzed' THEN track.replaygain_db
+                ELSE NULL
+            END,
+            replaygain_source = CASE
+                WHEN excluded.replaygain_db IS NOT NULL THEN 'tag'
+                WHEN track.replaygain_source = 'analyzed' THEN 'analyzed'
+                ELSE NULL
+            END,
             waveform = COALESCE(excluded.waveform, track.waveform),
             ctime = COALESCE(excluded.ctime, track.ctime),
             missing = 0
@@ -286,6 +299,16 @@ pub fn upsert_track(conn: &Connection, track: &TrackUpsert) -> AppResult<i64> {
         ],
         |r| r.get(0),
     )?;
+    let settings = get_settings(conn)?;
+    normalize::replace_track_artists_genres(
+        conn,
+        id,
+        track.artist.as_deref(),
+        track.album_artist.as_deref(),
+        track.genre.as_deref(),
+        &settings.artist_separators,
+        &settings.genre_separators,
+    )?;
     Ok(id)
 }
 
@@ -293,6 +316,7 @@ pub fn upsert_track(conn: &Connection, track: &TrackUpsert) -> AppResult<i64> {
 pub fn upsert_tracks_batch(conn: &mut Connection, tracks: &[TrackUpsert]) -> AppResult<Vec<i64>> {
     let now = now_timestamp()?;
     let tx = conn.transaction()?;
+    let settings = get_settings(&tx)?;
     let mut ids = Vec::with_capacity(tracks.len());
 
     {
@@ -301,11 +325,13 @@ pub fn upsert_tracks_batch(conn: &mut Connection, tracks: &[TrackUpsert]) -> App
             INSERT INTO track (
                 root_id, path, size, mtime, title, artist, album, album_artist,
                 track_no, disc_no, year, genre, duration_ms, sample_rate, bitrate,
-                codec, artwork_id, replaygain_db, waveform, added_at, missing, ctime
+                codec, artwork_id, replaygain_db, waveform, added_at, missing, ctime,
+            replaygain_source
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
                 ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                ?16, ?17, ?18, ?19, ?20, 0, ?21
+                ?16, ?17, ?18, ?19, ?20, 0, ?21,
+            CASE WHEN ?18 IS NULL THEN NULL ELSE 'tag' END
             )
             ON CONFLICT(path) DO UPDATE SET
                 root_id = excluded.root_id,
@@ -324,7 +350,16 @@ pub fn upsert_tracks_batch(conn: &mut Connection, tracks: &[TrackUpsert]) -> App
                 bitrate = excluded.bitrate,
                 codec = excluded.codec,
                 artwork_id = COALESCE(excluded.artwork_id, track.artwork_id),
-                replaygain_db = excluded.replaygain_db,
+                replaygain_db = CASE
+                WHEN excluded.replaygain_db IS NOT NULL THEN excluded.replaygain_db
+                WHEN track.replaygain_source = 'analyzed' THEN track.replaygain_db
+                ELSE NULL
+            END,
+            replaygain_source = CASE
+                WHEN excluded.replaygain_db IS NOT NULL THEN 'tag'
+                WHEN track.replaygain_source = 'analyzed' THEN 'analyzed'
+                ELSE NULL
+            END,
                 waveform = COALESCE(excluded.waveform, track.waveform),
                 ctime = COALESCE(excluded.ctime, track.ctime),
                 missing = 0
@@ -358,6 +393,15 @@ pub fn upsert_tracks_batch(conn: &mut Connection, tracks: &[TrackUpsert]) -> App
                     track.ctime
                 ],
                 |r| r.get(0),
+            )?;
+            normalize::replace_track_artists_genres(
+                &tx,
+                id,
+                track.artist.as_deref(),
+                track.album_artist.as_deref(),
+                track.genre.as_deref(),
+                &settings.artist_separators,
+                &settings.genre_separators,
             )?;
             ids.push(id);
         }
@@ -502,25 +546,52 @@ pub fn set_artist_cover(conn: &Connection, artist: &str, artwork_id: i64) -> App
     Ok(())
 }
 
-/// Obtiene el resumen de todos los artistas de la biblioteca agrupando pistas disponibles (`missing = 0`).
+/// Obtiene el resumen de artistas (v3: equivale a `list_artists_v3(conn, false)`).
 pub fn list_artists(conn: &Connection) -> AppResult<Vec<ArtistSummary>> {
-    let mut stmt = conn.prepare(
+    list_artists_v3(conn, false)
+}
+
+/// Resumen de artistas v3 ("Artistas v3", `ipc.md` §2.3): agrupa por `track_artist` con rol
+/// `main` y `album` (y `feat` si `include_featured`), de modo que "A feat. B" no crea un
+/// artista combinado. Las pistas sin artistas normalizados cuentan como "Artista desconocido".
+/// Solo considera pistas disponibles (`missing = 0`).
+pub fn list_artists_v3(conn: &Connection, include_featured: bool) -> AppResult<Vec<ArtistSummary>> {
+    let roles = if include_featured {
+        "('main', 'album', 'feat')"
+    } else {
+        "('main', 'album')"
+    };
+    let sql = format!(
         r#"
+        WITH resolved AS (
+            SELECT DISTINCT t.id AS track_id, ta.name AS artist_name
+            FROM track t
+            JOIN track_artist ta ON ta.track_id = t.id AND ta.role IN {roles}
+            WHERE t.missing = 0
+            UNION ALL
+            SELECT t.id, 'Artista desconocido'
+            FROM track t
+            WHERE t.missing = 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM track_artist ta2
+                  WHERE ta2.track_id = t.id AND ta2.role IN {roles}
+              )
+        )
         SELECT
-            COALESCE(NULLIF(TRIM(t.artist), ''), 'Artista desconocido') AS artist_name,
+            r.artist_name,
             COUNT(DISTINCT COALESCE(NULLIF(TRIM(t.album), ''), 'Álbum desconocido')) AS album_count,
-            COUNT(t.id) AS track_count,
+            COUNT(DISTINCT t.id) AS track_count,
             COALESCE(SUM(t.duration_ms), 0) AS duration_ms,
             MAX(ra.cache_path) AS artwork_path
-        FROM track t
-        LEFT JOIN artist_cover rc
-            ON rc.artist = COALESCE(NULLIF(TRIM(t.artist), ''), 'Artista desconocido')
+        FROM resolved r
+        JOIN track t ON t.id = r.track_id
+        LEFT JOIN artist_cover rc ON rc.artist = r.artist_name
         LEFT JOIN artwork ra ON rc.artwork_id = ra.id
-        WHERE t.missing = 0
-        GROUP BY artist_name
-        ORDER BY artist_name COLLATE NOCASE ASC;
-        "#,
-    )?;
+        GROUP BY r.artist_name
+        ORDER BY r.artist_name COLLATE NOCASE ASC;
+        "#
+    );
+    let mut stmt = conn.prepare(&sql)?;
 
     let rows = stmt.query_map([], |r| {
         Ok(ArtistSummary {
@@ -602,138 +673,282 @@ pub fn list_folders(conn: &Connection) -> AppResult<Vec<FolderNode>> {
 // Reglas y evaluación de Smart Playlists
 // ---------------------------------------------------------------------------
 
+type SqlParams = Vec<Box<dyn rusqlite::types::ToSql>>;
+
+/// Columnas leídas por [`map_track_row`] (alias `t` = track, `a` = artwork).
+const TRACK_ROW_COLUMNS: &str = r#"
+            t.id,
+            t.root_id,
+            t.path,
+            t.title,
+            t.artist,
+            t.album,
+            t.album_artist,
+            t.track_no,
+            t.disc_no,
+            t.year,
+            t.genre,
+            t.duration_ms,
+            a.cache_path AS artwork_path,
+            a.dominant_color AS dominant_color,
+            t.favorite,
+            t.play_count,
+            t.last_played_at,
+            t.added_at,
+            t.missing,
+            t.mtime,
+            t.ctime,
+            t.rating
+"#;
+
+/// Categoría de un campo de Smart Playlist según su tipo de dato.
+enum RuleColumn {
+    /// Texto: expresión SQL (`COALESCE(col, '')`) y columna cruda para `isEmpty`.
+    Text {
+        expr: &'static str,
+        raw: &'static str,
+    },
+    /// Numérico: columna (puede ser NULL) y expresión para `contains`.
+    Number {
+        col: &'static str,
+        like_expr: &'static str,
+    },
+    /// Fecha en segundos Unix (admite `inLastDays` / `notInLastDays`).
+    Date { col: &'static str },
+}
+
+fn rule_column(field: SmartRuleField) -> Option<RuleColumn> {
+    use RuleColumn::{Date, Number, Text};
+    Some(match field {
+        SmartRuleField::Title => Text {
+            expr: "COALESCE(t.title, '')",
+            raw: "t.title",
+        },
+        SmartRuleField::Artist => Text {
+            expr: "COALESCE(t.artist, '')",
+            raw: "t.artist",
+        },
+        SmartRuleField::Album => Text {
+            expr: "COALESCE(t.album, '')",
+            raw: "t.album",
+        },
+        SmartRuleField::Genre => Text {
+            expr: "COALESCE(t.genre, '')",
+            raw: "t.genre",
+        },
+        SmartRuleField::Codec => Text {
+            expr: "COALESCE(t.codec, '')",
+            raw: "t.codec",
+        },
+        SmartRuleField::Year => Number {
+            col: "t.year",
+            like_expr: "CAST(COALESCE(t.year, 0) AS TEXT)",
+        },
+        SmartRuleField::PlayCount => Number {
+            col: "t.play_count",
+            like_expr: "CAST(t.play_count AS TEXT)",
+        },
+        SmartRuleField::Rating => Number {
+            col: "t.rating",
+            like_expr: "CAST(COALESCE(t.rating, '') AS TEXT)",
+        },
+        SmartRuleField::DurationMs => Number {
+            col: "t.duration_ms",
+            like_expr: "CAST(COALESCE(t.duration_ms, '') AS TEXT)",
+        },
+        SmartRuleField::SkipCount => Number {
+            col: "t.skip_count",
+            like_expr: "CAST(t.skip_count AS TEXT)",
+        },
+        SmartRuleField::LastPlayedAt => Date {
+            col: "t.last_played_at",
+        },
+        SmartRuleField::AddedAt => Date { col: "t.added_at" },
+        SmartRuleField::Favorite | SmartRuleField::RootKind | SmartRuleField::CustomTags => {
+            return None;
+        }
+    })
+}
+
+const NEVER: &str = "(0 = 1)";
+
+/// Interpreta `"min..max"` (operador `between`).
+fn parse_between(val: &str) -> Option<(&str, &str)> {
+    let (lo, hi) = val.split_once("..")?;
+    let (lo, hi) = (lo.trim(), hi.trim());
+    if lo.is_empty() || hi.is_empty() {
+        None
+    } else {
+        Some((lo, hi))
+    }
+}
+
+fn parse_num(val: &str) -> Option<f64> {
+    val.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// Expresión SQL con el instante actual en segundos Unix.
+const NOW_SQL: &str = "CAST(strftime('%s', 'now') AS INTEGER)";
+
+fn text_rule_sql(
+    expr: &str,
+    raw: &str,
+    op: SmartRuleOp,
+    val: &str,
+    params: &mut SqlParams,
+) -> String {
+    match op {
+        SmartRuleOp::Contains => {
+            params.push(Box::new(format!("%{val}%")));
+            format!("{expr} LIKE ?")
+        }
+        SmartRuleOp::NotContains => {
+            params.push(Box::new(format!("%{val}%")));
+            format!("{expr} NOT LIKE ?")
+        }
+        SmartRuleOp::Equals => {
+            params.push(Box::new(val.to_string()));
+            format!("{expr} = ? COLLATE NOCASE")
+        }
+        SmartRuleOp::Gte => {
+            params.push(Box::new(val.to_string()));
+            format!("{expr} >= ? COLLATE NOCASE")
+        }
+        SmartRuleOp::Lte => {
+            params.push(Box::new(val.to_string()));
+            format!("{expr} <= ? COLLATE NOCASE")
+        }
+        SmartRuleOp::Between => match parse_between(val) {
+            Some((lo, hi)) => {
+                params.push(Box::new(lo.to_string()));
+                params.push(Box::new(hi.to_string()));
+                format!("({expr} >= ? COLLATE NOCASE AND {expr} <= ? COLLATE NOCASE)")
+            }
+            None => NEVER.to_string(),
+        },
+        SmartRuleOp::IsEmpty => format!("({raw} IS NULL OR TRIM({raw}) = '')"),
+        SmartRuleOp::InLastDays | SmartRuleOp::NotInLastDays => NEVER.to_string(),
+    }
+}
+
+fn number_rule_sql(
+    col: &str,
+    like_expr: &str,
+    is_legacy_int: bool,
+    op: SmartRuleOp,
+    val: &str,
+    params: &mut SqlParams,
+) -> String {
+    let push_num = |params: &mut SqlParams, v: &str| -> bool {
+        if is_legacy_int {
+            // v2: los campos `year`/`playCount` toman 0 si el valor no es numérico.
+            params.push(Box::new(v.trim().parse::<i64>().unwrap_or(0)));
+            true
+        } else if let Some(n) = parse_num(v) {
+            params.push(Box::new(n));
+            true
+        } else {
+            false
+        }
+    };
+    match op {
+        SmartRuleOp::Contains => {
+            params.push(Box::new(format!("%{val}%")));
+            format!("{like_expr} LIKE ?")
+        }
+        SmartRuleOp::NotContains => {
+            params.push(Box::new(format!("%{val}%")));
+            format!("{like_expr} NOT LIKE ?")
+        }
+        SmartRuleOp::Equals | SmartRuleOp::Gte | SmartRuleOp::Lte => {
+            let sym = match op {
+                SmartRuleOp::Equals => "=",
+                SmartRuleOp::Gte => ">=",
+                _ => "<=",
+            };
+            if push_num(params, val) {
+                format!("{col} {sym} ?")
+            } else {
+                NEVER.to_string()
+            }
+        }
+        SmartRuleOp::Between => {
+            match parse_between(val).and_then(|(lo, hi)| Some((parse_num(lo)?, parse_num(hi)?))) {
+                Some((lo, hi)) => {
+                    params.push(Box::new(lo));
+                    params.push(Box::new(hi));
+                    format!("({col} >= ? AND {col} <= ?)")
+                }
+                None => NEVER.to_string(),
+            }
+        }
+        SmartRuleOp::IsEmpty => format!("({col} IS NULL)"),
+        SmartRuleOp::InLastDays | SmartRuleOp::NotInLastDays => NEVER.to_string(),
+    }
+}
+
+fn date_rule_sql(col: &str, op: SmartRuleOp, val: &str, params: &mut SqlParams) -> String {
+    match op {
+        SmartRuleOp::InLastDays | SmartRuleOp::NotInLastDays => match parse_num(val) {
+            Some(days) if days >= 0.0 => {
+                params.push(Box::new((days * 86_400.0).round() as i64));
+                if op == SmartRuleOp::InLastDays {
+                    format!("({col} IS NOT NULL AND {col} >= {NOW_SQL} - ?)")
+                } else {
+                    format!("({col} IS NULL OR {col} < {NOW_SQL} - ?)")
+                }
+            }
+            _ => NEVER.to_string(),
+        },
+        other => number_rule_sql(
+            col,
+            &format!("CAST(COALESCE({col}, '') AS TEXT)"),
+            false,
+            other,
+            val,
+            params,
+        ),
+    }
+}
+
 /// Traduce una regla individual de Smart Playlist a fragmento SQL y parámetros.
 pub fn build_smart_rule_sql(rule: &SmartRule) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    let mut params: SqlParams = Vec::new();
     let val = rule.value.trim();
+    let op = rule.op;
 
     let sql = match rule.field {
-        SmartRuleField::Title => match rule.op {
-            SmartRuleOp::Contains => {
-                params.push(Box::new(format!("%{val}%")));
-                "COALESCE(t.title, '') LIKE ?".to_string()
-            }
-            SmartRuleOp::Equals => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.title, '') = ? COLLATE NOCASE".to_string()
-            }
-            SmartRuleOp::Gte => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.title, '') >= ? COLLATE NOCASE".to_string()
-            }
-            SmartRuleOp::Lte => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.title, '') <= ? COLLATE NOCASE".to_string()
-            }
-        },
-        SmartRuleField::Artist => match rule.op {
-            SmartRuleOp::Contains => {
-                params.push(Box::new(format!("%{val}%")));
-                "COALESCE(t.artist, '') LIKE ?".to_string()
-            }
-            SmartRuleOp::Equals => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.artist, '') = ? COLLATE NOCASE".to_string()
-            }
-            SmartRuleOp::Gte => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.artist, '') >= ? COLLATE NOCASE".to_string()
-            }
-            SmartRuleOp::Lte => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.artist, '') <= ? COLLATE NOCASE".to_string()
-            }
-        },
-        SmartRuleField::Album => match rule.op {
-            SmartRuleOp::Contains => {
-                params.push(Box::new(format!("%{val}%")));
-                "COALESCE(t.album, '') LIKE ?".to_string()
-            }
-            SmartRuleOp::Equals => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.album, '') = ? COLLATE NOCASE".to_string()
-            }
-            SmartRuleOp::Gte => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.album, '') >= ? COLLATE NOCASE".to_string()
-            }
-            SmartRuleOp::Lte => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.album, '') <= ? COLLATE NOCASE".to_string()
-            }
-        },
-        SmartRuleField::Genre => match rule.op {
-            SmartRuleOp::Contains => {
-                params.push(Box::new(format!("%{val}%")));
-                "COALESCE(t.genre, '') LIKE ?".to_string()
-            }
-            SmartRuleOp::Equals => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.genre, '') = ? COLLATE NOCASE".to_string()
-            }
-            SmartRuleOp::Gte => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.genre, '') >= ? COLLATE NOCASE".to_string()
-            }
-            SmartRuleOp::Lte => {
-                params.push(Box::new(val.to_string()));
-                "COALESCE(t.genre, '') <= ? COLLATE NOCASE".to_string()
-            }
-        },
-        SmartRuleField::Year => {
-            let num = val.parse::<i64>().unwrap_or(0);
-            match rule.op {
-                SmartRuleOp::Contains => {
-                    params.push(Box::new(format!("%{val}%")));
-                    "CAST(COALESCE(t.year, 0) AS TEXT) LIKE ?".to_string()
-                }
-                SmartRuleOp::Equals => {
-                    params.push(Box::new(num));
-                    "t.year = ?".to_string()
-                }
-                SmartRuleOp::Gte => {
-                    params.push(Box::new(num));
-                    "t.year >= ?".to_string()
-                }
-                SmartRuleOp::Lte => {
-                    params.push(Box::new(num));
-                    "t.year <= ?".to_string()
-                }
-            }
-        }
-        SmartRuleField::PlayCount => {
-            let num = val.parse::<i64>().unwrap_or(0);
-            match rule.op {
-                SmartRuleOp::Contains => {
-                    params.push(Box::new(format!("%{val}%")));
-                    "CAST(t.play_count AS TEXT) LIKE ?".to_string()
-                }
-                SmartRuleOp::Equals => {
-                    params.push(Box::new(num));
-                    "t.play_count = ?".to_string()
-                }
-                SmartRuleOp::Gte => {
-                    params.push(Box::new(num));
-                    "t.play_count >= ?".to_string()
-                }
-                SmartRuleOp::Lte => {
-                    params.push(Box::new(num));
-                    "t.play_count <= ?".to_string()
-                }
-            }
-        }
         SmartRuleField::Favorite => {
             let is_fav = val.eq_ignore_ascii_case("true") || val == "1";
             let num: i64 = if is_fav { 1 } else { 0 };
-            params.push(Box::new(num));
-            "t.favorite = ?".to_string()
+            match op {
+                SmartRuleOp::Contains
+                | SmartRuleOp::Equals
+                | SmartRuleOp::Gte
+                | SmartRuleOp::Lte => {
+                    params.push(Box::new(num));
+                    "t.favorite = ?".to_string()
+                }
+                SmartRuleOp::NotContains => {
+                    params.push(Box::new(num));
+                    "t.favorite <> ?".to_string()
+                }
+                SmartRuleOp::Between
+                | SmartRuleOp::InLastDays
+                | SmartRuleOp::NotInLastDays
+                | SmartRuleOp::IsEmpty => NEVER.to_string(),
+            }
         }
         SmartRuleField::RootKind => {
             let kind = val.to_lowercase();
-            match rule.op {
+            match op {
                 SmartRuleOp::Contains => {
                     params.push(Box::new(format!("%{kind}%")));
                     "ro.kind LIKE ?".to_string()
+                }
+                SmartRuleOp::NotContains => {
+                    params.push(Box::new(format!("%{kind}%")));
+                    "ro.kind NOT LIKE ?".to_string()
                 }
                 SmartRuleOp::Equals => {
                     params.push(Box::new(kind));
@@ -747,12 +962,20 @@ pub fn build_smart_rule_sql(rule: &SmartRule) -> (String, Vec<Box<dyn rusqlite::
                     params.push(Box::new(kind));
                     "ro.kind <= ?".to_string()
                 }
+                SmartRuleOp::Between
+                | SmartRuleOp::InLastDays
+                | SmartRuleOp::NotInLastDays
+                | SmartRuleOp::IsEmpty => NEVER.to_string(),
             }
         }
-        SmartRuleField::CustomTags => match rule.op {
+        SmartRuleField::CustomTags => match op {
             SmartRuleOp::Contains => {
                 params.push(Box::new(format!("%{val}%")));
                 "COALESCE(t.custom_tags, '') LIKE ?".to_string()
+            }
+            SmartRuleOp::NotContains => {
+                params.push(Box::new(format!("%{val}%")));
+                "COALESCE(t.custom_tags, '') NOT LIKE ?".to_string()
             }
             SmartRuleOp::Equals => {
                 params.push(Box::new(format!("%\"{val}\"%")));
@@ -768,6 +991,21 @@ pub fn build_smart_rule_sql(rule: &SmartRule) -> (String, Vec<Box<dyn rusqlite::
                 params.push(Box::new(val.to_string()));
                 "COALESCE(t.custom_tags, '') <= ?".to_string()
             }
+            SmartRuleOp::IsEmpty => {
+                "(t.custom_tags IS NULL OR TRIM(t.custom_tags) IN ('', '[]'))".to_string()
+            }
+            SmartRuleOp::Between | SmartRuleOp::InLastDays | SmartRuleOp::NotInLastDays => {
+                NEVER.to_string()
+            }
+        },
+        field => match rule_column(field) {
+            Some(RuleColumn::Text { expr, raw }) => text_rule_sql(expr, raw, op, val, &mut params),
+            Some(RuleColumn::Number { col, like_expr }) => {
+                let legacy = matches!(field, SmartRuleField::Year | SmartRuleField::PlayCount);
+                number_rule_sql(col, like_expr, legacy, op, val, &mut params)
+            }
+            Some(RuleColumn::Date { col }) => date_rule_sql(col, op, val, &mut params),
+            None => NEVER.to_string(),
         },
     };
 
@@ -796,7 +1034,54 @@ pub fn build_smart_rules_where(
     (combined, all_params)
 }
 
-/// Evalúa dinámicamente las reglas de una Smart Playlist y devuelve las pistas coincidentes ordenadas por `added_at DESC`.
+/// Expresión `ORDER BY` para una clave de orden sobre el alias `alias`.
+///
+/// Con `natural` los campos de texto usan la *collation* `NATURAL`; `rating` y `lastPlayedAt`
+/// dejan los NULL al final en ambas direcciones. Siempre desempata por `id ASC`.
+fn order_by_sql(key: SortKey, dir: SortDir, alias: &str, natural: bool) -> String {
+    let dir_str = match dir {
+        SortDir::Asc => "ASC",
+        SortDir::Desc => "DESC",
+    };
+    // `NATURAL` es palabra reservada de SQL: se cita como identificador.
+    let text_coll = if natural { "\"NATURAL\"" } else { "NOCASE" };
+    let col = match key {
+        SortKey::Title => format!("{alias}.title COLLATE {text_coll}"),
+        SortKey::Artist => format!("{alias}.artist COLLATE {text_coll}"),
+        SortKey::Album => format!("{alias}.album COLLATE {text_coll}"),
+        SortKey::DurationMs => format!("{alias}.duration_ms"),
+        SortKey::AddedAt => format!("{alias}.added_at"),
+        SortKey::PlayCount => format!("{alias}.play_count"),
+        SortKey::Year => format!("{alias}.year"),
+        SortKey::Mtime => format!("{alias}.mtime"),
+        SortKey::Ctime => format!("COALESCE({alias}.ctime, {alias}.mtime)"),
+        SortKey::Rating => format!("{alias}.rating"),
+        SortKey::LastPlayedAt => format!("{alias}.last_played_at"),
+        SortKey::SkipCount => format!("{alias}.skip_count"),
+    };
+    let nulls_last = match key {
+        SortKey::Rating => format!("{alias}.rating IS NULL ASC, "),
+        SortKey::LastPlayedAt => format!("{alias}.last_played_at IS NULL ASC, "),
+        _ => String::new(),
+    };
+    format!("{nulls_last}{col} {dir_str}, {alias}.id ASC")
+}
+
+/// Orden de una Smart Playlist: `sortBy`/`sortDir` (v3) o `added_at DESC` por defecto.
+fn smart_order_sql(rules: &SmartPlaylistRules, alias: &str, natural: bool) -> String {
+    match rules.sort_by {
+        Some(key) => order_by_sql(key, rules.sort_dir.unwrap_or(SortDir::Asc), alias, natural),
+        None => format!("{alias}.added_at DESC, {alias}.id ASC"),
+    }
+}
+
+/// Orden natural efectivo: el parámetro explícito o `Settings.natural_sort`.
+fn natural_sort_enabled(conn: &Connection, explicit: Option<bool>) -> bool {
+    explicit.unwrap_or_else(|| get_settings(conn).map(|s| s.natural_sort).unwrap_or(true))
+}
+
+/// Evalúa las reglas de una Smart Playlist y devuelve las pistas coincidentes ordenadas por
+/// `sortBy`/`sortDir` (por defecto `added_at DESC`), aplicando `limit` después de ordenar.
 pub fn evaluate_smart_playlist_tracks(
     conn: &Connection,
     rules: &SmartPlaylistRules,
@@ -806,36 +1091,16 @@ pub fn evaluate_smart_playlist_tracks(
         Some(lim) if lim > 0 => format!("LIMIT {lim}"),
         _ => String::new(),
     };
+    let order = smart_order_sql(rules, "t", natural_sort_enabled(conn, None));
 
     let sql = format!(
         r#"
-        SELECT
-            t.id,
-            t.root_id,
-            t.path,
-            t.title,
-            t.artist,
-            t.album,
-            t.album_artist,
-            t.track_no,
-            t.disc_no,
-            t.year,
-            t.genre,
-            t.duration_ms,
-            a.cache_path AS artwork_path,
-            a.dominant_color AS dominant_color,
-            t.favorite,
-            t.play_count,
-            t.last_played_at,
-            t.added_at,
-            t.missing,
-            t.mtime,
-            t.ctime
+        SELECT {TRACK_ROW_COLUMNS}
         FROM track t
         JOIN root ro ON t.root_id = ro.id
         LEFT JOIN artwork a ON t.artwork_id = a.id
         WHERE t.missing = 0 AND {rules_where}
-        ORDER BY t.added_at DESC, t.id ASC
+        ORDER BY {order}
         {limit_clause};
         "#
     );
@@ -896,6 +1161,155 @@ pub fn escape_fts5_query(query: &str) -> Option<String> {
     }
 }
 
+/// Trigramas (en minúsculas, sin repetir) de las palabras de ≥ 3 caracteres de la búsqueda.
+fn query_trigrams(query: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+    {
+        let chars: Vec<char> = word.to_lowercase().chars().collect();
+        for win in chars.windows(3) {
+            let tri: String = win.iter().collect();
+            if !out.contains(&tri) {
+                out.push(tri);
+            }
+        }
+    }
+    out
+}
+
+/// Máximo de candidatos (por número de trigramas coincidentes) de la búsqueda difusa.
+const FUZZY_MAX_CANDIDATES: usize = 2000;
+/// Fracción mínima de trigramas de la búsqueda que deben aparecer en la pista.
+const FUZZY_MIN_TRIGRAM_RATIO: f64 = 0.5;
+/// Pistas a partir de las cuales un trigrama se considera frecuente.
+const FUZZY_COMMON_LIMIT: usize = 500;
+
+/// Búsqueda tolerante a erratas sobre `track_fts_tri`.
+///
+/// 1. Cuenta, por pista, cuántos trigramas de la búsqueda contiene (una consulta por trigrama).
+/// 2. Conserva las pistas con al menos `FUZZY_MIN_TRIGRAM_RATIO` de los trigramas.
+/// 3. Ordena por trigramas coincidentes y, a igualdad, por `bm25` (calculado solo sobre los
+///    candidatos, no sobre todo el índice).
+///
+/// Devuelve los IDs en orden de relevancia.
+fn fuzzy_candidate_ids(conn: &Connection, query: &str) -> AppResult<Vec<i64>> {
+    let trigrams = query_trigrams(query);
+    if trigrams.is_empty() {
+        return Ok(Vec::new());
+    }
+    let quoted: Vec<String> = trigrams
+        .iter()
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect();
+
+    let min_hits = ((trigrams.len() as f64 * FUZZY_MIN_TRIGRAM_RATIO).ceil() as usize).max(1);
+
+    // Trigramas frecuentes (> FUZZY_COMMON_LIMIT pistas): no generan candidatos; se verifican
+    // después sobre los candidatos. Si hay tantos que una pista podría cumplir el umbral solo con
+    // ellos, se cuentan completos (principio del palomar).
+    let mut hits: HashMap<i64, usize> = HashMap::new();
+    let mut common: Vec<usize> = Vec::new();
+    {
+        let mut limited =
+            conn.prepare("SELECT rowid FROM track_fts_tri WHERE track_fts_tri MATCH ?1 LIMIT ?2;")?;
+        let probe_limit = i64::try_from(FUZZY_COMMON_LIMIT + 1).unwrap_or(i64::MAX);
+        for (idx, term) in quoted.iter().enumerate() {
+            let rowids: Vec<i64> = limited
+                .query_map(rusqlite::params![term, probe_limit], |r| r.get::<_, i64>(0))?
+                .collect::<Result<_, _>>()?;
+            if rowids.len() > FUZZY_COMMON_LIMIT {
+                common.push(idx);
+            } else {
+                for id in rowids {
+                    *hits.entry(id).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    if !common.is_empty() {
+        if common.len() >= min_hits {
+            let mut full =
+                conn.prepare("SELECT rowid FROM track_fts_tri WHERE track_fts_tri MATCH ?1;")?;
+            for idx in &common {
+                let mut rows = full.query([&quoted[*idx]])?;
+                while let Some(row) = rows.next()? {
+                    *hits.entry(row.get::<_, i64>(0)?).or_insert(0) += 1;
+                }
+            }
+        } else if !hits.is_empty() {
+            let ids: Vec<i64> = hits.keys().copied().collect();
+            let ids_json = serde_json::to_string(&ids)
+                .map_err(|e| AppError::Internal(format!("Failed to serialize fuzzy ids: {e}")))?;
+            let mut stmt = conn.prepare(
+                r#"
+                SELECT id, COALESCE(title, ''), COALESCE(artist, ''), COALESCE(album, '')
+                FROM track
+                WHERE id IN (SELECT value FROM json_each(?1));
+                "#,
+            )?;
+            let rows = stmt.query_map([ids_json], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, title, artist, album) = row?;
+                let haystack = format!("{title}\u{1}{artist}\u{1}{album}").to_lowercase();
+                let extra = common
+                    .iter()
+                    .filter(|idx| haystack.contains(trigrams[**idx].as_str()))
+                    .count();
+                if let Some(n) = hits.get_mut(&id) {
+                    *n += extra;
+                }
+            }
+        }
+    }
+
+    let mut candidates: Vec<(usize, i64)> = hits
+        .into_iter()
+        .filter(|(_, n)| *n >= min_hits)
+        .map(|(id, n)| (n, id))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    candidates.truncate(FUZZY_MAX_CANDIDATES);
+
+    let ids: Vec<i64> = candidates.iter().map(|(_, id)| *id).collect();
+    let ids_json = serde_json::to_string(&ids)
+        .map_err(|e| AppError::Internal(format!("Failed to serialize fuzzy ids: {e}")))?;
+    let mut stmt = conn.prepare(
+        r#"
+        SELECT rowid
+        FROM track_fts_tri
+        WHERE track_fts_tri MATCH ?1
+          AND rowid IN (SELECT value FROM json_each(?2))
+        ORDER BY bm25(track_fts_tri) ASC, rowid ASC;
+        "#,
+    )?;
+    let rows = stmt.query_map(rusqlite::params![quoted.join(" OR "), ids_json], |r| {
+        r.get::<_, i64>(0)
+    })?;
+    let mut by_bm25: HashMap<i64, usize> = HashMap::new();
+    for (pos, row) in rows.enumerate() {
+        by_bm25.insert(row?, pos);
+    }
+    candidates.sort_by_key(|(n, id)| {
+        (
+            std::cmp::Reverse(*n),
+            by_bm25.get(id).copied().unwrap_or(usize::MAX),
+        )
+    });
+    Ok(candidates.into_iter().map(|(_, id)| id).collect())
+}
+
 fn map_track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
     let favorite_int: i64 = r.get(14)?;
     let missing_int: i64 = r.get(18)?;
@@ -921,17 +1335,56 @@ fn map_track_row(r: &rusqlite::Row) -> rusqlite::Result<TrackRow> {
         mtime: r.get(19)?,
         ctime: r.get(20)?,
         missing: missing_int != 0,
+        rating: r.get(21)?,
     })
+}
+
+/// Modo de búsqueda resuelto para `tracks_query`.
+enum SearchMode {
+    None,
+    Fts(String),
+    Fuzzy(String),
 }
 
 /// Ejecuta la consulta filtrada, ordenada y paginada de la biblioteca de pistas.
 pub fn tracks_query(conn: &Connection, params: &TracksQueryParams) -> AppResult<TracksQueryResult> {
+    let fts_query = params.search.as_deref().and_then(escape_fts5_query);
+    let first = match fts_query {
+        Some(fts) => SearchMode::Fts(fts),
+        None => SearchMode::None,
+    };
+    let is_fts = matches!(first, SearchMode::Fts(_));
+    let result = tracks_query_with(conn, params, first)?;
+
+    // v3: sin resultados exactos y con `fuzzy`, reintenta con trigramas (búsqueda ≥ 3 caracteres).
+    if is_fts && result.total == 0 && params.fuzzy == Some(true) {
+        if let Some(search) = params.search.as_deref() {
+            if search.trim().chars().count() >= 3 {
+                let ids = fuzzy_candidate_ids(conn, search)?;
+                if !ids.is_empty() {
+                    let ids_json = serde_json::to_string(&ids).map_err(|e| {
+                        AppError::Internal(format!("Failed to serialize fuzzy ids: {e}"))
+                    })?;
+                    return tracks_query_with(conn, params, SearchMode::Fuzzy(ids_json));
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn tracks_query_with(
+    conn: &Connection,
+    params: &TracksQueryParams,
+    search: SearchMode,
+) -> AppResult<TracksQueryResult> {
     let limit = params.limit.max(0);
     let offset = params.offset.max(0);
-    let fts_query = params.search.as_deref().and_then(escape_fts5_query);
+    let natural = natural_sort_enabled(conn, params.natural_sort);
 
     let mut where_clauses = Vec::new();
-    let mut filter_params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    let mut filter_params: SqlParams = Vec::new();
+    let mut join_params: SqlParams = Vec::new();
 
     let mut is_smart_playlist = false;
     let mut playlist_join = "";
@@ -949,10 +1402,14 @@ pub fn tracks_query(conn: &Connection, params: &TracksQueryParams) -> AppResult<
             if let Ok(rules) = serde_json::from_str::<SmartPlaylistRules>(rj) {
                 is_smart_playlist = true;
                 let (sw, sp) = build_smart_rules_where(&rules);
+                // Las reglas usan el alias `t`; dentro de la subconsulta se reescriben a `t_sub`
+                // para no correlacionarlas con la consulta exterior.
+                let sw = sw.replace("t.", "t_sub.");
                 if let Some(lim) = rules.limit {
                     if lim > 0 {
+                        let order = smart_order_sql(&rules, "t_sub", natural);
                         let subquery = format!(
-                            "t.id IN (SELECT t_sub.id FROM track t_sub JOIN root ro ON t_sub.root_id = ro.id WHERE t_sub.missing = 0 AND {sw} ORDER BY t_sub.added_at DESC, t_sub.id ASC LIMIT {lim})"
+                            "t.id IN (SELECT t_sub.id FROM track t_sub JOIN root ro ON t_sub.root_id = ro.id WHERE t_sub.missing = 0 AND {sw} ORDER BY {order} LIMIT {lim})"
                         );
                         where_clauses.push(subquery);
                         filter_params.extend(sp);
@@ -976,12 +1433,17 @@ pub fn tracks_query(conn: &Connection, params: &TracksQueryParams) -> AppResult<
         }
     }
 
-    let fts_join = if let Some(ref fts) = fts_query {
-        where_clauses.push("fts.track_fts MATCH ?".to_string());
-        filter_params.push(Box::new(fts.clone()));
-        "JOIN track_fts fts ON fts.rowid = t.id"
-    } else {
-        ""
+    let (search_join, fuzzy_order) = match search {
+        SearchMode::None => ("", false),
+        SearchMode::Fts(fts) => {
+            where_clauses.push("fts.track_fts MATCH ?".to_string());
+            filter_params.push(Box::new(fts));
+            ("JOIN track_fts fts ON fts.rowid = t.id", false)
+        }
+        SearchMode::Fuzzy(ids_json) => {
+            join_params.push(Box::new(ids_json));
+            ("JOIN json_each(?) fz ON fz.value = t.id", true)
+        }
     };
 
     if params.favorites_only == Some(true) {
@@ -995,10 +1457,15 @@ pub fn tracks_query(conn: &Connection, params: &TracksQueryParams) -> AppResult<
     }
 
     if let Some(ref art) = params.artist {
+        // v3: también coincide con los artistas normalizados (`track_artist`), de modo que un
+        // artista de "A feat. B" o "A; B" muestra sus pistas.
         where_clauses.push(
-            "COALESCE(NULLIF(TRIM(t.artist), ''), 'Artista desconocido') = ? COLLATE NOCASE"
+            "(COALESCE(NULLIF(TRIM(t.artist), ''), 'Artista desconocido') = ? COLLATE NOCASE \
+             OR EXISTS (SELECT 1 FROM track_artist ta_f WHERE ta_f.track_id = t.id \
+             AND ta_f.name = ? COLLATE NOCASE))"
                 .to_string(),
         );
+        filter_params.push(Box::new(art.clone()));
         filter_params.push(Box::new(art.clone()));
     }
 
@@ -1038,17 +1505,43 @@ pub fn tracks_query(conn: &Connection, params: &TracksQueryParams) -> AppResult<
         }
     }
 
+    // v3: género normalizado, rango de años, valoración mínima y solo ausentes.
+    if let Some(ref genre) = params.genre {
+        where_clauses.push(
+            "EXISTS (SELECT 1 FROM track_genre tg_f WHERE tg_f.track_id = t.id AND tg_f.name = ? COLLATE NOCASE)"
+                .to_string(),
+        );
+        filter_params.push(Box::new(genre.clone()));
+    }
+    if let Some(year_from) = params.year_from {
+        where_clauses.push("t.year >= ?".to_string());
+        filter_params.push(Box::new(year_from));
+    }
+    if let Some(year_to) = params.year_to {
+        where_clauses.push("t.year <= ?".to_string());
+        filter_params.push(Box::new(year_to));
+    }
+    if let Some(min_rating) = params.min_rating {
+        where_clauses.push("t.rating >= ?".to_string());
+        filter_params.push(Box::new(min_rating));
+    }
+    if params.missing_only == Some(true) {
+        where_clauses.push("t.missing = 1".to_string());
+    }
+
     let where_sql = if where_clauses.is_empty() {
         String::new()
     } else {
         format!("WHERE {}", where_clauses.join(" AND "))
     };
 
-    let count_sql = format!("SELECT COUNT(*) FROM track t {playlist_join} {fts_join} {where_sql};");
+    // Orden de parámetros: los del JOIN de búsqueda difusa preceden a los del WHERE.
+    let mut param_refs: Vec<&dyn rusqlite::types::ToSql> =
+        join_params.iter().map(|b| b.as_ref()).collect();
+    param_refs.extend(filter_params.iter().map(|b| b.as_ref()));
 
-    let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-        filter_params.iter().map(|b| b.as_ref()).collect();
-
+    let count_sql =
+        format!("SELECT COUNT(*) FROM track t {search_join} {playlist_join} {where_sql};");
     let total: i64 = conn.query_row(&count_sql, rusqlite::params_from_iter(&param_refs), |r| {
         r.get(0)
     })?;
@@ -1061,61 +1554,50 @@ pub fn tracks_query(conn: &Connection, params: &TracksQueryParams) -> AppResult<
     }
 
     let order_by = if let Some(sort_key) = params.sort {
-        let dir_str = match params.dir.unwrap_or(SortDir::Asc) {
-            SortDir::Asc => "ASC",
-            SortDir::Desc => "DESC",
-        };
-        let col = match sort_key {
-            SortKey::Title => "t.title COLLATE NOCASE",
-            SortKey::Artist => "t.artist COLLATE NOCASE",
-            SortKey::Album => "t.album COLLATE NOCASE",
-            SortKey::DurationMs => "t.duration_ms",
-            SortKey::AddedAt => "t.added_at",
-            SortKey::PlayCount => "t.play_count",
-            SortKey::Year => "t.year",
-            SortKey::Mtime => "t.mtime",
-            SortKey::Ctime => "COALESCE(t.ctime, t.mtime)",
-        };
-        format!("{col} {dir_str}, t.id ASC")
+        order_by_sql(sort_key, params.dir.unwrap_or(SortDir::Asc), "t", natural)
+    } else if fuzzy_order {
+        "CAST(fz.key AS INTEGER) ASC, t.id ASC".to_string()
     } else if params.playlist_id.is_some() && !is_smart_playlist {
         "pt.position ASC, t.id ASC".to_string()
     } else {
         "t.added_at DESC, t.id ASC".to_string()
     };
 
-    let items_sql = format!(
-        r#"
-        SELECT
-            t.id,
-            t.root_id,
-            t.path,
-            t.title,
-            t.artist,
-            t.album,
-            t.album_artist,
-            t.track_no,
-            t.disc_no,
-            t.year,
-            t.genre,
-            t.duration_ms,
-            a.cache_path AS artwork_path,
-            a.dominant_color AS dominant_color,
-            t.favorite,
-            t.play_count,
-            t.last_played_at,
-            t.added_at,
-            t.missing,
-            t.mtime,
-            t.ctime
-        FROM track t
-        LEFT JOIN artwork a ON t.artwork_id = a.id
-        {playlist_join}
-        {fts_join}
-        {where_sql}
-        ORDER BY {order_by}
-        LIMIT ? OFFSET ?;
-        "#
-    );
+    let items_sql = if params.sort.is_some() {
+        // Con orden explícito se pagina primero solo por ID (registros de ordenación pequeños,
+        // relevante con la collation `NATURAL`, que no tiene índice) y después se leen las filas
+        // completas de la página. El orden solo depende de columnas de `t`.
+        format!(
+            r#"
+            SELECT {TRACK_ROW_COLUMNS}
+            FROM (
+                SELECT t.id AS page_id
+                FROM track t
+                {search_join}
+                {playlist_join}
+                {where_sql}
+                ORDER BY {order_by}
+                LIMIT ? OFFSET ?
+            ) page
+            JOIN track t ON t.id = page.page_id
+            LEFT JOIN artwork a ON t.artwork_id = a.id
+            ORDER BY {order_by};
+            "#
+        )
+    } else {
+        format!(
+            r#"
+            SELECT {TRACK_ROW_COLUMNS}
+            FROM track t
+            {search_join}
+            LEFT JOIN artwork a ON t.artwork_id = a.id
+            {playlist_join}
+            {where_sql}
+            ORDER BY {order_by}
+            LIMIT ? OFFSET ?;
+            "#
+        )
+    };
 
     let mut item_param_refs = param_refs;
     item_param_refs.push(&limit);
@@ -1136,54 +1618,109 @@ pub fn tracks_query(conn: &Connection, params: &TracksQueryParams) -> AppResult<
 // Detalle, enlaces y mutación de pistas
 // ---------------------------------------------------------------------------
 
+fn parse_replaygain_source(s: Option<String>) -> Option<ReplayGainSource> {
+    match s.as_deref() {
+        Some("tag") => Some(ReplayGainSource::Tag),
+        Some("analyzed") => Some(ReplayGainSource::Analyzed),
+        _ => None,
+    }
+}
+
+/// Artistas normalizados de una pista ordenados por rol (`main`, `feat`, `album`) y posición.
+pub fn get_track_artists(conn: &Connection, track_id: i64) -> AppResult<Vec<TrackArtist>> {
+    let mut stmt = conn.prepare_cached(
+        r#"
+        SELECT name, role FROM track_artist
+        WHERE track_id = ?1
+        ORDER BY CASE role WHEN 'main' THEN 0 WHEN 'feat' THEN 1 ELSE 2 END, position ASC, name ASC;
+        "#,
+    )?;
+    let rows = stmt.query_map([track_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (name, role) = row?;
+        out.push(TrackArtist {
+            name,
+            role: normalize::parse_role(&role)?,
+        });
+    }
+    Ok(out)
+}
+
+/// Géneros normalizados de una pista (orden alfabético).
+pub fn get_track_genres(conn: &Connection, track_id: i64) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT name FROM track_genre WHERE track_id = ?1 ORDER BY name COLLATE NOCASE ASC;",
+    )?;
+    let rows = stmt.query_map([track_id], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
 /// Obtiene el detalle completo de una pista por su ID, incluyendo enlaces y metadatos técnicos.
 pub fn get_track_detail(conn: &Connection, id: i64) -> AppResult<TrackDetail> {
-    let detail_opt = conn.query_row(
-        r#"
-        SELECT
-            t.id,
-            t.root_id,
-            t.path,
-            t.title,
-            t.artist,
-            t.album,
-            t.album_artist,
-            t.track_no,
-            t.disc_no,
-            t.year,
-            t.genre,
-            t.duration_ms,
-            a.cache_path AS artwork_path,
-            a.dominant_color AS dominant_color,
-            t.favorite,
-            t.play_count,
-            t.last_played_at,
-            t.added_at,
-            t.missing,
-            t.size,
-            t.mtime,
-            t.sample_rate,
-            t.bitrate,
-            t.codec,
-            t.replaygain_db,
-            ro.kind AS root_kind,
-            t.notes,
-            t.custom_tags,
-            t.waveform,
-            t.resume_pos_ms,
-            t.ctime
-        FROM track t
-        JOIN root ro ON t.root_id = ro.id
-        LEFT JOIN artwork a ON t.artwork_id = a.id
-        WHERE t.id = ?1;
-        "#,
-        [id],
-        |r| {
-            let favorite_int: i64 = r.get(14)?;
-            let missing_int: i64 = r.get(18)?;
-            let root_kind_str: String = r.get(25)?;
-            Ok((
-                TrackRow {
+    let detail_opt = conn
+        .query_row(
+            r#"
+            SELECT
+                t.id,
+                t.root_id,
+                t.path,
+                t.title,
+                t.artist,
+                t.album,
+                t.album_artist,
+                t.track_no,
+                t.disc_no,
+                t.year,
+                t.genre,
+                t.duration_ms,
+                a.cache_path AS artwork_path,
+                a.dominant_color AS dominant_color,
+                t.favorite,
+                t.play_count,
+                t.last_played_at,
+                t.added_at,
+                t.missing,
+                t.size,
+                t.mtime,
+                t.sample_rate,
+                t.bitrate,
+                t.codec,
+                t.replaygain_db,
+                ro.kind AS root_kind,
+                t.notes,
+                t.custom_tags,
+                t.waveform,
+                t.resume_pos_ms,
+                t.ctime,
+                t.rating,
+                t.skip_count,
+                t.title_sort,
+                t.artist_sort,
+                t.album_sort,
+                t.album_artist_sort,
+                t.replaygain_source,
+                t.loudness_lufs,
+                t.eq_preset_id
+            FROM track t
+            JOIN root ro ON t.root_id = ro.id
+            LEFT JOIN artwork a ON t.artwork_id = a.id
+            WHERE t.id = ?1;
+            "#,
+            [id],
+            |r| {
+                let favorite_int: i64 = r.get(14)?;
+                let missing_int: i64 = r.get(18)?;
+                let root_kind_str: String = r.get(25)?;
+                let custom_tags_raw: Option<String> = r.get(27)?;
+                let waveform_bytes: Option<Vec<u8>> = r.get(28)?;
+                let detail = TrackDetail {
                     id: r.get(0)?,
                     root_id: r.get(1)?,
                     path: r.get(2)?,
@@ -1202,47 +1739,44 @@ pub fn get_track_detail(conn: &Connection, id: i64) -> AppResult<TrackDetail> {
                     play_count: r.get(15)?,
                     last_played_at: r.get(16)?,
                     added_at: r.get(17)?,
+                    missing: missing_int != 0,
+                    size: r.get(19)?,
                     mtime: r.get(20)?,
                     ctime: r.get(30)?,
-                    missing: missing_int != 0,
-                },
-                r.get::<_, i64>(19)?,
-                r.get::<_, i64>(20)?,
-                r.get::<_, Option<i32>>(21)?,
-                r.get::<_, Option<i32>>(22)?,
-                r.get::<_, Option<String>>(23)?,
-                r.get::<_, Option<f64>>(24)?,
-                root_kind_str,
-                r.get::<_, Option<String>>(26)?,
-                r.get::<_, Option<String>>(27)?,
-                r.get::<_, Option<Vec<u8>>>(28)?,
-                r.get::<_, Option<i64>>(29)?,
-            ))
-        },
-    );
+                    sample_rate: r.get(21)?,
+                    bitrate: r.get(22)?,
+                    codec: r.get(23)?,
+                    replaygain_db: r.get(24)?,
+                    // Se resuelve fuera del cierre (puede fallar con `AppError`).
+                    root_kind: RootKind::Local,
+                    links: Vec::new(),
+                    notes: r.get(26)?,
+                    custom_tags: Vec::new(),
+                    waveform: waveform_bytes
+                        .map(|bytes| bytes.into_iter().map(|b| b as f32 / 255.0).collect()),
+                    resume_pos_ms: r.get(29)?,
+                    rating: r.get(31)?,
+                    skip_count: r.get(32)?,
+                    title_sort: r.get(33)?,
+                    artist_sort: r.get(34)?,
+                    album_sort: r.get(35)?,
+                    album_artist_sort: r.get(36)?,
+                    replaygain_source: parse_replaygain_source(r.get(37)?),
+                    loudness_lufs: r.get(38)?,
+                    eq_preset_id: r.get(39)?,
+                    artists: Vec::new(),
+                    genres: Vec::new(),
+                };
+                Ok((detail, root_kind_str, custom_tags_raw))
+            },
+        )
+        .optional()?;
 
-    let (
-        row,
-        size,
-        mtime,
-        sample_rate,
-        bitrate,
-        codec,
-        replaygain_db,
-        root_kind_str,
-        notes,
-        custom_tags_raw,
-        waveform_bytes,
-        resume_pos_ms,
-    ) = match detail_opt {
-        Ok(val) => val,
-        Err(rusqlite::Error::QueryReturnedNoRows) => {
-            return Err(AppError::NotFound(format!("Track with id {id} not found")));
-        }
-        Err(e) => return Err(AppError::Db(e.to_string())),
+    let Some((mut detail, root_kind_str, custom_tags_raw)) = detail_opt else {
+        return Err(AppError::NotFound(format!("Track with id {id} not found")));
     };
 
-    let root_kind = parse_root_kind(&root_kind_str)?;
+    detail.root_kind = parse_root_kind(&root_kind_str)?;
 
     let mut link_stmt = conn
         .prepare("SELECT platform, url FROM track_link WHERE track_id = ?1 ORDER BY rowid ASC;")?;
@@ -1252,13 +1786,11 @@ pub fn get_track_detail(conn: &Connection, id: i64) -> AppResult<TrackDetail> {
             url: r.get(1)?,
         })
     })?;
-
-    let mut links = Vec::new();
     for l in link_rows {
-        links.push(l?);
+        detail.links.push(l?);
     }
 
-    let custom_tags = match custom_tags_raw {
+    detail.custom_tags = match custom_tags_raw {
         Some(s) => {
             if let Ok(vec) = serde_json::from_str::<Vec<String>>(&s) {
                 vec
@@ -1272,57 +1804,25 @@ pub fn get_track_detail(conn: &Connection, id: i64) -> AppResult<TrackDetail> {
         None => Vec::new(),
     };
 
-    let waveform = waveform_bytes.map(|bytes| {
-        bytes
-            .into_iter()
-            .map(|b| b as f32 / 255.0)
-            .collect::<Vec<f32>>()
-    });
+    detail.artists = get_track_artists(conn, id)?;
+    detail.genres = get_track_genres(conn, id)?;
 
-    Ok(TrackDetail {
-        id: row.id,
-        root_id: row.root_id,
-        path: row.path,
-        title: row.title,
-        artist: row.artist,
-        album: row.album,
-        album_artist: row.album_artist,
-        track_no: row.track_no,
-        disc_no: row.disc_no,
-        year: row.year,
-        genre: row.genre,
-        duration_ms: row.duration_ms,
-        artwork_path: row.artwork_path,
-        dominant_color: row.dominant_color,
-        favorite: row.favorite,
-        play_count: row.play_count,
-        last_played_at: row.last_played_at,
-        added_at: row.added_at,
-        missing: row.missing,
-        size,
-        mtime,
-        ctime: row.ctime,
-        sample_rate,
-        bitrate,
-        codec,
-        replaygain_db,
-        root_kind,
-        links,
-        notes,
-        custom_tags,
-        waveform,
-        resume_pos_ms,
-    })
+    Ok(detail)
 }
 
-/// Actualiza metadatos editables de una pista usando un `TrackPatch`.
-pub fn update_track_metadata(
-    conn: &Connection,
-    id: i64,
-    patch: &TrackPatch,
-) -> AppResult<TrackDetail> {
+fn validate_rating(rating: Option<i32>) -> AppResult<()> {
+    match rating {
+        Some(v) if !(1..=5).contains(&v) => Err(AppError::InvalidInput(format!(
+            "La valoración debe estar entre 1 y 5: {v}"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Traduce un `TrackPatch` a cláusulas `SET` y parámetros (v2 + v3).
+fn patch_set_clauses(patch: &TrackPatch) -> AppResult<(Vec<&'static str>, SqlParams)> {
     let mut set_clauses = Vec::new();
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+    let mut params: SqlParams = Vec::new();
 
     if let Some(ref title) = patch.title {
         set_clauses.push("title = ?");
@@ -1378,6 +1878,44 @@ pub fn update_track_metadata(
         set_clauses.push("replaygain_db = ?");
         params.push(Box::new(*rg));
     }
+    // v3
+    if let Some(rating) = patch.rating {
+        validate_rating(rating)?;
+        set_clauses.push("rating = ?");
+        params.push(Box::new(rating));
+    }
+    if let Some(ref v) = patch.title_sort {
+        set_clauses.push("title_sort = ?");
+        params.push(Box::new(v.clone()));
+    }
+    if let Some(ref v) = patch.artist_sort {
+        set_clauses.push("artist_sort = ?");
+        params.push(Box::new(v.clone()));
+    }
+    if let Some(ref v) = patch.album_sort {
+        set_clauses.push("album_sort = ?");
+        params.push(Box::new(v.clone()));
+    }
+    if let Some(ref v) = patch.album_artist_sort {
+        set_clauses.push("album_artist_sort = ?");
+        params.push(Box::new(v.clone()));
+    }
+
+    Ok((set_clauses, params))
+}
+
+/// `true` si el parche modifica campos que alimentan `track_artist`/`track_genre`.
+fn patch_touches_normalized(patch: &TrackPatch) -> bool {
+    patch.artist.is_some() || patch.album_artist.is_some() || patch.genre.is_some()
+}
+
+/// Actualiza metadatos editables de una pista usando un `TrackPatch`.
+pub fn update_track_metadata(
+    conn: &Connection,
+    id: i64,
+    patch: &TrackPatch,
+) -> AppResult<TrackDetail> {
+    let (set_clauses, mut params) = patch_set_clauses(patch)?;
 
     if set_clauses.is_empty() {
         return get_track_detail(conn, id);
@@ -1390,6 +1928,10 @@ pub fn update_track_metadata(
     let rows = conn.execute(&sql, rusqlite::params_from_iter(&param_refs))?;
     if rows == 0 {
         return Err(AppError::NotFound(format!("Track with id {id} not found")));
+    }
+    if patch_touches_normalized(patch) {
+        let settings = get_settings(conn)?;
+        normalize::refresh_track_artists_genres(conn, id, &settings)?;
     }
 
     get_track_detail(conn, id)
@@ -1405,69 +1947,15 @@ pub fn batch_update_tracks(
         return Ok(0);
     }
 
-    let mut set_clauses = Vec::new();
-    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
-
-    if let Some(ref title) = patch.title {
-        set_clauses.push("title = ?");
-        params.push(Box::new(title.clone()));
-    }
-    if let Some(ref artist) = patch.artist {
-        set_clauses.push("artist = ?");
-        params.push(Box::new(artist.clone()));
-    }
-    if let Some(ref album) = patch.album {
-        set_clauses.push("album = ?");
-        params.push(Box::new(album.clone()));
-    }
-    if let Some(ref album_artist) = patch.album_artist {
-        set_clauses.push("album_artist = ?");
-        params.push(Box::new(album_artist.clone()));
-    }
-    if let Some(ref track_no) = patch.track_no {
-        set_clauses.push("track_no = ?");
-        params.push(Box::new(*track_no));
-    }
-    if let Some(ref disc_no) = patch.disc_no {
-        set_clauses.push("disc_no = ?");
-        params.push(Box::new(*disc_no));
-    }
-    if let Some(ref year) = patch.year {
-        set_clauses.push("year = ?");
-        params.push(Box::new(*year));
-    }
-    if let Some(ref genre) = patch.genre {
-        set_clauses.push("genre = ?");
-        params.push(Box::new(genre.clone()));
-    }
-    if let Some(ref notes) = patch.notes {
-        set_clauses.push("notes = ?");
-        params.push(Box::new(notes.clone()));
-    }
-    if let Some(ref tags_opt) = patch.custom_tags {
-        set_clauses.push("custom_tags = ?");
-        match tags_opt {
-            Some(tags) => {
-                let tags_json = serde_json::to_string(tags).map_err(|e| {
-                    AppError::Internal(format!("Failed to serialize custom_tags: {e}"))
-                })?;
-                params.push(Box::new(Some(tags_json)));
-            }
-            None => {
-                params.push(Box::new(Option::<String>::None));
-            }
-        }
-    }
-    if let Some(ref rg) = patch.replaygain_db {
-        set_clauses.push("replaygain_db = ?");
-        params.push(Box::new(*rg));
-    }
+    let (set_clauses, params) = patch_set_clauses(patch)?;
 
     if set_clauses.is_empty() {
         return Ok(0);
     }
 
     let tx = conn.transaction()?;
+    let settings = get_settings(&tx)?;
+    let refresh = patch_touches_normalized(patch);
     let sql = format!("UPDATE track SET {} WHERE id = ?;", set_clauses.join(", "));
     let mut stmt = tx.prepare(&sql)?;
 
@@ -1477,12 +1965,282 @@ pub fn batch_update_tracks(
             params.iter().map(|b| b.as_ref()).collect();
         row_params.push(&id);
         let count = stmt.execute(rusqlite::params_from_iter(&row_params))?;
+        if count > 0 && refresh {
+            normalize::refresh_track_artists_genres(&tx, id, &settings)?;
+        }
         updated_count += count;
     }
 
     drop(stmt);
     tx.commit()?;
     Ok(updated_count)
+}
+
+/// v3: asigna (1..5) o quita (`None`) la valoración de una pista.
+pub fn set_track_rating(conn: &Connection, id: i64, rating: Option<i32>) -> AppResult<()> {
+    validate_rating(rating)?;
+    let rows = conn.execute(
+        "UPDATE track SET rating = ?1 WHERE id = ?2;",
+        rusqlite::params![rating, id],
+    )?;
+    if rows == 0 {
+        return Err(AppError::NotFound(format!("Track with id {id} not found")));
+    }
+    Ok(())
+}
+
+/// v3: guarda el resultado del análisis EBU R128 (`loudness_lufs`, `replaygain_db` con referencia
+/// -18 LUFS y `replaygain_source = 'analyzed'`). No escribe si la pista tiene ReplayGain de
+/// etiquetas: `replaygain_source = 'tag'` o, en bases anteriores a v5, un `replaygain_db`
+/// sin origen registrado. Devuelve `true` si se escribió.
+pub fn set_track_loudness(conn: &Connection, id: i64, lufs: f64, gain_db: f64) -> AppResult<bool> {
+    let source: Option<(Option<String>, Option<f64>)> = conn
+        .query_row(
+            "SELECT replaygain_source, replaygain_db FROM track WHERE id = ?1;",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((source, current_db)) = source else {
+        return Err(AppError::NotFound(format!("Track with id {id} not found")));
+    };
+    let from_tags = match source.as_deref() {
+        Some("tag") => true,
+        Some(_) => false,
+        None => current_db.is_some(),
+    };
+    if from_tags {
+        return Ok(false);
+    }
+    conn.execute(
+        r#"
+        UPDATE track
+        SET loudness_lufs = ?1, replaygain_db = ?2, replaygain_source = 'analyzed'
+        WHERE id = ?3 AND (replaygain_source IS NULL OR replaygain_source <> 'tag');
+        "#,
+        rusqlite::params![lufs, gain_db, id],
+    )?;
+    Ok(true)
+}
+
+// ---------------------------------------------------------------------------
+// Vistas v3: géneros, años, duplicados y limpieza
+// ---------------------------------------------------------------------------
+
+/// Resumen de la vista Géneros (desde `track_genre`, pistas disponibles).
+pub fn list_genres(conn: &Connection) -> AppResult<Vec<GenreSummary>> {
+    let mut stmt = conn.prepare(
+        r#"
+        WITH grp AS (
+            SELECT
+                MIN(g.name) AS genre,
+                COUNT(DISTINCT t.id) AS track_count,
+                COALESCE(SUM(t.duration_ms), 0) AS duration_ms
+            FROM track_genre g
+            JOIN track t ON t.id = g.track_id
+            WHERE t.missing = 0
+            GROUP BY g.name COLLATE NOCASE
+        )
+        SELECT
+            grp.genre,
+            grp.track_count,
+            grp.duration_ms,
+            (
+                SELECT a2.cache_path
+                FROM track_genre g2
+                JOIN track t2 ON t2.id = g2.track_id
+                JOIN artwork a2 ON a2.id = t2.artwork_id
+                WHERE g2.name = grp.genre COLLATE NOCASE AND t2.missing = 0
+                ORDER BY t2.play_count DESC, t2.id ASC
+                LIMIT 1
+            ) AS artwork_path
+        FROM grp
+        ORDER BY grp.genre COLLATE NOCASE ASC;
+        "#,
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(GenreSummary {
+            genre: r.get(0)?,
+            track_count: r.get(1)?,
+            duration_ms: r.get(2)?,
+            artwork_path: r.get(3)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Resumen de la vista Años/Décadas (años ascendentes; pistas sin año al final).
+pub fn list_years(conn: &Connection) -> AppResult<Vec<YearSummary>> {
+    let mut stmt = conn.prepare(
+        r#"
+        SELECT
+            t.year,
+            CASE WHEN t.year IS NULL THEN NULL ELSE (t.year / 10) * 10 END AS decade,
+            COUNT(*) AS track_count,
+            COALESCE(SUM(t.duration_ms), 0) AS duration_ms
+        FROM track t
+        WHERE t.missing = 0
+        GROUP BY t.year
+        ORDER BY t.year IS NULL ASC, t.year ASC;
+        "#,
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(YearSummary {
+            year: r.get(0)?,
+            decade: r.get(1)?,
+            track_count: r.get(2)?,
+            duration_ms: r.get(3)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Normaliza texto para comparar duplicados: minúsculas, espacios colapsados y recortados.
+fn normalize_dup_text(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Tolerancia de duración para duplicados por metadatos (±2 s).
+const DUPLICATE_DURATION_TOLERANCE_MS: i64 = 2000;
+
+/// Busca pistas duplicadas (`ipc.md` §2.3) entre las disponibles:
+/// - `metadata`: mismo título y artista normalizados y duración ±2 s (agrupación encadenada);
+/// - `fileSize`: mismo tamaño y misma duración.
+///
+/// Cada grupo tiene ≥ 2 IDs ordenados; un grupo `fileSize` idéntico a uno `metadata` se omite.
+pub fn find_duplicates(conn: &Connection) -> AppResult<Vec<DuplicateGroup>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, artist, duration_ms, size FROM track WHERE missing = 0 ORDER BY id ASC;",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, Option<i64>>(3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    })?;
+
+    let mut by_meta: HashMap<(String, String), Vec<(i64, i64)>> = HashMap::new();
+    let mut by_size: HashMap<(i64, Option<i64>), Vec<i64>> = HashMap::new();
+    for row in rows {
+        let (id, title, artist, duration, size) = row?;
+        let title_n = normalize_dup_text(title.as_deref().unwrap_or(""));
+        if !title_n.is_empty() {
+            if let Some(d) = duration {
+                let artist_n = normalize_dup_text(artist.as_deref().unwrap_or(""));
+                by_meta
+                    .entry((title_n, artist_n))
+                    .or_default()
+                    .push((d, id));
+            }
+        }
+        if size > 0 {
+            by_size.entry((size, duration)).or_default().push(id);
+        }
+    }
+
+    let mut groups: Vec<DuplicateGroup> = Vec::new();
+    for (_, mut items) in by_meta {
+        if items.len() < 2 {
+            continue;
+        }
+        items.sort_unstable();
+        let mut current: Vec<i64> = Vec::new();
+        let mut last_duration: Option<i64> = None;
+        for (d, id) in items {
+            match last_duration {
+                Some(prev) if d - prev <= DUPLICATE_DURATION_TOLERANCE_MS => current.push(id),
+                _ => {
+                    if current.len() >= 2 {
+                        current.sort_unstable();
+                        groups.push(DuplicateGroup {
+                            reason: DuplicateReason::Metadata,
+                            track_ids: std::mem::take(&mut current),
+                        });
+                    }
+                    current = vec![id];
+                }
+            }
+            last_duration = Some(d);
+        }
+        if current.len() >= 2 {
+            current.sort_unstable();
+            groups.push(DuplicateGroup {
+                reason: DuplicateReason::Metadata,
+                track_ids: current,
+            });
+        }
+    }
+
+    for (_, mut ids) in by_size {
+        if ids.len() < 2 {
+            continue;
+        }
+        ids.sort_unstable();
+        let already = groups.iter().any(|g| g.track_ids == ids);
+        if !already {
+            groups.push(DuplicateGroup {
+                reason: DuplicateReason::FileSize,
+                track_ids: ids,
+            });
+        }
+    }
+
+    groups.sort_by(|a, b| {
+        a.track_ids
+            .first()
+            .cmp(&b.track_ids.first())
+            .then_with(|| (a.reason as u8).cmp(&(b.reason as u8)))
+    });
+    Ok(groups)
+}
+
+/// Borra pistas ausentes (`missing = 1`). Con `ids = None` borra todas; con una lista solo las
+/// indicadas que sigan ausentes. Devuelve las filas borradas.
+pub fn purge_missing(conn: &Connection, ids: Option<&[i64]>) -> AppResult<usize> {
+    let rows = match ids {
+        None => conn.execute("DELETE FROM track WHERE missing = 1;", [])?,
+        Some([]) => 0,
+        Some(list) => {
+            let ids_json = serde_json::to_string(list)
+                .map_err(|e| AppError::Internal(format!("Failed to serialize ids: {e}")))?;
+            conn.execute(
+                "DELETE FROM track WHERE missing = 1 AND id IN (SELECT value FROM json_each(?1));",
+                [ids_json],
+            )?
+        }
+    };
+    Ok(rows)
+}
+
+/// Quita pistas de la biblioteca (estén o no presentes en disco) sin tocar nunca los archivos.
+///
+/// Las filas dependientes (`playlist_track`, `play_event`, `track_artist`, `track_genre`,
+/// `track_link`, `bookmark`) se eliminan por `ON DELETE CASCADE`. Devuelve las filas borradas.
+pub fn remove_tracks(conn: &Connection, ids: &[i64]) -> AppResult<usize> {
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let ids_json = serde_json::to_string(ids)
+        .map_err(|e| AppError::Internal(format!("Failed to serialize ids: {e}")))?;
+    let rows = conn.execute(
+        "DELETE FROM track WHERE id IN (SELECT value FROM json_each(?1));",
+        [ids_json],
+    )?;
+    Ok(rows)
 }
 
 /// Guarda o limpia la posición de reanudación (ms) de una pista larga.
@@ -1613,27 +2371,14 @@ pub fn set_track_artwork(
     get_track_detail(conn, track_id)
 }
 
-/// Registra un evento de reproducción y actualiza el contador y última fecha en la pista.
+/// Registra una escucha completa (envoltorio de [`repo_stats::record_listen`] con `skipped = false`).
 pub fn record_play_event(
     conn: &Connection,
     track_id: i64,
     played_at: i64,
     listened_ms: i64,
 ) -> AppResult<()> {
-    conn.execute(
-        "INSERT INTO play_event (track_id, played_at, listened_ms) VALUES (?1, ?2, ?3);",
-        rusqlite::params![track_id, played_at, listened_ms],
-    )?;
-    let rows = conn.execute(
-        "UPDATE track SET play_count = play_count + 1, last_played_at = ?1 WHERE id = ?2;",
-        rusqlite::params![played_at, track_id],
-    )?;
-    if rows == 0 {
-        return Err(AppError::NotFound(format!(
-            "Track with id {track_id} not found"
-        )));
-    }
-    Ok(())
+    repo_stats::record_listen(conn, track_id, played_at, listened_ms, false)
 }
 
 /// Portadas propias de álbumes con al menos una pista en la raíz indicada: `(álbum, cache_path)`.

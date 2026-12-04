@@ -219,3 +219,19 @@ En `[data-style='bw']`:
 - `--radius-sm`: `0px`, `--radius-control`: `2px`, `--radius-panel`: `0px`, `--radius-round`: `50%`.
 - `--font-display`: `var(--font-sans)` (Manrope bold/tight-tracking editorial suizo).
 - Todas las variaciones estructurales de `bw` usan `:global([data-style='bw'])`, respetan cero hex/rgb/hsl literales fuera de `src/lib/styles/tokens.css`, prohíben animar `box-shadow` y mantienen intactos `neumorphic` y `retro-jp`.
+
+## 6. Colores dinámicos y moodbar (v3, Fase 7 — WP39)
+
+### 6.1 Acento dinámico desde la portada (`Settings.dynamicColors`)
+- Fuente: `TrackRow.dominantColor` (hex calculado en Rust al procesar la portada). Es un **dato**, no un literal de estilo: el único punto donde se convierte en CSS es `src/lib/stores/` (o una acción de `src/lib/actions/`), que fija en `<html>` la variable `--dyn-accent-source` mediante `style.setProperty`.
+- `tokens.css` define, por estilo y polaridad, el token derivado que usan los componentes:
+  - `--dyn-accent`: `color-mix(in oklch, var(--dyn-accent-source, var(--brand-magenta)) <peso>%, var(--brand-magenta))`, con el peso y la luminosidad acotados para mantener contraste WCAG 2.1 AA (≥ 4.5:1 en texto y ≥ 3:1 en controles) sobre `--surface` en cada tema.
+  - `--dyn-accent-soft`: variante para fondos y halos (≤ 24 % de opacidad mediante `color-mix` con `transparent`).
+- En `[data-style='bw']` y en alto contraste, `--dyn-accent` **= `--brand-magenta` del propio estilo** (el acento dinámico se ignora para conservar la paleta acromática y el contraste).
+- Con `dynamicColors: false` o sin `dominantColor`, `--dyn-accent-source` se elimina y `--dyn-accent` cae al acento de marca.
+- Solo cambian `color`, `background-color`, `border-color` y `fill`. Las transiciones de color duran `--dur-med` y se desactivan con `prefers-reduced-motion` / `data-reduced-motion`. Se mantiene la prohibición de animar `box-shadow`.
+
+### 6.2 Moodbar (`MoodbarData`, `Settings.showMoodbar`)
+- Se dibuja en `<canvas>` leyendo los colores con `getComputedStyle` de tres tokens nuevos por estilo y polaridad: `--mood-low`, `--mood-mid` y `--mood-high`. Cada segmento mezcla los tres según su energía `[graves, medios, agudos]`.
+- En `bw` los tres tokens son grises de la escala §5.1; en `retro-jp` se toman de la paleta §4.1.
+- Ningún componente define colores propios para la moodbar: solo lee los tokens.

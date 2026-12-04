@@ -6,6 +6,7 @@
     SortKey,
     TrackDetail,
     TrackRow,
+    TracksQueryParams,
     UpdateInfo,
     UpdateProgressEvent,
   } from './lib/ipc/types';
@@ -32,7 +33,7 @@
   import TopBar from './lib/components/TopBar.svelte';
   import UpdateBanner from './lib/components/UpdateBanner.svelte';
   import CatalogBanner from './lib/components/CatalogBanner.svelte';
-  import Sidebar from './lib/components/Sidebar.svelte';
+  import Sidebar, { type SidebarNav } from './lib/components/Sidebar.svelte';
   import PlayerBar from './lib/components/PlayerBar.svelte';
   import QueueDrawer from './lib/components/QueueDrawer.svelte';
   import TrackInfoDrawer from './lib/components/TrackInfoDrawer.svelte';
@@ -47,6 +48,12 @@
   import AlbumsView from './views/AlbumsView.svelte';
   import ArtistsView from './views/ArtistsView.svelte';
   import FoldersView from './views/FoldersView.svelte';
+  import GenresView from './views/GenresView.svelte';
+  import YearsView, { type YearRange } from './views/YearsView.svelte';
+  import HistoryView from './views/HistoryView.svelte';
+  import StatsView from './views/StatsView.svelte';
+  import DiscoverView from './views/DiscoverView.svelte';
+  import WrappedView from './views/WrappedView.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
 
   // Navegación de vistas
@@ -57,12 +64,17 @@
   // Rastrea si la ventana nativa ya se encuentra en modo mini para evitar llamadas IPC duplicadas
   // cuando el cambio lo inicia el propio backend (`app://enter-mini-mode` / `app://exit-mini-mode`).
   let windowInMiniMode = false;
-  let activeNav = $state<
-    'all' | 'albums' | 'artists' | 'folders' | 'favorites' | number | 'showcase' | 'settings'
-  >('all');
+  let activeNav = $state<SidebarNav>('all');
   let selectedAlbum = $state<string | null>(null);
   let selectedArtist = $state<string | null>(null);
   let selectedFolder = $state<{ path: string; name: string } | null>(null);
+  // WP45: filtros por género y por rango de años (vistas Géneros y Años/Décadas)
+  let selectedGenre = $state<string | null>(null);
+  let selectedYearRange = $state<YearRange | null>(null);
+  // WP45: filtros de la lista de pistas (valoración mínima, solo perdidas) y búsqueda aproximada
+  let minRating = $state(0);
+  let missingOnly = $state(false);
+  let fuzzyActive = $state(false);
   // Filtro por fecha de modificación/creación: solo se aplica al explorar una carpeta
   let dateFilter = $state<DateFilterState>({ ...DEFAULT_DATE_FILTER });
   let isCommandPaletteOpen = $state(false);
@@ -425,6 +437,8 @@
 
   // Título dinámico para la vista activa de biblioteca
   const viewTitle = $derived.by(() => {
+    if (selectedGenre) return `Género: ${selectedGenre}`;
+    if (selectedYearRange) return `Años: ${selectedYearRange.label}`;
     if (selectedAlbum) return `Álbum: ${selectedAlbum}`;
     if (selectedArtist) return `Artista: ${selectedArtist}`;
     if (selectedFolder) return `Carpeta: ${selectedFolder.name}`;
@@ -450,24 +464,42 @@
   let querySequence = 0;
   async function loadTracks() {
     const seq = ++querySequence;
+    const search = searchQuery;
+    const baseParams: TracksQueryParams = {
+      sort: sortKey,
+      dir: sortDir,
+      offset: 0,
+      limit: 10000,
+      favoritesOnly: activeNav === 'favorites',
+      playlistId: typeof activeNav === 'number' ? activeNav : undefined,
+      album: selectedAlbum ?? undefined,
+      artist: selectedArtist ?? undefined,
+      folderPrefix: selectedFolder?.path ?? undefined,
+      genre: selectedGenre ?? undefined,
+      yearFrom: selectedYearRange?.from,
+      yearTo: selectedYearRange?.to,
+      minRating: minRating > 0 ? minRating : undefined,
+      missingOnly: missingOnly ? true : undefined,
+      ...(selectedFolder ? resolveDateRange(dateFilter) : {}),
+    };
+
     try {
-      const res = await tracksQuery({
-        search: searchQuery,
-        sort: sortKey,
-        dir: sortDir,
-        offset: 0,
-        limit: 10000,
-        favoritesOnly: activeNav === 'favorites',
-        playlistId: typeof activeNav === 'number' ? activeNav : undefined,
-        album: selectedAlbum ?? undefined,
-        artist: selectedArtist ?? undefined,
-        folderPrefix: selectedFolder?.path ?? undefined,
-        ...(selectedFolder ? resolveDateRange(dateFilter) : {}),
-      });
+      let res = await tracksQuery({ ...baseParams, search });
+      let fuzzy = false;
+
+      // Búsqueda difusa automática cuando no hay resultados exactos (backend o mock).
+      if (search.trim().length > 0 && res.total === 0) {
+        const approx = await tracksQuery({ ...baseParams, search, fuzzy: true });
+        if (approx.total > 0) {
+          res = approx;
+          fuzzy = true;
+        }
+      }
 
       if (seq === querySequence) {
         tracks = res.items;
         totalTracksCount = res.total;
+        fuzzyActive = fuzzy;
       }
     } catch (err) {
       console.error('Error consultando pistas:', err);
@@ -501,6 +533,8 @@
     void libraryStore.pack?.phase;
     void libraryStore.catalogProgress?.phase;
     void libraryStore.catalogSyncState;
+    // Recarga también al cambiar las colecciones (vigilancia de carpetas, purga de perdidas…)
+    void libraryStore.albums;
     void loadTracks();
     void loadCounts();
   });
@@ -529,21 +563,24 @@
       if (view === 'showcase') activeNav = 'showcase';
       if (view === 'library' && (activeNav === 'settings' || activeNav === 'showcase')) {
         activeNav = 'all';
-        selectedAlbum = null;
-        selectedArtist = null;
-        selectedFolder = null;
+        resetSelections();
         void loadTracks();
       }
     }
   }
 
-  function handleSelectNav(
-    nav: 'all' | 'albums' | 'artists' | 'folders' | 'favorites' | number | 'showcase' | 'settings',
-  ) {
-    activeNav = nav;
+  /** Limpia los filtros de colección (álbum, artista, carpeta, género, años). */
+  function resetSelections() {
     selectedAlbum = null;
     selectedArtist = null;
     selectedFolder = null;
+    selectedGenre = null;
+    selectedYearRange = null;
+  }
+
+  function handleSelectNav(nav: SidebarNav) {
+    activeNav = nav;
+    resetSelections();
     if (nav === 'showcase') {
       activeView = 'showcase';
     } else if (nav === 'settings') {
@@ -579,6 +616,14 @@
         selectedFolder = null;
         activeView = 'library';
         await loadTracks();
+        break;
+      case 'nav:genres':
+      case 'nav:years':
+      case 'nav:history':
+      case 'nav:stats':
+      case 'nav:discover':
+      case 'nav:wrapped':
+        handleSelectNav(actionId.slice(4) as SidebarNav);
         break;
       case 'nav:favorites':
         activeNav = 'favorites';
@@ -970,16 +1015,45 @@
                 }
               }}
             />
+          {:else if activeNav === 'genres' && !selectedGenre}
+            <GenresView
+              onSelectGenre={(genre) => {
+                selectedGenre = genre;
+                void loadTracks();
+              }}
+              onPlayGenre={async (genre) => {
+                const res = await tracksQuery({ genre, offset: 0, limit: 10000 });
+                if (res.items.length > 0) {
+                  await playerStore.playTracks(
+                    res.items.map((t) => t.id),
+                    0,
+                  );
+                }
+              }}
+            />
+          {:else if activeNav === 'years' && !selectedYearRange}
+            <YearsView
+              onSelectRange={(range) => {
+                selectedYearRange = range;
+                void loadTracks();
+              }}
+            />
+          {:else if activeNav === 'history'}
+            <HistoryView />
+          {:else if activeNav === 'stats'}
+            <StatsView />
+          {:else if activeNav === 'discover'}
+            <DiscoverView onOpenWrapped={() => handleSelectNav('wrapped')} />
+          {:else if activeNav === 'wrapped'}
+            <WrappedView onBack={() => handleSelectNav('discover')} />
           {:else}
-            {#if selectedAlbum || selectedArtist || selectedFolder}
+            {#if selectedAlbum || selectedArtist || selectedFolder || selectedGenre || selectedYearRange}
               <div class="collection-filter-bar">
                 <NeuButton
                   variant="default"
                   size="sm"
                   onclick={() => {
-                    selectedAlbum = null;
-                    selectedArtist = null;
-                    selectedFolder = null;
+                    resetSelections();
                     void loadTracks();
                   }}
                   ariaLabel="Volver a la vista de colección"
@@ -990,11 +1064,19 @@
                       ? 'Álbumes'
                       : activeNav === 'artists'
                         ? 'Artistas'
-                        : 'Carpetas'}
+                        : activeNav === 'genres'
+                          ? 'Géneros'
+                          : activeNav === 'years'
+                            ? 'Años'
+                            : 'Carpetas'}
                   </span>
                 </NeuButton>
                 <span class="collection-filter-tag">
-                  Filtrando por: {selectedAlbum ?? selectedArtist ?? selectedFolder?.name}
+                  Filtrando por: {selectedAlbum ??
+                    selectedArtist ??
+                    selectedGenre ??
+                    selectedYearRange?.label ??
+                    selectedFolder?.name}
                 </span>
               </div>
             {/if}
@@ -1031,6 +1113,15 @@
                 void loadTracks();
                 void loadCounts();
                 void libraryStore.loadCollections();
+              }}
+              {minRating}
+              onMinRatingChange={(value) => (minRating = value)}
+              {missingOnly}
+              onMissingOnlyChange={(value) => (missingOnly = value)}
+              {fuzzyActive}
+              searchTerm={searchQuery}
+              onRatingChanged={() => {
+                if (sortKey === 'rating' || minRating > 0) void loadTracks();
               }}
             />
           {/if}

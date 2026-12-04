@@ -7,6 +7,7 @@ export default [
   {
     ignores: [
       'dist/**',
+      '.claude/**',
       'src-tauri/**',
       'node_modules/**',
       'docs/**',
