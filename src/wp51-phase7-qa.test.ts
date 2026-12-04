@@ -322,11 +322,15 @@ describe('WP51 · Pendientes cerrados', () => {
   });
 });
 
-describe('WP51 · 7. Versión 1.2.0', () => {
-  it('package.json, tauri.conf.json, Cargo.toml y Cargo.lock en 1.2.0', () => {
-    expect(JSON.parse(read('package.json')).version).toBe('1.2.0');
-    expect(JSON.parse(read('src-tauri/tauri.conf.json')).version).toBe('1.2.0');
-    expect(read('src-tauri/Cargo.toml')).toMatch(/^version = "1\.2\.0"$/m);
-    expect(read('src-tauri/Cargo.lock')).toMatch(/name = "cx-player"\r?\nversion = "1\.2\.0"/);
+describe('WP51 · 7. Versión coherente', () => {
+  it('package.json, tauri.conf.json, Cargo.toml y Cargo.lock comparten versión', () => {
+    const version: string = JSON.parse(read('package.json')).version;
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    const escaped = version.split('.').join('\\.');
+    expect(JSON.parse(read('src-tauri/tauri.conf.json')).version).toBe(version);
+    expect(read('src-tauri/Cargo.toml')).toMatch(new RegExp(`^version = "${escaped}"\\r?$`, 'm'));
+    expect(read('src-tauri/Cargo.lock')).toMatch(
+      new RegExp(`name = "cx-player"\\r?\\nversion = "${escaped}"`),
+    );
   });
 });

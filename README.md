@@ -1,125 +1,230 @@
+<div align="center">
+
+<img src="assets/brand/logo-mark.png" alt="Logo de CX Player" width="150" />
+
 # CX Player
 
-> Reproductor de música de escritorio con interfaz neumórfica, motor de audio de alto rendimiento y privacidad total.
+**Tu música, en tu equipo, con la cara que tú elijas.**
 
-Construido sobre **Tauri 2**, **Svelte 5** (runes) y **Rust**, diseñado para ofrecer una experiencia fluida, moderna y sin consumo innecesario de recursos.
+Reproductor de música para Windows con motor de audio en Rust, tres estilos visuales,<br />
+ecualizador paramétrico, estadísticas, letras karaoke y servidor propio para tu red local.
 
----
+[![Última versión](https://img.shields.io/github/v/release/TheMauCX/CX-Player-Music?label=versi%C3%B3n&color=C42BDD)](https://github.com/TheMauCX/CX-Player-Music/releases/latest)
+![Plataforma](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+![Tauri 2](https://img.shields.io/badge/Tauri-2-24C8DB)
+![Svelte 5](https://img.shields.io/badge/Svelte-5-FF3E00)
+![Rust](https://img.shields.io/badge/Rust-stable-B7410E)
+[![Licencia MIT](https://img.shields.io/badge/licencia-MIT-green)](LICENSE)
 
-## Características principales
+### [⬇️ Descargar para Windows](https://github.com/TheMauCX/CX-Player-Music/releases/latest)
 
-- **Motor de audio dedicado (Rust):**
-  - Soporte para formatos FLAC (16/24-bit), MP3, M4A/AAC, WAV, OGG y Opus.
-  - Reproducción continua (_gapless_), nivelación de volumen con _ReplayGain_, bucle A-B y temporizador de apagado (_sleep timer_).
-  - Hilo de audio en tiempo real sin bloqueos de mutex ni pausas de recolección de basura.
+Instalador de unos 8 MB · sin cuentas · sin anuncios · sin telemetría
 
-- **Diseño neumórfico:**
-  - Sistema de diseño de superficies suaves (_soft UI_) basado exclusivamente en tokens CSS.
-  - Modos Claro, Oscuro y Alto Contraste con soporte para preferencias del sistema (`prefers-reduced-motion`).
-  - Animación dinámica en portada con respuesta rítmica a los graves del audio.
+<img src="docs/screenshots/biblioteca.jpg" alt="Biblioteca de CX Player en estilo neumórfico oscuro" width="860" />
 
-- **Biblioteca local indexada:**
-  - Base de datos SQLite integrada con motor de búsqueda instantánea FTS5 y plegado de acentos.
-  - Exploración por Álbumes, Artistas y Carpetas con ordenación y filtros avanzados por fecha (modificación, creación y fecha de agregado).
-  - Listas de reproducción inteligentes con reglas dinámicas y soporte de listas M3U8.
-
-- **Visualizador espectral FFT:**
-  - Analizador lock-free de 64 bandas en tiempo real mediante Canvas 2D con modos de barras y curva de sonrisa.
-  - Conteo de consumidores para optimizar el consumo de batería y CPU cuando el visualizador está oculto.
-
-- **Modo Mini-player:**
-  - Ventana compacta flotante (_always-on-top_) con controles rápidos.
-  - Detección inteligente de maximizado en pantallas de alta resolución y escalado DPI.
-
-- **Portabilidad de biblioteca (.cxpack):**
-  - Exportación e importación de paquetes independientes que preservan pistas, metadatos, enlaces personalizados y carátulas originales.
-
-- **Procesado de audio (v1.2):**
-  - Ecualizador paramétrico de 10 bandas con presets integrados, importación de AutoEQ (`ParametricEQ.txt`) y preset por pista.
-  - Crossfade, saltar silencios, velocidad (con conservación de tono experimental), audio mono y análisis de sonoridad EBU R128.
-  - Panel de ruta de audio (archivo → decodificador → procesado → salida) con indicador _bit-perfect_; pausa al desconectar auriculares y seguimiento del dispositivo predeterminado.
-
-- **Biblioteca v3 (v1.2):**
-  - Valoración de 1 a 5 estrellas, vistas de Géneros, Años/Décadas, Historial y Más escuchadas, y smart playlists ampliadas.
-  - Artistas múltiples (`feat.`, `;`, `/`) unificados, etiquetas de ordenación, orden natural y búsqueda tolerante a erratas.
-  - Vigilancia de carpetas, carpetas excluidas, mínimos de duración/tamaño, portada de carpeta y gestor de duplicados y archivos perdidos (nunca borra archivos del disco).
-
-- **Letras y visual (v1.2):**
-  - Karaoke por palabra (LRC extendido, TTML y SRT), editor de sincronización y descarga opcional de letras (LRCLIB) y portadas (MusicBrainz + Cover Art Archive).
-  - Colores dinámicos según la portada y _moodbar_ por pista.
-
-- **Descubrimiento (v1.2):**
-  - Umbral configurable para contar una escucha, "En este día", resumen anual **CX Wrapped** exportable como imagen y pistas similares por co-escucha.
-  - Repetir la pista N veces, insertar tras lo último insertado y marcadores dentro de las pistas.
-
-- **Integraciones (v1.2):**
-  - Atajos globales de teclado, scrobbling a ListenBrainz y Last.fm, Discord Rich Presence y servidor Subsonic de solo lectura para escuchar la biblioteca desde otros dispositivos de la red local.
-
-- **Privacidad y ligereza:**
-  - Sin analíticas, sin rastreo y sin telemetría.
-  - Todas las funciones en línea nuevas (letras, portadas, scrobbling, Discord y Subsonic) están desactivadas por defecto; el servidor Subsonic escucha solo en `127.0.0.1` salvo que se active el acceso por red local.
-  - Instalador ligero (< 15 MB).
+</div>
 
 ---
 
-## Atajos de teclado y controles
+## Tres estilos, claro y oscuro
 
-| Acción                   | Control                                                   |
-| :----------------------- | :-------------------------------------------------------- |
-| **Reproducir / Pausar**  | `Espacio`                                                 |
-| **Pista siguiente**      | `Ctrl + Flecha Derecha`                                   |
-| **Pista anterior**       | `Ctrl + Flecha Izquierda`                                 |
-| **Volumen**              | Rueda del ratón sobre el control (±5 %, con `Shift` ±1 %) |
-| **Paleta de comandos**   | `Ctrl + K`                                                |
-| **Alternar Mini-player** | `Ctrl + M`                                                |
-| **Buscar**               | `Ctrl + F`                                                |
+Cambia toda la apariencia sin tocar tu biblioteca: **Neumórfico**, **Retro JP** y **B&W editorial**, cada uno en modo claro y oscuro, con alto contraste y movimiento reducido.
+
+|                                               Retro JP · Géneros                                                |                                               B&W · CX Wrapped                                               |
+| :-------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------: |
+| <img src="docs/screenshots/generos-retro-jp.jpg" alt="Vista de géneros en estilo Retro JP claro" width="420" /> | <img src="docs/screenshots/wrapped-bw.jpg" alt="Resumen anual CX Wrapped en estilo B&W claro" width="420" /> |
+
+<sub>Las capturas usan datos de demostración.</sub>
 
 ---
 
-## Compilación y desarrollo
+## ✨ Novedades de la versión 1.2
 
-### Requisitos previos
+<table>
+<tr>
+<td width="50%" valign="top">
 
-- [Node.js](https://nodejs.org/) (versión 20 o superior)
-- [pnpm](https://pnpm.io/) (versión 10)
-- [Rust](https://www.rust-lang.org/) (toolchain stable)
+**🎚️ Audio**
 
-### Instalación de dependencias
+- Ecualizador paramétrico de 10 bandas con curva arrastrable
+- 5 presets, importación de AutoEQ y preset por canción
+- Crossfade de 0 a 12 s y salto de silencios
+- Velocidad de 0.5× a 2× (conservar el tono es experimental)
+- Audio mono y análisis de sonoridad EBU R128
+- Panel de ruta de audio con indicador _bit-perfect_
+- Pausa al desconectar los auriculares
+
+</td>
+<td width="50%" valign="top">
+
+**📚 Biblioteca**
+
+- Valoración de 1 a 5 estrellas
+- Vistas de Géneros, Años, Historial y Estadísticas
+- Listas inteligentes con más reglas y plantillas
+- Artistas invitados (`feat.`) bien separados
+- Búsqueda que perdona erratas y orden natural
+- Vigilancia de carpetas y carpetas excluidas
+- Gestor de duplicados (nunca borra tus archivos)
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**🎤 Letras y visual**
+
+- Karaoke palabra por palabra (LRC, TTML y SRT)
+- Editor para sincronizar tus propias letras
+- Letras y portadas en línea (opcional)
+- Colores según la portada
+- _Moodbar_: el "color" de cada canción
+
+</td>
+<td width="50%" valign="top">
+
+**🔭 Descubrimiento**
+
+- **CX Wrapped**: tu año en música, exportable
+- "En este día" y canciones similares a la que suena
+- Repetir una canción N veces
+- Encadenar canciones tras la última añadida
+- Marcadores dentro de las pistas
+
+</td>
+</tr>
+<tr>
+<td colspan="2" valign="top">
+
+**🔌 Integraciones** (todas desactivadas hasta que tú las enciendas)
+
+- Atajos globales de teclado
+- Scrobbling a ListenBrainz y Last.fm\*
+- Discord Rich Presence\*
+- **Servidor Subsonic** de solo lectura: escucha tu biblioteca desde el móvil u otro PC de tu red
+
+<sub>\* Last.fm y Discord necesitan claves de aplicación propias al compilar; el instalador publicado no las incluye. Consulta [Compilar desde el código](#️-compilar-desde-el-código).</sub>
+
+</td>
+</tr>
+</table>
+
+<div align="center">
+<img src="docs/screenshots/ecualizador.jpg" alt="Ecualizador paramétrico de CX Player" width="860" />
+</div>
+
+---
+
+## 🎧 Y todo lo que ya tenía
+
+- **Formatos:** MP3, FLAC, WAV, OGG, Opus y M4A/AAC.
+- **Reproducción:** _gapless_, ReplayGain, bucle A-B, temporizador de apagado y selector de dispositivo.
+- **Biblioteca:** búsqueda instantánea sin distinguir acentos, álbumes, artistas, carpetas y filtros por fecha.
+- **Listas:** manuales e inteligentes, con importación y exportación M3U8.
+- **Editor de etiquetas:** individual y por lotes, con portadas, notas, etiquetas propias y enlaces.
+- **Visualizador** de 64 bandas, barra de forma de onda y **mini-player** siempre visible.
+- **Windows:** controles multimedia del sistema, bandeja, asociación de archivos y arrastrar y soltar.
+- **Portabilidad:** copia de seguridad JSON, paquetes `.cxpack` y catálogo remoto sincronizable.
+- **Paleta de comandos** con `Ctrl + K`.
+
+---
+
+## 🚀 Instalación
+
+1. Descarga `CX.Player_x.y.z_x64-setup.exe` desde [la última release](https://github.com/TheMauCX/CX-Player-Music/releases/latest).
+2. Ejecútalo. Si Windows SmartScreen avisa de un editor desconocido, pulsa **Más información → Ejecutar de todas formas**.
+3. Añade tu carpeta de música y listo.
+
+Las versiones instaladas pueden actualizarse desde la propia aplicación; las actualizaciones van firmadas.
+
+> **Si vienes de la 1.1:** la 1.2 migra tu base de datos automáticamente y no se puede volver atrás. Si quieres conservar una copia, guarda antes `%APPDATA%\com.maucx.cxplayer\cx_player.db`.
+
+---
+
+## ⌨️ Atajos
+
+| Acción                     | En la ventana           | Global (opcional)      |
+| :------------------------- | :---------------------- | :--------------------- |
+| Reproducir / pausar        | `Espacio`               | `Ctrl + Alt + Espacio` |
+| Siguiente / anterior       | `Ctrl + →` / `Ctrl + ←` | `Ctrl + Alt + →` / `←` |
+| Adelantar / retroceder 5 s | `→` / `←`               | —                      |
+| Subir / bajar volumen      | `↑` / `↓`               | `Ctrl + Alt + ↑` / `↓` |
+| Paleta de comandos         | `Ctrl + K`              | —                      |
+
+Los atajos globales se activan y personalizan en **Ajustes → Integraciones**.
+
+---
+
+## 📱 Escuchar desde otros dispositivos
+
+1. En **Ajustes → Integraciones → Servidor Subsonic**, elige usuario y contraseña y actívalo.
+2. Para usarlo desde otro equipo, activa también el acceso por red local.
+3. Conecta un cliente compatible con Subsonic usando la dirección que muestra la app.
+
+El servidor es de solo lectura, exige contraseña y bloquea los intentos repetidos. La conexión usa HTTP **sin cifrar**: úsalo solo en redes de confianza y no lo expongas a Internet.
+
+---
+
+## 🔒 Privacidad
+
+Sin analíticas, rastreo ni telemetría. Tu biblioteca vive en una base de datos en tu equipo.
+
+| Conexión                                                     | Por defecto  | Dónde se cambia           |
+| :----------------------------------------------------------- | :----------: | :------------------------ |
+| Comprobar actualizaciones (GitHub)                           |   Activada   | Ajustes                   |
+| Sincronizar el catálogo de música original de MauCX (GitHub) |   Activada   | Ajustes → Catálogo        |
+| Letras (LRCLIB) y portadas (MusicBrainz, Cover Art Archive)  | Desactivada¹ | Ajustes → Letras y visual |
+| Scrobbling y Discord                                         | Desactivada  | Ajustes → Integraciones   |
+| Servidor Subsonic                                            | Desactivado  | Ajustes → Integraciones   |
+
+<sub>¹ También se consulta si pulsas expresamente "Buscar en LRCLIB".</sub>
+
+Las contraseñas y tokens se guardan en el Administrador de credenciales de Windows, nunca en la base de datos.
+
+---
+
+## 🛠️ Compilar desde el código
+
+**Requisitos:** Windows 10/11, [Node.js](https://nodejs.org/) 20+, [pnpm](https://pnpm.io/) 10, [Rust](https://www.rust-lang.org/) estable y las [herramientas previas de Tauri](https://tauri.app/start/prerequisites/).
 
 ```bash
 pnpm install
+pnpm tauri dev     # desarrollo
+pnpm tauri build   # instalador en src-tauri/target/release/bundle/nsis/
 ```
 
-### Ejecución en modo desarrollo
+`tauri build` genera además artefactos del actualizador y termina con error si no existe `TAURI_SIGNING_PRIVATE_KEY`, aunque el instalador ya se haya creado.
+
+Para habilitar Last.fm y Discord, define antes de compilar `CX_LASTFM_API_KEY`, `CX_LASTFM_SECRET` y `CX_DISCORD_CLIENT_ID` con tus propias claves.
+
+**Verificación:**
 
 ```bash
-pnpm tauri dev
-```
-
-### Pruebas de verificación
-
-```bash
-# Frontend
-pnpm check
-pnpm lint
-pnpm test
-
-# Backend
+pnpm check && pnpm lint && pnpm test
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-### Generación del instalador
+### Arquitectura
 
-```bash
-pnpm tauri build
-```
+| Capa           | Tecnología                                               |
+| :------------- | :------------------------------------------------------- |
+| Aplicación     | Tauri 2                                                  |
+| Interfaz       | Svelte 5 (runes), TypeScript estricto y CSS con _tokens_ |
+| Motor de audio | Rust, `rodio` / `symphonia`, DSP propio                  |
+| Datos          | SQLite con búsqueda FTS5                                 |
 
-El instalador NSIS para Windows se genera en `src-tauri/target/release/bundle/nsis/`.
+Más detalle en [contrato IPC](docs/contracts/ipc.md), [esquema de datos](docs/contracts/schema.sql), [rendimiento](docs/perf.md) y [comparativa de funciones](docs/benchmark.md).
 
 ---
 
-## Licencia
+## 📄 Licencia
 
-Distribuido bajo los términos de la Licencia MIT. Consulta el archivo [LICENSE](LICENSE) para más información.
+[MIT](LICENSE) © TheMauCX. Las tipografías incluidas se distribuyen bajo SIL Open Font License.
+
+<div align="center">
+
+**Hecho por MauCX** ✦
+
+</div>

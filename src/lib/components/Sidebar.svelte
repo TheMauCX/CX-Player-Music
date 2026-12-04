@@ -436,250 +436,253 @@
 {/snippet}
 
 <aside class="sidebar-shell" aria-label="Navegación principal">
-  <!-- Sección Principal: Biblioteca / Vistas -->
-  <div class="sidebar-group">
-    <span class="group-heading">Biblioteca</span>
-    <nav class="nav-list">
-      <!-- Canciones -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'all'}
-        onclick={() => selectNav('all')}
-      >
-        <span class="nav-icon">
-          <Icon name="music" size={18} />
-        </span>
-        <span class="nav-label">Canciones</span>
-        <span class="nav-counter">{totalTracksCount}</span>
-      </button>
-
-      <!-- Álbumes -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'albums'}
-        onclick={() => selectNav('albums')}
-      >
-        <span class="nav-icon">
-          <Icon name="disc" size={18} />
-        </span>
-        <span class="nav-label">Álbumes</span>
-        {#if albumsCount !== undefined}
-          <span class="nav-counter">{albumsCount}</span>
-        {/if}
-      </button>
-
-      <!-- Artistas -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'artists'}
-        onclick={() => selectNav('artists')}
-      >
-        <span class="nav-icon">
-          <Icon name="user" size={18} />
-        </span>
-        <span class="nav-label">Artistas</span>
-        {#if artistsCount !== undefined}
-          <span class="nav-counter">{artistsCount}</span>
-        {/if}
-      </button>
-
-      <!-- Géneros (v3) -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'genres'}
-        onclick={() => selectNav('genres')}
-      >
-        <span class="nav-icon">
-          <Icon name="tag" size={18} />
-        </span>
-        <span class="nav-label">Géneros</span>
-      </button>
-
-      <!-- Años y décadas (v3) -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'years'}
-        onclick={() => selectNav('years')}
-      >
-        <span class="nav-icon">
-          <Icon name="queue" size={18} />
-        </span>
-        <span class="nav-label">Años</span>
-      </button>
-
-      <!-- Carpetas -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'folders'}
-        onclick={() => selectNav('folders')}
-      >
-        <span class="nav-icon">
-          <Icon name="folder" size={18} />
-        </span>
-        <span class="nav-label">Carpetas</span>
-        {#if foldersCount !== undefined}
-          <span class="nav-counter">{foldersCount}</span>
-        {/if}
-      </button>
-
-      <!-- Favoritos -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'favorites'}
-        onclick={() => selectNav('favorites')}
-      >
-        <span class="nav-icon heart-icon">
-          <Icon name="heart-fill" size={18} />
-        </span>
-        <span class="nav-label">Favoritos</span>
-        {#if favoritesCount > 0}
-          <span class="nav-counter">{favoritesCount}</span>
-        {/if}
-      </button>
-
-      <!-- Historial (v3) -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'history'}
-        onclick={() => selectNav('history')}
-      >
-        <span class="nav-icon">
-          <Icon name="refresh" size={18} />
-        </span>
-        <span class="nav-label">Historial</span>
-      </button>
-
-      <!-- Estadísticas (v3) -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'stats'}
-        onclick={() => selectNav('stats')}
-      >
-        <span class="nav-icon">
-          <Icon name="sliders" size={18} />
-        </span>
-        <span class="nav-label">Estadísticas</span>
-      </button>
-
-      <!-- Descubrir (WP50): "En este día", similares y CX Wrapped -->
-      <button
-        type="button"
-        class="nav-item-btn"
-        class:is-active={activeNav === 'discover' || activeNav === 'wrapped'}
-        onclick={() => selectNav('discover')}
-      >
-        <span class="nav-icon">
-          <Icon name="sparkle" size={18} />
-        </span>
-        <span class="nav-label">Descubrir</span>
-      </button>
-    </nav>
-  </div>
-
-  <!-- Sección Playlists -->
-  <div class="sidebar-group playlists-group">
-    <div class="group-header-row">
-      <div class="heading-with-count">
-        <span class="group-heading">Playlists</span>
-        <span class="playlists-count">{playlists.length}</span>
-      </div>
-      <div class="header-action-buttons">
+  <!-- Un único scroll para biblioteca y playlists; el pie queda fijo -->
+  <div class="sidebar-scroll">
+    <!-- Sección Principal: Biblioteca / Vistas -->
+    <div class="sidebar-group">
+      <span class="group-heading">Biblioteca</span>
+      <nav class="nav-list">
+        <!-- Canciones -->
         <button
           type="button"
-          class="create-btn"
-          onclick={handleImportM3u8}
-          aria-label="Importar playlist .m3u8"
-          title="Importar lista .m3u8"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'all'}
+          onclick={() => selectNav('all')}
         >
-          <Icon name="upload" size={13} />
+          <span class="nav-icon">
+            <Icon name="music" size={18} />
+          </span>
+          <span class="nav-label">Canciones</span>
+          <span class="nav-counter">{totalTracksCount}</span>
         </button>
+
+        <!-- Álbumes -->
         <button
           type="button"
-          class="create-btn smart-btn"
-          onclick={() => {
-            editingSmartPlaylist = null;
-            showSmartModal = true;
-          }}
-          aria-label="Crear Smart Playlist"
-          title="Nueva Smart Playlist"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'albums'}
+          onclick={() => selectNav('albums')}
         >
-          <Icon name="sparkle" size={13} />
+          <span class="nav-icon">
+            <Icon name="disc" size={18} />
+          </span>
+          <span class="nav-label">Álbumes</span>
+          {#if albumsCount !== undefined}
+            <span class="nav-counter">{albumsCount}</span>
+          {/if}
         </button>
+
+        <!-- Artistas -->
         <button
           type="button"
-          class="create-btn"
-          onclick={startCreating}
-          aria-label="Crear nueva playlist"
-          title="Crear nueva playlist"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'artists'}
+          onclick={() => selectNav('artists')}
         >
-          <Icon name="plus" size={13} />
+          <span class="nav-icon">
+            <Icon name="user" size={18} />
+          </span>
+          <span class="nav-label">Artistas</span>
+          {#if artistsCount !== undefined}
+            <span class="nav-counter">{artistsCount}</span>
+          {/if}
         </button>
-      </div>
+
+        <!-- Géneros (v3) -->
+        <button
+          type="button"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'genres'}
+          onclick={() => selectNav('genres')}
+        >
+          <span class="nav-icon">
+            <Icon name="tag" size={18} />
+          </span>
+          <span class="nav-label">Géneros</span>
+        </button>
+
+        <!-- Años y décadas (v3) -->
+        <button
+          type="button"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'years'}
+          onclick={() => selectNav('years')}
+        >
+          <span class="nav-icon">
+            <Icon name="queue" size={18} />
+          </span>
+          <span class="nav-label">Años</span>
+        </button>
+
+        <!-- Carpetas -->
+        <button
+          type="button"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'folders'}
+          onclick={() => selectNav('folders')}
+        >
+          <span class="nav-icon">
+            <Icon name="folder" size={18} />
+          </span>
+          <span class="nav-label">Carpetas</span>
+          {#if foldersCount !== undefined}
+            <span class="nav-counter">{foldersCount}</span>
+          {/if}
+        </button>
+
+        <!-- Favoritos -->
+        <button
+          type="button"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'favorites'}
+          onclick={() => selectNav('favorites')}
+        >
+          <span class="nav-icon heart-icon">
+            <Icon name="heart-fill" size={18} />
+          </span>
+          <span class="nav-label">Favoritos</span>
+          {#if favoritesCount > 0}
+            <span class="nav-counter">{favoritesCount}</span>
+          {/if}
+        </button>
+
+        <!-- Historial (v3) -->
+        <button
+          type="button"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'history'}
+          onclick={() => selectNav('history')}
+        >
+          <span class="nav-icon">
+            <Icon name="refresh" size={18} />
+          </span>
+          <span class="nav-label">Historial</span>
+        </button>
+
+        <!-- Estadísticas (v3) -->
+        <button
+          type="button"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'stats'}
+          onclick={() => selectNav('stats')}
+        >
+          <span class="nav-icon">
+            <Icon name="sliders" size={18} />
+          </span>
+          <span class="nav-label">Estadísticas</span>
+        </button>
+
+        <!-- Descubrir (WP50): "En este día", similares y CX Wrapped -->
+        <button
+          type="button"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'discover' || activeNav === 'wrapped'}
+          onclick={() => selectNav('discover')}
+        >
+          <span class="nav-icon">
+            <Icon name="sparkle" size={18} />
+          </span>
+          <span class="nav-label">Descubrir</span>
+        </button>
+      </nav>
     </div>
 
-    <!-- Input inline para crear playlist normal -->
-    {#if isCreating}
-      <div class="inline-input-wrapper">
-        <span class="playlist-dot is-pending"></span>
-        <input
-          type="text"
-          class="inline-text-input"
-          placeholder="Nombre de playlist…"
-          bind:value={newName}
-          onkeydown={handleCreateKeydown}
-          onblur={() => {
-            if (newName.trim().length === 0) cancelCreate();
-            else void commitCreate();
-          }}
-          use:focusInput
-          aria-label="Nombre de la nueva playlist"
-        />
-      </div>
-    {/if}
-
-    <nav class="nav-list playlist-list">
-      <!-- Playlists agrupadas por carpeta -->
-      {#each folderGroups as group (group.folder)}
-        {@const isCollapsed = collapsedFolders.has(group.folder)}
-        <div class="playlist-folder-group">
+    <!-- Sección Playlists -->
+    <div class="sidebar-group playlists-group">
+      <div class="group-header-row">
+        <div class="heading-with-count">
+          <span class="group-heading">Playlists</span>
+          <span class="playlists-count">{playlists.length}</span>
+        </div>
+        <div class="header-action-buttons">
           <button
             type="button"
-            class="folder-group-header-btn"
-            onclick={() => toggleFolder(group.folder)}
-            aria-label="Carpeta {group.folder}, {isCollapsed ? 'colapsada' : 'expandida'}"
+            class="create-btn"
+            onclick={handleImportM3u8}
+            aria-label="Importar playlist .m3u8"
+            title="Importar lista .m3u8"
           >
-            <span class="folder-chevron">
-              <Icon name={isCollapsed ? 'caret-right' : 'caret-down'} size={12} />
-            </span>
-            <Icon name="folder" size={14} class="folder-icon" />
-            <span class="folder-title truncate" title={group.folder}>{group.folder}</span>
-            <span class="nav-counter">{group.items.length}</span>
+            <Icon name="upload" size={13} />
           </button>
-
-          {#if !isCollapsed}
-            <div class="folder-items-container">
-              {#each group.items as pl (pl.id)}
-                {@render playlistRow(pl)}
-              {/each}
-            </div>
-          {/if}
+          <button
+            type="button"
+            class="create-btn smart-btn"
+            onclick={() => {
+              editingSmartPlaylist = null;
+              showSmartModal = true;
+            }}
+            aria-label="Crear Smart Playlist"
+            title="Nueva Smart Playlist"
+          >
+            <Icon name="sparkle" size={13} />
+          </button>
+          <button
+            type="button"
+            class="create-btn"
+            onclick={startCreating}
+            aria-label="Crear nueva playlist"
+            title="Crear nueva playlist"
+          >
+            <Icon name="plus" size={13} />
+          </button>
         </div>
-      {/each}
+      </div>
 
-      <!-- Playlists sin carpeta (raíz) -->
-      {#each rootPlaylists as pl (pl.id)}
-        {@render playlistRow(pl)}
-      {/each}
-    </nav>
+      <!-- Input inline para crear playlist normal -->
+      {#if isCreating}
+        <div class="inline-input-wrapper">
+          <span class="playlist-dot is-pending"></span>
+          <input
+            type="text"
+            class="inline-text-input"
+            placeholder="Nombre de playlist…"
+            bind:value={newName}
+            onkeydown={handleCreateKeydown}
+            onblur={() => {
+              if (newName.trim().length === 0) cancelCreate();
+              else void commitCreate();
+            }}
+            use:focusInput
+            aria-label="Nombre de la nueva playlist"
+          />
+        </div>
+      {/if}
+
+      <nav class="nav-list playlist-list">
+        <!-- Playlists agrupadas por carpeta -->
+        {#each folderGroups as group (group.folder)}
+          {@const isCollapsed = collapsedFolders.has(group.folder)}
+          <div class="playlist-folder-group">
+            <button
+              type="button"
+              class="folder-group-header-btn"
+              onclick={() => toggleFolder(group.folder)}
+              aria-label="Carpeta {group.folder}, {isCollapsed ? 'colapsada' : 'expandida'}"
+            >
+              <span class="folder-chevron">
+                <Icon name={isCollapsed ? 'caret-right' : 'caret-down'} size={12} />
+              </span>
+              <Icon name="folder" size={14} class="folder-icon" />
+              <span class="folder-title truncate" title={group.folder}>{group.folder}</span>
+              <span class="nav-counter">{group.items.length}</span>
+            </button>
+
+            {#if !isCollapsed}
+              <div class="folder-items-container">
+                {#each group.items as pl (pl.id)}
+                  {@render playlistRow(pl)}
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/each}
+
+        <!-- Playlists sin carpeta (raíz) -->
+        {#each rootPlaylists as pl (pl.id)}
+          {@render playlistRow(pl)}
+        {/each}
+      </nav>
+    </div>
   </div>
 
   <!-- Pie de navegación: Showcase y Ajustes -->
@@ -741,25 +744,36 @@
     border-right: 1px solid var(--divider);
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
     padding: var(--space-4) var(--space-3);
     box-sizing: border-box;
     user-select: none;
     flex-shrink: 0;
+    overflow: hidden;
+  }
+
+  /* El margen negativo lleva el scroll al borde y deja sitio al anillo de foco */
+  .sidebar-scroll {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-3)) 0;
+    padding: var(--space-1) var(--space-3) var(--space-2);
     overflow-y: auto;
     overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: var(--divider) transparent;
   }
 
   .sidebar-group {
     display: flex;
     flex-direction: column;
+    flex-shrink: 0;
     gap: var(--space-2);
   }
 
   .playlists-group {
-    flex: 1;
     margin-top: var(--space-4);
-    min-height: 0;
   }
 
   .group-header-row {
@@ -829,12 +843,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-  }
-
-  .playlist-list {
-    overflow-y: auto;
-    padding-right: var(--space-1);
-    max-height: 280px;
   }
 
   .playlist-folder-group {
@@ -1090,6 +1098,7 @@
   .sidebar-footer {
     display: flex;
     flex-direction: column;
+    flex-shrink: 0;
     gap: var(--space-1);
     padding-top: var(--space-3);
     border-top: 1px solid var(--divider);
@@ -1115,6 +1124,9 @@
   :global([data-style='retro-jp']) .sidebar-shell {
     background-color: var(--surface-elevated);
     border-right: 1.5px solid var(--divider);
+  }
+
+  :global([data-style='retro-jp']) .sidebar-scroll {
     gap: var(--space-3);
   }
 
@@ -1288,6 +1300,9 @@
   :global([data-style='bw']) .sidebar-shell {
     background-color: var(--surface);
     border-right: 1px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .sidebar-scroll {
     gap: var(--space-3);
   }
 
@@ -1514,5 +1529,28 @@
   :global([data-style='bw'][data-contrast='high']) .playlists-group,
   :global([data-style='bw'][data-contrast='high']) .sidebar-footer {
     border-top: 2px solid var(--border-contrast);
+  }
+
+  /* Ventanas poco altas: filas compactas para que asomen las playlists */
+  @media (max-height: 820px) {
+    .sidebar-shell {
+      padding-top: var(--space-3);
+      padding-bottom: var(--space-2);
+    }
+
+    .sidebar-scroll .nav-list {
+      gap: 2px;
+    }
+
+    .sidebar-shell .sidebar-scroll .nav-item-btn,
+    .sidebar-shell .sidebar-footer .nav-item-btn {
+      padding-top: var(--space-1);
+      padding-bottom: var(--space-1);
+    }
+
+    .sidebar-shell .playlists-group {
+      margin-top: var(--space-2);
+      padding-top: var(--space-2);
+    }
   }
 </style>
