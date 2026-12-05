@@ -797,6 +797,9 @@ pub struct Settings {
     pub scrobble_lastfm: bool,
     #[serde(default)]
     pub subsonic_server: SubsonicServerConfig,
+    // --- v4 (Fase 8): descargas con yt-dlp (desactivado por defecto) ---
+    #[serde(default)]
+    pub downloads: DownloadSettings,
 }
 
 impl Default for Settings {
@@ -845,6 +848,7 @@ impl Default for Settings {
             scrobble_listenbrainz: false,
             scrobble_lastfm: false,
             subsonic_server: SubsonicServerConfig::default(),
+            downloads: DownloadSettings::default(),
         }
     }
 }
@@ -1419,6 +1423,173 @@ pub struct LibraryWatchEvent {
 /// Moodbar: longitud exacta 3 × 200, energía `[graves, medios, agudos]` en `0..1` por segmento.
 pub type MoodbarData = Vec<f32>;
 
+// ---------------------------------------------------------------------------
+// v4 (Fase 8, WP52): descargas con yt-dlp (`docs/contracts/ipc.md` §2.15)
+// ---------------------------------------------------------------------------
+
+/// Estado de una descarga en cola o historial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadStatus {
+    Queued,
+    Probing,
+    Downloading,
+    Processing,
+    Done,
+    Error,
+    Cancelled,
+}
+
+/// Motor JavaScript externo intercambiable requerido por yt-dlp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JsRuntimeKind {
+    Deno,
+    Quickjs,
+}
+
+/// Estado de instalación de una herramienta externa (`yt-dlp` o motor JS).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolInfo {
+    pub installed: bool,
+    pub version: Option<String>,
+    pub path: Option<String>,
+    /// Unix timestamp en segundos de la instalación (para aviso > 30 días).
+    #[serde(default)]
+    pub installed_at: Option<i64>,
+}
+
+/// Estado consolidado de las herramientas de descarga (`download_tools_status`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadToolsStatus {
+    pub ytdlp: ToolInfo,
+    pub js_runtime: ToolInfo,
+    #[serde(default)]
+    pub js_runtime_kind: Option<JsRuntimeKind>,
+    pub update_available: bool,
+    /// `true` si `yt-dlp` tiene más de 30 días desde su instalación.
+    #[serde(default)]
+    pub stale_warning: bool,
+}
+
+/// Herramienta reportada en `download://tools`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadToolTarget {
+    Ytdlp,
+    JsRuntime,
+}
+
+/// Fase de instalación o actualización de herramientas externas (`download://tools`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadToolsPhase {
+    Checking,
+    Downloading,
+    Verifying,
+    Extracting,
+    Done,
+    Error,
+}
+
+/// Evento de progreso de instalación/actualización emitido por `download://tools`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadToolsProgressEvent {
+    pub tool: DownloadToolTarget,
+    pub phase: DownloadToolsPhase,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub percent: Option<u8>,
+    pub message: Option<String>,
+}
+
+/// Entrada devuelta por el sondeo previo (`download_probe`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeEntry {
+    pub url: String,
+    pub title: String,
+    pub uploader: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub thumbnail_url: Option<String>,
+}
+
+/// Resultado de `download_probe`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeResult {
+    pub is_playlist: bool,
+    pub title: String,
+    pub entries: Vec<ProbeEntry>,
+    pub truncated: bool,
+}
+
+/// Petición para encolar una o varias descargas (`download_start`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadRequest {
+    pub urls: Vec<String>,
+    #[serde(default)]
+    pub dest_dir: Option<String>,
+    #[serde(default)]
+    pub playlist_id: Option<i64>,
+}
+
+/// Elemento de la cola o historial de descargas (y payload de `download://progress`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadItem {
+    pub id: i64,
+    pub url: String,
+    pub title: Option<String>,
+    pub status: DownloadStatus,
+    pub percent: Option<f32>,
+    pub speed_bps: Option<u64>,
+    pub eta_s: Option<u64>,
+    pub track_id: Option<i64>,
+    pub error_message: Option<String>,
+    pub created_at: i64,
+}
+
+fn default_download_max_concurrent() -> u32 {
+    2
+}
+
+fn default_download_max_file_size_mb() -> u32 {
+    100
+}
+
+/// Ajustes de la función Descargas con yt-dlp (`Settings.downloads`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub disclaimer_accepted: bool,
+    #[serde(default)]
+    pub dest_dir: Option<String>,
+    #[serde(default = "default_download_max_concurrent")]
+    pub max_concurrent: u32,
+    #[serde(default = "default_download_max_file_size_mb")]
+    pub max_file_size_mb: u32,
+}
+
+impl Default for DownloadSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            disclaimer_accepted: false,
+            dest_dir: None,
+            max_concurrent: default_download_max_concurrent(),
+            max_file_size_mb: default_download_max_file_size_mb(),
+        }
+    }
+}
+
 /// Estado global gestionado por Tauri (`app.manage(AppState)`), ampliado en WP08 y Fase 2 (WP16).
 pub struct AppState {
     pub db: Arc<Db>,
@@ -1442,6 +1613,8 @@ pub struct AppState {
     pub loudness_running: Arc<AtomicBool>,
     /// WP44: seguimiento del tiempo escuchado de la pista actual (umbral de escucha §2.11).
     pub listen: Mutex<crate::commands::audio_v3::ListenTracker>,
+    /// WP53: gestor de herramientas, sondeo y cola de descargas con yt-dlp.
+    pub download_manager: Arc<crate::downloads::DownloadManager>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -1459,6 +1632,14 @@ impl AppState {
         queue: Arc<Mutex<QueueManager>>,
         cache_dir: PathBuf,
     ) -> Self {
+        let tools_dir = std::env::temp_dir().join("cx_player_tools");
+        let default_dest_dir = std::env::temp_dir().join("cx_player_downloads");
+        let download_manager = crate::downloads::DownloadManager::new(
+            Arc::clone(&db),
+            cache_dir.clone(),
+            tools_dir,
+            default_dest_dir,
+        );
         Self {
             db,
             audio_engine,
@@ -1478,7 +1659,19 @@ impl AppState {
             loudness_cancel: Arc::new(AtomicBool::new(false)),
             loudness_running: Arc::new(AtomicBool::new(false)),
             listen: Mutex::new(crate::commands::audio_v3::ListenTracker::default()),
+            download_manager,
         }
+    }
+
+    /// Reconfigura las carpetas de herramientas y destino por defecto del gestor de descargas.
+    pub fn with_download_dirs(mut self, tools_dir: PathBuf, default_dest_dir: PathBuf) -> Self {
+        self.download_manager = crate::downloads::DownloadManager::new(
+            Arc::clone(&self.db),
+            self.cache_dir.clone(),
+            tools_dir,
+            default_dest_dir,
+        );
+        self
     }
 }
 

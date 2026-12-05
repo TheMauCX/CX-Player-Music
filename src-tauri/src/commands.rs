@@ -10,6 +10,7 @@ use tauri_plugin_updater::UpdaterExt;
 
 pub mod audio_v3;
 pub mod discovery;
+pub mod downloads;
 pub mod integrations;
 pub mod library_v3;
 pub mod lyrics_visual;

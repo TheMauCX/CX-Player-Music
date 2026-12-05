@@ -14,6 +14,7 @@ use crate::error::{AppError, AppResult};
 
 pub mod backup;
 pub mod normalize;
+pub mod repo_downloads;
 pub mod repo_extras;
 pub mod repo_playlists;
 pub mod repo_stats;
@@ -171,7 +172,7 @@ const TRACK_V5_COLUMNS: [(&str, &str); 10] = [
     ),
 ];
 
-/// Aplica las migraciones hasta dejar `PRAGMA user_version` en 5.
+/// Aplica las migraciones hasta dejar `PRAGMA user_version` en 6.
 pub(crate) fn apply_migrations(conn: &Connection) -> AppResult<()> {
     let version: i32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
     if version < 1 {
@@ -194,6 +195,9 @@ pub(crate) fn apply_migrations(conn: &Connection) -> AppResult<()> {
     }
     if version < 5 {
         migrate_v4_to_v5(conn)?;
+    }
+    if version < 6 {
+        migrate_v5_to_v6(conn)?;
     }
     repo_extras::seed_builtin_eq_presets(conn)?;
     Ok(())
@@ -222,6 +226,35 @@ fn migrate_v4_to_v5(conn: &Connection) -> AppResult<()> {
         "INSERT INTO track_fts_tri(track_fts_tri) VALUES('rebuild');
 PRAGMA user_version = 5;",
     )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Tabla e índices v6 (Fase 8, WP53): cola e historial persistente de descargas con yt-dlp.
+const DOWNLOADS_V6_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS download (
+  id INTEGER PRIMARY KEY,
+  url TEXT NOT NULL,
+  title TEXT,
+  status TEXT NOT NULL CHECK(status IN ('queued', 'probing', 'downloading', 'processing', 'done', 'error', 'cancelled')),
+  dest_dir TEXT,
+  playlist_id INTEGER REFERENCES playlist(id) ON DELETE SET NULL,
+  file_path TEXT,
+  track_id INTEGER REFERENCES track(id) ON DELETE SET NULL,
+  error_message TEXT,
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_download_status ON download(status);
+CREATE INDEX IF NOT EXISTS idx_download_created_at ON download(created_at DESC);
+PRAGMA user_version = 6;
+"#;
+
+/// Migración v5 → v6 (WP53), atómica: crea la tabla `download` y sus índices sin alterar tablas previas.
+fn migrate_v5_to_v6(conn: &Connection) -> AppResult<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(DOWNLOADS_V6_SQL)?;
     tx.commit()?;
     Ok(())
 }

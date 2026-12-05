@@ -59,10 +59,11 @@ const SRC_FILES = walk(path.resolve(ROOT, 'src'), ['.svelte', '.ts', '.css']).fi
   (f) => !f.endsWith('.test.ts'),
 );
 
-describe('WP51 · 1. Paridad de contrato (ipc.md §3/§3.1/§4)', () => {
+describe('WP51 · 1. Paridad de contrato (ipc.md §3/§3.1/§3.2/§4)', () => {
   const v2 = contractCommands(sectionBetween(IPC_MD, '## 3. Comandos Tauri', '### 3.1'));
-  const v3 = contractCommands(sectionBetween(IPC_MD, '### 3.1 Comandos v3', '## 4. Eventos'));
-  const contract = new Set([...v2, ...v3]);
+  const v3 = contractCommands(sectionBetween(IPC_MD, '### 3.1 Comandos v3', '### 3.2'));
+  const v4 = contractCommands(sectionBetween(IPC_MD, '### 3.2 Comandos v4', '## 4. Eventos'));
+  const contract = new Set([...v2, ...v3, ...v4]);
 
   const libRs = read('src-tauri/src/lib.rs');
   const handlerBlock = libRs.slice(libRs.indexOf('generate_handler!['));
@@ -81,17 +82,21 @@ describe('WP51 · 1. Paridad de contrato (ipc.md §3/§3.1/§4)', () => {
     }
   }
 
-  it('el contrato no repite comandos y lista los 60 v2 + 38 v3', () => {
+  it('el contrato no repite comandos y lista los 60 v2 + 38 v3 + 8 v4', () => {
     expect(v2.length).toBe(60);
     expect(v3.length).toBe(38);
+    expect(v4.length).toBe(8);
     expect(new Set(v2).size).toBe(v2.length);
     expect(new Set(v3).size).toBe(v3.length);
-    expect(contract.size).toBe(v2.length + v3.length);
+    expect(new Set(v4).size).toBe(v4.length);
+    expect(contract.size).toBe(v2.length + v3.length + v4.length);
     expect(v3).toContain('library_remove_tracks');
     expect(v3).toContain('subsonic_server_status');
+    expect(v4).toContain('download_tools_status');
+    expect(v4).toContain('download_clear_history');
   });
 
-  it('generate_handler! registra exactamente los comandos del contrato', () => {
+  it('generate_handler! registra exactamente los comandos del contrato (v2 + v3 + v4)', () => {
     expect([...handlers].sort()).toEqual([...contract].sort());
   });
 
@@ -99,13 +104,15 @@ describe('WP51 · 1. Paridad de contrato (ipc.md §3/§3.1/§4)', () => {
     expect([...wrappers].sort()).toEqual([...contract].sort());
   });
 
-  it('IPC_EVENTS coincide con la tabla de eventos de §4', () => {
+  it('IPC_EVENTS coincide 1:1 con la tabla de eventos de §4 (incluidos v4)', () => {
     const section = IPC_MD.slice(IPC_MD.indexOf('## 4. Eventos'));
     const events = Array.from(
       section.matchAll(/^\|\s*`([a-z]+:\/\/[a-z-]+)`/gm),
       (m: RegExpMatchArray) => m[1],
     );
     expect(events.length).toBeGreaterThan(0);
+    expect(events).toContain('download://progress');
+    expect(events).toContain('download://tools');
     expect(Object.values(IPC_EVENTS).sort()).toEqual([...events].sort());
   });
 
@@ -116,7 +123,9 @@ describe('WP51 · 1. Paridad de contrato (ipc.md §3/§3.1/§4)', () => {
     }
     const known = new Set<string>([...Object.values(IPC_EVENTS), 'os://cli-files']);
     expect([...emitted].filter((e) => !known.has(e))).toEqual([]);
-    for (const e of Object.values(IPC_EVENTS)) expect(emitted.has(e), e).toBe(true);
+    for (const e of Object.values(IPC_EVENTS)) {
+      expect(emitted.has(e), e).toBe(true);
+    }
   });
 
   it('§2.14 aclara que MoodbarData es segmento-mayor', () => {
@@ -210,6 +219,8 @@ describe('WP51 · 3. Privacidad', () => {
     expect(DEFAULT_SETTINGS.subsonicServer?.enabled).toBe(false);
     expect(DEFAULT_SETTINGS.subsonicServer?.bindLan).toBe(false);
     expect(DEFAULT_SETTINGS.globalShortcutsEnabled).toBe(false);
+    expect(DEFAULT_SETTINGS.downloads?.enabled).toBe(false);
+    expect(DEFAULT_SETTINGS.downloads?.disclaimerAccepted).toBe(false);
 
     const state = read('src-tauri/src/state.rs');
     for (const field of [

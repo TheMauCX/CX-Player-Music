@@ -42,6 +42,7 @@
     onAddDriveFolder?: () => Promise<void>;
     onAddToQueue?: (trackId: number, mode: 'next' | 'end') => void;
     onAddToPlaylist?: (trackId: number, playlistId: number) => void;
+    onBatchAddToPlaylist?: (trackIds: number[], playlistId: number) => Promise<void> | void;
     onRemoveFromPlaylist?: (trackId: number) => void;
     onMoveTrack?: (trackId: number, newPosition: number) => void;
     onEditTrack?: (trackId: number) => void;
@@ -86,6 +87,7 @@
     onAddDriveFolder,
     onAddToQueue,
     onAddToPlaylist,
+    onBatchAddToPlaylist,
     onRemoveFromPlaylist,
     onMoveTrack,
     onEditTrack,
@@ -119,6 +121,38 @@
   let selectedTrackIds = $state<Set<number>>(new Set());
   let lastSelectedIndex = $state<number | null>(null);
   let showBatchModal = $state(false);
+  let showBatchPlaylistMenu = $state(false);
+  let batchPlaylistFeedback = $state<string | null>(null);
+  let batchPlaylistFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let batchPlaylistAnchor = $state<HTMLDivElement | null>(null);
+
+  const manualPlaylists = $derived(playlists.filter((p) => !p.rulesJson));
+
+  $effect(() => {
+    if (selectedTrackIds.size <= 1) {
+      showBatchPlaylistMenu = false;
+    }
+  });
+
+  $effect(() => {
+    if (!showBatchPlaylistMenu || typeof document === 'undefined') return;
+    function onDocPointerDown(e: PointerEvent) {
+      if (batchPlaylistAnchor && !batchPlaylistAnchor.contains(e.target as Node)) {
+        showBatchPlaylistMenu = false;
+      }
+    }
+    function onDocKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        showBatchPlaylistMenu = false;
+      }
+    }
+    document.addEventListener('pointerdown', onDocPointerDown);
+    document.addEventListener('keydown', onDocKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onDocPointerDown);
+      document.removeEventListener('keydown', onDocKeyDown);
+    };
+  });
 
   // Estado del menú contextual neumórfico
   let contextMenuVisible = $state(false);
@@ -201,6 +235,28 @@
     for (const id of selectedTrackIds) {
       onAddToQueue?.(id, 'end');
     }
+  }
+
+  async function handleBatchAddToPlaylistSelect(targetPlaylistId: number) {
+    const ids = Array.from(selectedTrackIds);
+    if (ids.length === 0) return;
+    showBatchPlaylistMenu = false;
+
+    if (onBatchAddToPlaylist) {
+      await onBatchAddToPlaylist(ids, targetPlaylistId);
+    } else if (onAddToPlaylist) {
+      for (const id of ids) {
+        onAddToPlaylist(id, targetPlaylistId);
+      }
+    }
+
+    const plName = manualPlaylists.find((p) => p.id === targetPlaylistId)?.name;
+    batchPlaylistFeedback = plName ? `En «${plName}»` : 'Añadido';
+    if (batchPlaylistFeedbackTimer) clearTimeout(batchPlaylistFeedbackTimer);
+    batchPlaylistFeedbackTimer = setTimeout(() => {
+      batchPlaylistFeedback = null;
+      batchPlaylistFeedbackTimer = null;
+    }, 2200);
   }
 
   function handlePlayNow(track: TrackRow) {
@@ -836,6 +892,43 @@
           <Icon name="queue" size={14} />
           <span>Añadir a cola</span>
         </button>
+
+        <div class="batch-playlist-wrap" bind:this={batchPlaylistAnchor}>
+          <button
+            type="button"
+            class="batch-bar-btn"
+            class:is-open={showBatchPlaylistMenu}
+            onclick={() => (showBatchPlaylistMenu = !showBatchPlaylistMenu)}
+            aria-haspopup="menu"
+            aria-expanded={showBatchPlaylistMenu}
+            aria-label="Añadir selección a una playlist"
+            title="Añadir a playlist"
+          >
+            <Icon name="music" size={14} />
+            <span>{batchPlaylistFeedback ?? 'Añadir a playlist'}</span>
+            <Icon name="arrow-down" size={11} />
+          </button>
+
+          {#if showBatchPlaylistMenu}
+            <div class="batch-playlist-menu" role="menu" aria-label="Elegir playlist">
+              {#if manualPlaylists.length === 0}
+                <div class="batch-playlist-empty">Sin playlists creadas</div>
+              {:else}
+                {#each manualPlaylists as pl (pl.id)}
+                  <button
+                    type="button"
+                    class="batch-playlist-option"
+                    role="menuitem"
+                    onclick={() => void handleBatchAddToPlaylistSelect(pl.id)}
+                  >
+                    <span class="batch-pl-name">{pl.name}</span>
+                    <span class="batch-pl-count mono-tabular">{pl.trackCount}</span>
+                  </button>
+                {/each}
+              {/if}
+            </div>
+          {/if}
+        </div>
 
         <button
           type="button"
@@ -1710,13 +1803,17 @@
     bottom: var(--space-4);
     left: 50%;
     transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100% - var(--space-6));
     background-color: var(--surface);
     box-shadow: var(--neu-raised);
     border-radius: var(--radius-panel);
     padding: var(--space-2) var(--space-4);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-4);
+    justify-content: center;
+    gap: var(--space-3);
     z-index: 50;
     box-sizing: border-box;
   }
@@ -1742,7 +1839,9 @@
 
   .batch-bar-buttons {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: center;
     gap: var(--space-2);
   }
 
@@ -1799,7 +1898,85 @@
     color: var(--status-danger);
   }
 
-  :global([data-contrast='high']) .batch-action-bar {
+  .batch-playlist-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .batch-bar-btn.is-open {
+    color: var(--brand-magenta);
+    box-shadow: var(--neu-inset);
+  }
+
+  .batch-playlist-menu {
+    position: absolute;
+    bottom: calc(100% + var(--space-2));
+    left: 50%;
+    transform: translateX(-50%);
+    min-width: 210px;
+    max-width: 280px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding: var(--space-1);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised);
+    border-radius: var(--radius-control);
+    border: 1px solid var(--divider);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 60;
+    box-sizing: border-box;
+  }
+
+  .batch-playlist-empty {
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .batch-playlist-option {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    text-align: left;
+    cursor: pointer;
+    box-sizing: border-box;
+  }
+
+  .batch-playlist-option:hover,
+  .batch-playlist-option:focus-visible {
+    background-color: var(--surface-row-hover);
+    color: var(--brand-magenta);
+    outline: none;
+  }
+
+  .batch-pl-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .batch-pl-count {
+    font-size: 11px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  :global([data-contrast='high']) .batch-action-bar,
+  :global([data-contrast='high']) .batch-playlist-menu {
     border: 1px solid var(--border-contrast);
   }
 
@@ -1966,9 +2143,12 @@
     transform: translateY(-1px);
   }
 
-  :global([data-style='retro-jp']) .batch-bar-btn:active {
+  :global([data-style='retro-jp']) .batch-bar-btn:active,
+  :global([data-style='retro-jp']) .batch-bar-btn.is-open {
     box-shadow: none;
-    transform: translate(1px, 1px);
+    border-color: var(--brand-magenta);
+    background-color: var(--surface-row-active);
+    color: var(--text-primary);
   }
 
   :global([data-style='retro-jp']) .batch-bar-btn:focus-visible {
@@ -1985,6 +2165,24 @@
     background-color: var(--brand-magenta);
     color: var(--surface);
     border-color: var(--brand-magenta);
+  }
+
+  :global([data-style='retro-jp']) .batch-playlist-menu {
+    background-color: var(--surface-elevated);
+    border: var(--border-retro);
+    box-shadow: 3px 3px 0 0 var(--shadow-hard);
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='retro-jp']) .batch-playlist-option:hover,
+  :global([data-style='retro-jp']) .batch-playlist-option:focus-visible {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='retro-jp']) .batch-playlist-option:hover .batch-pl-count,
+  :global([data-style='retro-jp']) .batch-playlist-option:focus-visible .batch-pl-count {
+    color: var(--text-on-contrast);
   }
 
   /* B&W: filas SIEMPRE planas (--neu-flat), rejilla 1px, cabeceras editoriales e inversión binaria */
@@ -2246,9 +2444,13 @@
     transform: none;
   }
 
-  :global([data-style='bw']) .batch-bar-btn:active {
+  :global([data-style='bw']) .batch-bar-btn:active,
+  :global([data-style='bw']) .batch-bar-btn.is-open {
     box-shadow: none;
     transform: none;
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
   }
 
   :global([data-style='bw']) .batch-bar-btn:focus-visible {
@@ -2265,5 +2467,28 @@
     background-color: var(--surface);
     color: var(--text-primary);
     border-color: var(--border-contrast);
+  }
+
+  :global([data-style='bw']) .batch-playlist-menu {
+    background-color: var(--surface-elevated);
+    border: 1px solid var(--border-contrast);
+    box-shadow: none;
+    border-radius: var(--radius-panel);
+  }
+
+  :global([data-style='bw']) .batch-playlist-option {
+    font-family: var(--font-mono);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .batch-playlist-option:hover,
+  :global([data-style='bw']) .batch-playlist-option:focus-visible {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+  }
+
+  :global([data-style='bw']) .batch-playlist-option:hover .batch-pl-count,
+  :global([data-style='bw']) .batch-playlist-option:focus-visible .batch-pl-count {
+    color: var(--text-on-contrast);
   }
 </style>

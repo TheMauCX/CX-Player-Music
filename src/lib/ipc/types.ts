@@ -1,6 +1,6 @@
 /**
- * Tipos compartidos congelados de la frontera IPC (WP01 + Fase 2 WP16 + Fase 7 v3 WP39).
- * Los campos `// v3` son opcionales para mantener compatibilidad con datos v2.
+ * Tipos compartidos congelados de la frontera IPC (WP01 + Fase 2 WP16 + Fase 7 v3 WP39 + Fase 8 v4 WP52).
+ * Los campos `// v3` y `// v4` son opcionales para mantener compatibilidad con datos anteriores.
  * Espejo exacto campo a campo de `docs/contracts/ipc.md` y `src-tauri/src/{error.rs, state.rs}`.
  */
 
@@ -14,7 +14,8 @@ export type ErrorCode =
   | 'TAG_ERROR'
   | 'INTERNAL_ERROR'
   | 'NETWORK_ERROR' // v3
-  | 'AUTH_ERROR'; // v3
+  | 'AUTH_ERROR' // v3
+  | 'TOOL_ERROR'; // v4
 
 export interface AppError {
   code: ErrorCode;
@@ -386,6 +387,8 @@ export interface Settings {
   scrobbleListenbrainz?: boolean;
   scrobbleLastfm?: boolean;
   subsonicServer?: SubsonicServerConfig;
+  // --- v4 (Fase 8): descargas con yt-dlp (desactivado por defecto) ---
+  downloads?: DownloadSettings;
 }
 
 // ---------------------------------------------------------------------------
@@ -653,6 +656,98 @@ export interface LibraryWatchEvent {
 /** Moodbar: longitud exacta 3 × 200, `[graves, medios, agudos]` en 0..1 por segmento. */
 export type MoodbarData = number[];
 
+// ---------------------------------------------------------------------------
+// v4 (Fase 8, WP52): descargas con yt-dlp (ipc.md §2.15)
+// ---------------------------------------------------------------------------
+
+export type DownloadStatus =
+  'queued' | 'probing' | 'downloading' | 'processing' | 'done' | 'error' | 'cancelled';
+
+export type JsRuntimeKind = 'deno' | 'quickjs';
+
+export interface ToolInfo {
+  installed: boolean;
+  version: string | null;
+  path: string | null;
+  /** Unix timestamp en segundos (para aviso de > 30 días). */
+  installedAt?: number | null;
+}
+
+export interface DownloadToolsStatus {
+  ytdlp: ToolInfo;
+  jsRuntime: ToolInfo;
+  jsRuntimeKind?: JsRuntimeKind | null;
+  updateAvailable: boolean;
+  /** `true` si `yt-dlp` supera 30 días desde su instalación. */
+  staleWarning?: boolean;
+}
+
+export type DownloadToolsPhase =
+  'checking' | 'downloading' | 'verifying' | 'extracting' | 'done' | 'error';
+
+export type DownloadToolTarget = 'ytdlp' | 'jsRuntime';
+
+export interface DownloadToolsProgressEvent {
+  tool: DownloadToolTarget;
+  phase: DownloadToolsPhase;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  message: string | null;
+}
+
+export interface ProbeEntry {
+  url: string;
+  title: string;
+  uploader: string | null;
+  durationMs: number | null;
+  thumbnailUrl: string | null;
+}
+
+export interface ProbeResult {
+  isPlaylist: boolean;
+  title: string;
+  entries: ProbeEntry[];
+  truncated: boolean;
+}
+
+export interface DownloadRequest {
+  urls: string[];
+  destDir: string | null;
+  playlistId: number | null;
+}
+
+export interface DownloadItem {
+  id: number;
+  url: string;
+  title: string | null;
+  status: DownloadStatus;
+  percent: number | null;
+  speedBps: number | null;
+  etaS: number | null;
+  trackId: number | null;
+  errorMessage: string | null;
+  createdAt: number;
+}
+
+export interface DownloadSettings {
+  enabled: boolean;
+  disclaimerAccepted: boolean;
+  destDir: string | null;
+  /** 1..3 */
+  maxConcurrent: number;
+  /** 0 = sin límite */
+  maxFileSizeMb?: number;
+}
+
+export const DEFAULT_DOWNLOAD_SETTINGS: Readonly<DownloadSettings> = {
+  enabled: false,
+  disclaimerAccepted: false,
+  destDir: null,
+  maxConcurrent: 2,
+  maxFileSizeMb: 100,
+};
+
 export const DEFAULT_SETTINGS: Readonly<Settings> = {
   uiStyle: 'neumorphic',
   theme: 'dark',
@@ -697,6 +792,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   scrobbleListenbrainz: false,
   scrobbleLastfm: false,
   subsonicServer: DEFAULT_SUBSONIC_SERVER,
+  downloads: DEFAULT_DOWNLOAD_SETTINGS,
 };
 
 export interface PlayerStateEvent {
@@ -829,4 +925,6 @@ export const IPC_EVENTS = {
   AUDIO_PATH: 'player://audio-path', // v3
   SCROBBLE_STATUS: 'scrobble://status', // v3
   SUBSONIC_STATUS: 'subsonic://status', // v3
+  DOWNLOAD_PROGRESS: 'download://progress', // v4
+  DOWNLOAD_TOOLS: 'download://tools', // v4
 } as const;

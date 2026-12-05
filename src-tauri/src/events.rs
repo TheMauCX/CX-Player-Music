@@ -6,7 +6,8 @@ use tauri::Emitter;
 
 use crate::error::{AppError, AppResult};
 use crate::state::{
-    AudioPathInfo, LibraryScanEvent, LibraryWatchEvent, LoudnessProgressEvent, PackProgressEvent,
+    AudioPathInfo, DownloadItem, DownloadStatus, DownloadToolsPhase, DownloadToolsProgressEvent,
+    LibraryScanEvent, LibraryWatchEvent, LoudnessProgressEvent, PackProgressEvent,
     PlayerErrorEvent, PlayerPositionEvent, PlayerStateEvent, QueueState, ScrobbleStatus,
     SubsonicServerStatus, UpdateProgressEvent,
 };
@@ -38,6 +39,10 @@ pub const EVENT_AUDIO_PATH: &str = "player://audio-path";
 pub const EVENT_SCROBBLE_STATUS: &str = "scrobble://status";
 /// v3: estado del servidor Subsonic (emisor reservado para WP49).
 pub const EVENT_SUBSONIC_STATUS: &str = "subsonic://status";
+/// v4 (WP53): progreso y cambios de estado de descargas con yt-dlp (máx. 4 Hz durante `downloading`).
+pub const EVENT_DOWNLOAD_PROGRESS: &str = "download://progress";
+/// v4 (WP53): progreso de instalación/actualización de herramientas externas (`yt-dlp`, motor JS).
+pub const EVENT_DOWNLOAD_TOOLS: &str = "download://tools";
 
 /// Emite el evento `player://state` al cambiar estado, pista o volumen.
 pub fn emit_player_state<R: tauri::Runtime>(
@@ -221,6 +226,130 @@ pub fn emit_catalog_sync_throttled<R: tauri::Runtime>(
 ) -> AppResult<()> {
     if throttle.should_emit(payload.phase) {
         emit_catalog_sync(app, payload)?;
+    }
+    Ok(())
+}
+
+/// Controlador de frecuencia (máx. 4 Hz = 250 ms) para `download://progress`.
+///
+/// Durante `DownloadStatus::Downloading` limita la frecuencia; cualquier otro estado o cambio
+/// de estado se emite siempre de inmediato.
+pub struct DownloadProgressThrottle {
+    last_emit: Instant,
+    last_status: Option<DownloadStatus>,
+    min_interval: Duration,
+}
+
+impl Default for DownloadProgressThrottle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DownloadProgressThrottle {
+    pub fn new() -> Self {
+        let past = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+        Self {
+            last_emit: past,
+            last_status: None,
+            min_interval: Duration::from_millis(250),
+        }
+    }
+
+    pub fn should_emit(&mut self, status: DownloadStatus) -> bool {
+        let status_changed = self.last_status != Some(status);
+        let force = status_changed || !matches!(status, DownloadStatus::Downloading);
+        let now = Instant::now();
+        if force || now.duration_since(self.last_emit) >= self.min_interval {
+            self.last_emit = now;
+            self.last_status = Some(status);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Emite `download://progress` inmediatamente.
+pub fn emit_download_progress<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &DownloadItem,
+) -> AppResult<()> {
+    app.emit(EVENT_DOWNLOAD_PROGRESS, payload)
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Emite `download://progress` respetando el límite de 4 Hz durante `downloading`.
+pub fn emit_download_progress_throttled<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    throttle: &mut DownloadProgressThrottle,
+    payload: &DownloadItem,
+) -> AppResult<()> {
+    if throttle.should_emit(payload.status) {
+        emit_download_progress(app, payload)?;
+    }
+    Ok(())
+}
+
+/// Controlador de frecuencia (~150 ms) para `download://tools` durante `downloading`,
+/// garantizando la entrega en cualquier otra fase (`checking`, `verifying`, `extracting`, `done`, `error`).
+pub struct DownloadToolsThrottle {
+    last_emit: Instant,
+    last_phase: Option<DownloadToolsPhase>,
+    min_interval: Duration,
+}
+
+impl Default for DownloadToolsThrottle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DownloadToolsThrottle {
+    pub fn new() -> Self {
+        let past = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+        Self {
+            last_emit: past,
+            last_phase: None,
+            min_interval: Duration::from_millis(150),
+        }
+    }
+
+    pub fn should_emit(&mut self, phase: DownloadToolsPhase) -> bool {
+        let phase_changed = self.last_phase != Some(phase);
+        let force = phase_changed || !matches!(phase, DownloadToolsPhase::Downloading);
+        let now = Instant::now();
+        if force || now.duration_since(self.last_emit) >= self.min_interval {
+            self.last_emit = now;
+            self.last_phase = Some(phase);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Emite `download://tools` inmediatamente.
+pub fn emit_download_tools<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &DownloadToolsProgressEvent,
+) -> AppResult<()> {
+    app.emit(EVENT_DOWNLOAD_TOOLS, payload)
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+/// Emite `download://tools` respetando el throttle durante `downloading`.
+pub fn emit_download_tools_throttled<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    throttle: &mut DownloadToolsThrottle,
+    payload: &DownloadToolsProgressEvent,
+) -> AppResult<()> {
+    if throttle.should_emit(payload.phase) {
+        emit_download_tools(app, payload)?;
     }
     Ok(())
 }

@@ -329,7 +329,7 @@ fn save_local_state(dest_root: &Path, state: &CatalogLocalState) -> AppResult<()
     atomic_replace(&part_path, &state_path)
 }
 
-fn atomic_replace(part_path: &Path, dest: &Path) -> AppResult<()> {
+pub(crate) fn atomic_replace(part_path: &Path, dest: &Path) -> AppResult<()> {
     if dest.exists() {
         fs::remove_file(dest).map_err(|e| {
             let _ = fs::remove_file(part_path);
@@ -349,7 +349,7 @@ fn atomic_replace(part_path: &Path, dest: &Path) -> AppResult<()> {
     Ok(())
 }
 
-fn sha256_file_hex(path: &Path) -> AppResult<String> {
+pub(crate) fn sha256_file_hex(path: &Path) -> AppResult<String> {
     let file = File::open(path)?;
     let mut reader = BufReader::new(file);
     let mut hasher = Sha256::new();

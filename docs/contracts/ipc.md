@@ -1,7 +1,7 @@
 # Contrato Congelado: Capa IPC y Tipos Compartidos (`ipc.md`)
 
-> **Estado:** CONGELADO (WP01 + Extensión Fase 2 WP16 + Portadas propias de álbum/artista y evento de mini-player + Actualizador automático WP30 + Catálogo WP36 + **Fase 7 v3 (WP39, aprobada el 2026-12-03)**, autorizados por el usuario).
-> **Regla v3:** todo lo añadido en v3 es **opcional con valor por defecto** en ambos lados (`#[serde(default)]` en Rust, `?` en TS), de modo que los datos y sesiones guardados con v2 siguen deserializando. Lo marcado `// v3` no existía antes del WP39.
+> **Estado:** CONGELADO (WP01 + Extensión Fase 2 WP16 + Portadas propias de álbum/artista y evento de mini-player + Actualizador automático WP30 + Catálogo WP36 + Fase 7 v3 WP39 + **Fase 8 v4 (WP52, aprobada el 2026-12-04)**).
+> **Regla v3/v4:** todo lo añadido en v3 y v4 es **opcional con valor por defecto** en ambos lados (`#[serde(default)]` en Rust, `?` en TS), de modo que los datos y sesiones guardados con versiones anteriores siguen deserializando. Lo marcado `// v3` pertenece a WP39 y lo marcado `// v4` pertenece a WP52.
 > **Decisión sobre `tauri-specta`:** **NO se adopta `tauri-specta`**. Los tipos se mantienen sincronizados explícitamente entre `src-tauri/src/{error.rs, state.rs}` (con `#[serde(rename_all = "camelCase")]`) y `src/lib/ipc/types.ts` para evitar fricción de macros con Tauri 2 y dar visibilidad directa a todos los subagentes.
 > **Frontera estricta:** Ningún archivo fuera de `src/lib/ipc/` puede importar `@tauri-apps/*`.
 
@@ -22,6 +22,7 @@ Todos los comandos `#[tauri::command]` devuelven `Result<T, AppError>`. `AppErro
 - `"INTERNAL_ERROR"` — fallo interno inesperado (ej. canal cerrado).
 - `"NETWORK_ERROR"` *(v3)* — fallo de red o respuesta HTTP no válida en servicios opcionales (LRCLIB, Cover Art Archive, scrobbling).
 - `"AUTH_ERROR"` *(v3)* — credenciales ausentes, revocadas o rechazadas (scrobbling, servidor Subsonic).
+- `"TOOL_ERROR"` *(v4)* — fallo al instalar, verificar (SHA-256/firma) o ejecutar una herramienta externa (`yt-dlp`, motor JavaScript).
 
 ### Rust (`src-tauri/src/error.rs`) ↔ TypeScript (`src/lib/ipc/types.ts`)
 ```ts
@@ -35,7 +36,8 @@ export type ErrorCode =
   | 'TAG_ERROR'
   | 'INTERNAL_ERROR'
   | 'NETWORK_ERROR' // v3
-  | 'AUTH_ERROR';   // v3
+  | 'AUTH_ERROR'    // v3
+  | 'TOOL_ERROR';   // v4
 
 export interface AppError {
   code: ErrorCode;
@@ -408,6 +410,8 @@ export interface Settings {
   scrobbleListenbrainz?: boolean;    // defecto: false (el token vive en keyring)
   scrobbleLastfm?: boolean;          // defecto: false (la sesión vive en keyring)
   subsonicServer?: SubsonicServerConfig; // defecto: { enabled: false, port: 4533, bindLan: false, username: 'cx' }
+  // --- v4 (Fase 8): descargas con yt-dlp (desactivado por defecto) ---
+  downloads?: DownloadSettings;      // defecto: { enabled: false, disclaimerAccepted: false, destDir: null, maxConcurrent: 2, maxFileSizeMb: 100 }
 }
 ```
 
@@ -728,6 +732,96 @@ export type MoodbarData = number[];
 ```
 > **Aclaración (WP51, sin cambio de tipo):** el orden es segmento-mayor, `[g0, m0, a0, g1, m1, a1, …, g199, m199, a199]` (graves, medios y agudos del segmento `i` en las posiciones `3i`, `3i+1` y `3i+2`).
 
+### 2.15 Descargas con yt-dlp (v4, Fase 8 — WP52)
+```ts
+export type DownloadStatus =
+  | 'queued'
+  | 'probing'
+  | 'downloading'
+  | 'processing'
+  | 'done'
+  | 'error'
+  | 'cancelled';
+
+export type JsRuntimeKind = 'deno' | 'quickjs';
+
+export interface ToolInfo {
+  installed: boolean;
+  version: string | null;
+  path: string | null;
+  installedAt?: number | null; // Unix timestamp en segundos (para aviso > 30 días)
+}
+
+export interface DownloadToolsStatus {
+  ytdlp: ToolInfo;
+  jsRuntime: ToolInfo;
+  jsRuntimeKind?: JsRuntimeKind | null;
+  updateAvailable: boolean;
+  staleWarning?: boolean; // true si yt-dlp supera 30 días desde su instalación
+}
+
+export type DownloadToolsPhase =
+  | 'checking'
+  | 'downloading'
+  | 'verifying'
+  | 'extracting'
+  | 'done'
+  | 'error';
+
+export interface DownloadToolsProgressEvent {
+  tool: 'ytdlp' | 'jsRuntime';
+  phase: DownloadToolsPhase;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  message: string | null;
+}
+
+export interface ProbeEntry {
+  url: string;
+  title: string;
+  uploader: string | null;
+  durationMs: number | null;
+  thumbnailUrl: string | null;
+}
+
+export interface ProbeResult {
+  isPlaylist: boolean;
+  title: string;
+  entries: ProbeEntry[];
+  truncated: boolean; // true si la lista superó el límite de 200 elementos
+}
+
+export interface DownloadRequest {
+  urls: string[];
+  destDir: string | null;
+  playlistId: number | null;
+}
+
+export interface DownloadItem {
+  id: number;
+  url: string;
+  title: string | null;
+  status: DownloadStatus;
+  percent: number | null;
+  speedBps: number | null;
+  etaS: number | null;
+  trackId: number | null;
+  errorMessage: string | null;
+  createdAt: number;
+}
+
+export interface DownloadSettings {
+  enabled: boolean;            // defecto: false
+  disclaimerAccepted: boolean; // defecto: false
+  destDir: string | null;      // defecto: null (<Música>/CX Descargas)
+  maxConcurrent: number;       // 1..3, defecto: 2
+  maxFileSizeMb?: number;      // defecto: 100 (0 = sin límite)
+}
+```
+
+> **Seguridad y privacidad v4:** mientras `Settings.downloads.enabled` sea `false` no se realizan peticiones de red ni se descargan herramientas externas. Las herramientas viven bajo `%APPDATA%\com.maucx.cxplayer\tools\` y su integridad se valida con SHA-256 antes de ejecutarlas. Los procesos se lanzan sin shell, con `--` antes de la URL y se cancelan matando el árbol de procesos (Job Object en Windows). Nunca se sobrescriben archivos existentes ni se borran archivos de audio desde `download_clear_history`.
+
 ---
 
 > **Paquete de biblioteca (`.cxpack`):** ZIP con `cx-library.json` (manifiesto: metadatos de usuario, playlists e imágenes propias de álbum/artista, con rutas relativas), `music/…` (audio, `.lrc`/`.txt` e imágenes de carpeta) y `covers/…`. `library_import_pack` lo extrae en `destDir`, registra `destDir/music` como biblioteca local, la escanea y restaura metadatos e imágenes sin tocar los ajustes ni otras carpetas.
@@ -852,6 +946,19 @@ Cambios en comandos existentes (retrocompatibles):
 | `subsonic_server_set` | `{ config: SubsonicServerConfig, password?: string \| null }` | `SubsonicServerStatus` |
 | `subsonic_server_status` | *(sin argumentos)* | `SubsonicServerStatus` |
 
+### 3.2 Comandos v4 (Fase 8, WP52 — Descargas con yt-dlp)
+
+| Comando | Argumentos JS (`invoke`) | Retorno (`Promise<T>`) |
+|---|---|---|
+| `download_tools_status` | *(sin argumentos)* | `DownloadToolsStatus` |
+| `download_tools_install` | *(sin argumentos)* | `void` *(asíncrono: progreso por `download://tools`; instala o actualiza verificando SHA-256)* |
+| `download_probe` | `{ url: string }` | `ProbeResult` *(solo `https://` público; máx. 200 entradas)* |
+| `download_start` | `{ request: DownloadRequest }` | `DownloadItem[]` *(encola y procesa con concurrencia máx. 1..3; progreso por `download://progress`)* |
+| `download_cancel` | `{ id: number }` | `void` *(mata el árbol de procesos y limpia parciales)* |
+| `download_retry` | `{ id: number }` | `DownloadItem` *(reencola una descarga en estado `error` o `cancelled`)* |
+| `download_list` | *(sin argumentos)* | `DownloadItem[]` *(ordenadas por `created_at DESC`)* |
+| `download_clear_history` | *(sin argumentos)* | `number` *(filas borradas en estado terminal; **nunca** borra archivos del disco)* |
+
 ---
 
 ## 4. Eventos Backend → Frontend (`app.emit` / `listen`)
@@ -874,3 +981,5 @@ Cambios en comandos existentes (retrocompatibles):
 | `player://audio-path` *(v3)* | `AudioPathInfo` | Al cambiar de pista, de dispositivo o de parámetros DSP/EQ |
 | `scrobble://status` *(v3)* | `ScrobbleStatus` | Al cambiar la conexión, la cola pendiente o al producirse un error |
 | `subsonic://status` *(v3)* | `SubsonicServerStatus` | Al arrancar/parar el servidor, cambiar `activeStreams` o producirse un error |
+| `download://progress` *(v4)* | `DownloadItem` | Máximo 4 Hz por descarga durante `downloading` y siempre en cambios de estado (`queued`, `probing`, `processing`, `done`, `error`, `cancelled`) |
+| `download://tools` *(v4)* | `DownloadToolsProgressEvent` | Throttled durante descarga/verificación de herramientas y una vez al cerrar en `'done'` o `'error'` |

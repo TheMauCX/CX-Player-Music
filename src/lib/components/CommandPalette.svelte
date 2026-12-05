@@ -148,6 +148,17 @@
     },
     {
       type: 'command',
+      id: 'nav:downloads',
+      label: 'Ir a Descargas',
+      category: 'Navegación',
+      icon: 'download',
+      action: () => {
+        onNavigate('library');
+        onAction('nav:downloads');
+      },
+    },
+    {
+      type: 'command',
       id: 'nav:favorites',
       label: 'Ir a Favoritos',
       category: 'Navegación',

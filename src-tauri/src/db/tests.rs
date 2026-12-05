@@ -903,7 +903,7 @@ fn test_migration_v1_to_v2() {
     let v_migrated: i32 = conn
         .query_row("PRAGMA user_version;", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v_migrated, 5);
+    assert_eq!(v_migrated, 6);
 
     // Verificar que las nuevas columnas existen consultándolas
     conn.execute(
@@ -919,7 +919,7 @@ fn test_migration_v1_to_v2() {
     let v_second: i32 = conn
         .query_row("PRAGMA user_version;", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v_second, 5);
+    assert_eq!(v_second, 6);
 }
 
 #[test]
@@ -2124,7 +2124,7 @@ mod v5 {
         let version: i32 = conn
             .query_row("PRAGMA user_version;", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
         assert_eq!(count("SELECT COUNT(*) FROM track;"), 3);
         assert_eq!(count("SELECT COUNT(*) FROM play_event;"), 2);
@@ -3297,5 +3297,169 @@ mod v5 {
             elapsed_fuzzy < Duration::from_millis(30),
             "fuzzy search took {elapsed_fuzzy:?}"
         );
+    }
+}
+
+mod downloads_v6_tests {
+    use rusqlite::Connection;
+
+    use crate::db::{apply_migrations, repo_downloads, repo_tracks, Db};
+    use crate::error::ErrorCode;
+    use crate::state::{DownloadSettings, DownloadStatus, Settings};
+
+    #[test]
+    fn migration_v5_to_v6_creates_download_table_and_indexes() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE root (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, added_at INTEGER NOT NULL);
+             CREATE TABLE track (id INTEGER PRIMARY KEY, root_id INTEGER NOT NULL REFERENCES root(id) ON DELETE CASCADE, path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, mtime INTEGER NOT NULL, added_at INTEGER NOT NULL);
+             CREATE TABLE playlist (id INTEGER PRIMARY KEY, name TEXT NOT NULL, rules_json TEXT, created_at INTEGER NOT NULL, position REAL NOT NULL, folder_name TEXT);
+             CREATE TABLE eq_preset (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, preamp_db REAL NOT NULL DEFAULT 0, bands_json TEXT NOT NULL, source TEXT NOT NULL, created_at INTEGER NOT NULL);
+             CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO root (id, path, kind, added_at) VALUES (1, 'C:/Audio', 'local', 100);
+             PRAGMA user_version = 5;",
+        )
+        .unwrap();
+
+        apply_migrations(&conn).unwrap();
+
+        let version: i32 = conn
+            .query_row("PRAGMA user_version;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 6);
+
+        let table_exists: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='download';",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(table_exists, 1);
+
+        let idx_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_download_status', 'idx_download_created_at');",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx_count, 2);
+
+        // Los datos previos permanecen intactos.
+        let root_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM root;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(root_count, 1);
+    }
+
+    #[test]
+    fn repo_downloads_crud_retry_clear_and_recover() {
+        let db = Db::open_in_memory().unwrap();
+
+        let d1 = db
+            .write(|c| {
+                repo_downloads::insert_download(
+                    c,
+                    "https://example.org/a",
+                    Some("Audio A"),
+                    Some("C:/Descargas"),
+                    None,
+                )
+            })
+            .unwrap();
+        let d2 = db
+            .write(|c| {
+                repo_downloads::insert_download(
+                    c,
+                    "https://example.org/b",
+                    Some("Audio B"),
+                    Some("C:/Descargas"),
+                    None,
+                )
+            })
+            .unwrap();
+        let d3 = db
+            .write(|c| {
+                repo_downloads::insert_download(
+                    c,
+                    "https://example.org/c",
+                    None,
+                    Some("C:/Descargas"),
+                    None,
+                )
+            })
+            .unwrap();
+
+        // Orden descendente (más reciente primero).
+        let listed = db.read(repo_downloads::list_downloads).unwrap();
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[0].id, d3.id);
+
+        // Marcar d1 como done y d2 como error.
+        db.write(|c| {
+            repo_downloads::mark_done(c, d1.id, "C:/Descargas/a.m4a", None, Some("Audio A Final"))
+        })
+        .unwrap();
+        db.write(|c| {
+            repo_downloads::update_status(c, d2.id, DownloadStatus::Error, Some("fallo"), Some(999))
+        })
+        .unwrap();
+
+        // Retry en `done` debe fallar con INVALID_INPUT.
+        let retry_done_err = db
+            .write(|c| repo_downloads::reset_for_retry(c, d1.id))
+            .unwrap_err();
+        assert_eq!(retry_done_err.code(), ErrorCode::InvalidInput);
+
+        // Retry en `error` vuelve a `queued` y limpia error_message/finished_at.
+        let retried = db
+            .write(|c| repo_downloads::reset_for_retry(c, d2.id))
+            .unwrap();
+        assert_eq!(retried.status, DownloadStatus::Queued);
+        assert!(retried.error_message.is_none());
+        assert!(retried.finished_at.is_none());
+
+        // `clear_history` borra solo terminales (d1 está `done`; d2 y d3 siguen `queued`).
+        let cleared = db.write(|c| repo_downloads::clear_history(c)).unwrap();
+        assert_eq!(cleared, 1);
+        let remaining = db.read(repo_downloads::list_downloads).unwrap();
+        assert_eq!(remaining.len(), 2);
+
+        // `recover_interrupted` marca las filas activas/en cola como `cancelled`.
+        let recovered = db
+            .write(|c| repo_downloads::recover_interrupted(c))
+            .unwrap();
+        assert_eq!(recovered, 2);
+        let after_recover = db.read(repo_downloads::list_downloads).unwrap();
+        assert!(after_recover
+            .iter()
+            .all(|r| r.status == DownloadStatus::Cancelled));
+    }
+
+    #[test]
+    fn download_settings_backward_compatible_persistence() {
+        // Un JSON de Settings v3 (sin campo `downloads`) debe deserializar con valores por defecto seguros.
+        let legacy_json = r#"{"theme":"dark","highContrast":false,"closeToTray":true,"maucxHalo":true,"visualizerMode":"bars","rescanIntervalMinutes":30,"replaygainEnabled":true,"replaygainPreampDb":0.0,"audioDevice":null,"uiScale":1.0,"autoBackupDrive":false,"backupPath":null,"miniPlayerAlwaysOnTop":true}"#;
+        let parsed: Settings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.downloads, DownloadSettings::default());
+        assert!(!parsed.downloads.enabled);
+        assert!(!parsed.downloads.disclaimer_accepted);
+        assert_eq!(parsed.downloads.max_concurrent, 2);
+        assert_eq!(parsed.downloads.max_file_size_mb, 100);
+
+        // Guardar y releer desde SQLite conserva `downloads`.
+        let db = Db::open_in_memory().unwrap();
+        let mut custom = Settings::default();
+        custom.downloads.enabled = true;
+        custom.downloads.disclaimer_accepted = true;
+        custom.downloads.dest_dir = Some("D:/Audio/Descargas".into());
+        custom.downloads.max_concurrent = 3;
+        custom.downloads.max_file_size_mb = 250;
+
+        db.write(|c| repo_tracks::set_settings(c, &custom)).unwrap();
+        let reloaded = db.read(repo_tracks::get_settings).unwrap();
+        assert_eq!(reloaded.downloads, custom.downloads);
     }
 }

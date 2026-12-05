@@ -6,6 +6,7 @@ use tauri::Manager;
 pub mod audio;
 pub mod commands;
 pub mod db;
+pub mod downloads;
 pub mod error;
 pub mod events;
 pub mod hooks;
@@ -394,12 +395,24 @@ pub fn run() {
                 };
 
             let queue = Arc::new(Mutex::new(queue_manager));
+            let tools_dir = data_dir.join("tools");
+            let default_downloads_dir = app
+                .path()
+                .audio_dir()
+                .unwrap_or_else(|_| data_dir.clone())
+                .join("CX Descargas");
             let state = AppState::new(
                 Arc::clone(&db),
                 Arc::clone(&audio_engine),
                 Arc::clone(&queue),
                 cache_dir,
-            );
+            )
+            .with_download_dirs(tools_dir, default_downloads_dir);
+            state
+                .download_manager
+                .set_emitter(Arc::new(downloads::TauriDownloadEmitter::new(
+                    app_handle.clone(),
+                )));
             *state.last_position_ms.lock().unwrap() = initial_pos;
             *state.volume.lock().unwrap() = initial_vol;
             if let Some(curr_id) = queue.lock().unwrap().current_track_id() {
@@ -569,9 +582,32 @@ pub fn run() {
             // v3 (Fase 7, WP49): servidor Subsonic
             commands::subsonic::subsonic_server_set,
             commands::subsonic::subsonic_server_status,
+            // v4 (Fase 8, WP53): descargas con yt-dlp
+            commands::downloads::download_tools_status,
+            commands::downloads::download_tools_install,
+            commands::downloads::download_probe,
+            commands::downloads::download_start,
+            commands::downloads::download_cancel,
+            commands::downloads::download_retry,
+            commands::downloads::download_list,
+            commands::downloads::download_clear_history,
         ]);
 
-    if let Err(e) = builder.run(tauri::generate_context!()) {
-        eprintln!("error while running tauri application: {e}");
+    match builder.build(tauri::generate_context!()) {
+        Ok(app) => {
+            app.run(|app_handle, event| {
+                if matches!(
+                    event,
+                    tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+                ) {
+                    if let Some(state) = app_handle.try_state::<AppState>() {
+                        state.download_manager.shutdown();
+                    }
+                }
+            });
+        }
+        Err(e) => {
+            eprintln!("error while building tauri application: {e}");
+        }
     }
 }

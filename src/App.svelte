@@ -23,6 +23,7 @@
     listenUpdateProgress,
   } from './lib/ipc';
   import {
+    downloadsStore,
     libraryStore,
     playerStore,
     playlistsStore,
@@ -54,6 +55,7 @@
   import StatsView from './views/StatsView.svelte';
   import DiscoverView from './views/DiscoverView.svelte';
   import WrappedView from './views/WrappedView.svelte';
+  import DownloadsView from './views/DownloadsView.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
 
   // Navegación de vistas
@@ -202,6 +204,9 @@
     void queueStore.init();
     void playlistsStore.init();
     const settingsInitPromise = settingsStore.init();
+    void settingsInitPromise.then(() => {
+      if (!disposed) void downloadsStore.init();
+    });
 
     let disposed = false;
     let updateCheckTimer: ReturnType<typeof setTimeout> | null = null;
@@ -303,6 +308,7 @@
       libraryStore.destroy();
       playerStore.destroy();
       queueStore.destroy();
+      downloadsStore.destroy();
       if (noticeTimer) clearTimeout(noticeTimer);
       if (updateCheckTimer) clearTimeout(updateCheckTimer);
       if (catalogCheckTimer) clearTimeout(catalogCheckTimer);
@@ -623,6 +629,7 @@
       case 'nav:stats':
       case 'nav:discover':
       case 'nav:wrapped':
+      case 'nav:downloads':
         handleSelectNav(actionId.slice(4) as SidebarNav);
         break;
       case 'nav:favorites':
@@ -732,6 +739,14 @@
 
   async function handleAddToPlaylist(trackId: number, playlistId: number) {
     await playlistsStore.addTracks(playlistId, [trackId]);
+    if (activeNav === playlistId) {
+      await loadTracks();
+    }
+    await loadCounts();
+  }
+
+  async function handleBatchAddToPlaylist(trackIds: number[], playlistId: number) {
+    await playlistsStore.addTracks(playlistId, trackIds);
     if (activeNav === playlistId) {
       await loadTracks();
     }
@@ -926,6 +941,7 @@
           albumsCount={libraryStore.albums.length}
           artistsCount={libraryStore.artists.length}
           foldersCount={libraryStore.folders.length}
+          activeDownloadsCount={downloadsStore.activeCount}
           onSelectNav={handleSelectNav}
           onCreatePlaylist={handleCreatePlaylist}
           onCreateSmartPlaylist={(name, rules, folder) =>
@@ -1046,84 +1062,97 @@
             <DiscoverView onOpenWrapped={() => handleSelectNav('wrapped')} />
           {:else if activeNav === 'wrapped'}
             <WrappedView onBack={() => handleSelectNav('discover')} />
-          {:else}
-            {#if selectedAlbum || selectedArtist || selectedFolder || selectedGenre || selectedYearRange}
-              <div class="collection-filter-bar">
-                <NeuButton
-                  variant="default"
-                  size="sm"
-                  onclick={() => {
-                    resetSelections();
-                    void loadTracks();
-                  }}
-                  ariaLabel="Volver a la vista de colección"
-                >
-                  <Icon name="arrow-left" size={14} />
-                  <span>
-                    Volver a {activeNav === 'albums'
-                      ? 'Álbumes'
-                      : activeNav === 'artists'
-                        ? 'Artistas'
-                        : activeNav === 'genres'
-                          ? 'Géneros'
-                          : activeNav === 'years'
-                            ? 'Años'
-                            : 'Carpetas'}
-                  </span>
-                </NeuButton>
-                <span class="collection-filter-tag">
-                  Filtrando por: {selectedAlbum ??
-                    selectedArtist ??
-                    selectedGenre ??
-                    selectedYearRange?.label ??
-                    selectedFolder?.name}
-                </span>
-              </div>
-            {/if}
-            <LibraryView
-              title={viewTitle}
-              {tracks}
-              currentTrackId={playerStore.currentTrackId}
-              isPlaying={playerStore.isPlaying}
-              {sortKey}
-              {sortDir}
-              playlists={playlistsStore.playlists}
-              isScanning={libraryStore.isScanning}
-              scanProgress={libraryStore.scanProgress}
-              rootsCount={libraryStore.totalRoots}
-              {failedTrackIds}
-              {offlineNotice}
-              playlistId={typeof activeNav === 'number' ? activeNav : null}
-              showDateTools={selectedFolder !== null}
-              {dateFilter}
-              onDateFilterChange={(next) => (dateFilter = next)}
-              onSelectTrack={handleSelectTrack}
-              onPlayTrack={handlePlayTrack}
-              onToggleFavorite={handleToggleFavorite}
-              onSort={handleSort}
+          {:else if activeNav === 'downloads'}
+            <DownloadsView
               onGoToSettings={() => handleNavigate('settings')}
-              onAddLocalFolder={handleAddLocalFolder}
-              onAddDriveFolder={handleAddDriveFolder}
-              onAddToQueue={handleAddToQueue}
-              onAddToPlaylist={handleAddToPlaylist}
-              onRemoveFromPlaylist={handleRemoveFromPlaylist}
-              onMoveTrack={handleMovePlaylistTrack}
-              onEditTrack={handleEditTrack}
-              onBatchSaved={() => {
-                void loadTracks();
-                void loadCounts();
-                void libraryStore.loadCollections();
-              }}
-              {minRating}
-              onMinRatingChange={(value) => (minRating = value)}
-              {missingOnly}
-              onMissingOnlyChange={(value) => (missingOnly = value)}
-              {fuzzyActive}
-              searchTerm={searchQuery}
-              onRatingChanged={() => {
-                if (sortKey === 'rating' || minRating > 0) void loadTracks();
+              onOpenTrack={(trackId) => {
+                handleSelectNav('all');
+                void playerStore.playTracks([trackId], 0);
               }}
             />
+          {:else}
+            <div class="library-stage">
+              {#if selectedAlbum || selectedArtist || selectedFolder || selectedGenre || selectedYearRange}
+                <div class="collection-filter-bar">
+                  <NeuButton
+                    variant="default"
+                    size="sm"
+                    onclick={() => {
+                      resetSelections();
+                      void loadTracks();
+                    }}
+                    ariaLabel="Volver a la vista de colección"
+                  >
+                    <Icon name="arrow-left" size={14} />
+                    <span>
+                      Volver a {activeNav === 'albums'
+                        ? 'Álbumes'
+                        : activeNav === 'artists'
+                          ? 'Artistas'
+                          : activeNav === 'genres'
+                            ? 'Géneros'
+                            : activeNav === 'years'
+                              ? 'Años'
+                              : 'Carpetas'}
+                    </span>
+                  </NeuButton>
+                  <span class="collection-filter-tag">
+                    Filtrando por: {selectedAlbum ??
+                      selectedArtist ??
+                      selectedGenre ??
+                      selectedYearRange?.label ??
+                      selectedFolder?.name}
+                  </span>
+                </div>
+              {/if}
+              <div class="library-stage-body">
+                <LibraryView
+                  title={viewTitle}
+                  {tracks}
+                  currentTrackId={playerStore.currentTrackId}
+                  isPlaying={playerStore.isPlaying}
+                  {sortKey}
+                  {sortDir}
+                  playlists={playlistsStore.playlists}
+                  isScanning={libraryStore.isScanning}
+                  scanProgress={libraryStore.scanProgress}
+                  rootsCount={libraryStore.totalRoots}
+                  {failedTrackIds}
+                  {offlineNotice}
+                  playlistId={typeof activeNav === 'number' ? activeNav : null}
+                  showDateTools={selectedFolder !== null}
+                  {dateFilter}
+                  onDateFilterChange={(next) => (dateFilter = next)}
+                  onSelectTrack={handleSelectTrack}
+                  onPlayTrack={handlePlayTrack}
+                  onToggleFavorite={handleToggleFavorite}
+                  onSort={handleSort}
+                  onGoToSettings={() => handleNavigate('settings')}
+                  onAddLocalFolder={handleAddLocalFolder}
+                  onAddDriveFolder={handleAddDriveFolder}
+                  onAddToQueue={handleAddToQueue}
+                  onAddToPlaylist={handleAddToPlaylist}
+                  onBatchAddToPlaylist={handleBatchAddToPlaylist}
+                  onRemoveFromPlaylist={handleRemoveFromPlaylist}
+                  onMoveTrack={handleMovePlaylistTrack}
+                  onEditTrack={handleEditTrack}
+                  onBatchSaved={() => {
+                    void loadTracks();
+                    void loadCounts();
+                    void libraryStore.loadCollections();
+                  }}
+                  {minRating}
+                  onMinRatingChange={(value) => (minRating = value)}
+                  {missingOnly}
+                  onMissingOnlyChange={(value) => (missingOnly = value)}
+                  {fuzzyActive}
+                  searchTerm={searchQuery}
+                  onRatingChanged={() => {
+                    if (sortKey === 'rating' || minRating > 0) void loadTracks();
+                  }}
+                />
+              </div>
+            </div>
           {/if}
         </main>
       </div>
@@ -1180,6 +1209,23 @@
 </div>
 
 <style>
+  .library-stage {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .library-stage-body {
+    flex: 1 1 0%;
+    min-height: 0;
+    width: 100%;
+    position: relative;
+    overflow: hidden;
+  }
+
   .collection-filter-bar {
     display: flex;
     align-items: center;
@@ -1187,6 +1233,7 @@
     padding: var(--space-2) var(--space-6);
     background-color: var(--surface);
     border-bottom: 1px solid var(--divider);
+    flex-shrink: 0;
   }
 
   .collection-filter-tag {

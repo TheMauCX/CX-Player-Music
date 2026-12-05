@@ -12,6 +12,7 @@
     | 'stats'
     | 'discover'
     | 'wrapped'
+    | 'downloads'
     | number
     | 'showcase'
     | 'settings';
@@ -32,6 +33,7 @@
     albumsCount?: number;
     artistsCount?: number;
     foldersCount?: number;
+    activeDownloadsCount?: number;
     onSelectNav?:
       | ((nav: SidebarNav) => void)
       | ((nav: 'all' | 'favorites' | number | 'showcase' | 'settings') => void);
@@ -57,6 +59,7 @@
     albumsCount,
     artistsCount,
     foldersCount,
+    activeDownloadsCount = 0,
     onSelectNav,
     onCreatePlaylist,
     onCreateSmartPlaylist,
@@ -583,6 +586,22 @@
             <Icon name="sparkle" size={18} />
           </span>
           <span class="nav-label">Descubrir</span>
+        </button>
+
+        <!-- Descargas (WP54) -->
+        <button
+          type="button"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'downloads'}
+          onclick={() => selectNav('downloads')}
+        >
+          <span class="nav-icon">
+            <Icon name="download" size={18} />
+          </span>
+          <span class="nav-label">Descargas</span>
+          {#if activeDownloadsCount > 0}
+            <span class="nav-counter">{activeDownloadsCount}</span>
+          {/if}
         </button>
       </nav>
     </div>

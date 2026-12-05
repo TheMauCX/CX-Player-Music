@@ -1,9 +1,11 @@
--- CX Player — Esquema SQLite congelado (WP01 + Extensión Fase 2 WP16 + Portadas propias v3 + Fase 7 v5 WP39)
+-- CX Player — Esquema SQLite congelado (WP01 + Extensión Fase 2 WP16 + Portadas propias v3 + Fase 7 v5 WP39 + Fase 8 v6 WP52)
 -- Motor: SQLite 3 (rusqlite feature "bundled", SQLite >= 3.45) + FTS5 (tokenizadores unicode61 y trigram)
--- Versión de esquema: PRAGMA user_version = 5
+-- Versión de esquema: PRAGMA user_version = 6
 -- Migración v4 -> v5 (implementa WP40 en `db/mod.rs`): solo ADD COLUMN y CREATE ... IF NOT EXISTS;
 -- después rellena `track_artist` / `track_genre` desde `track.artist|album_artist|genre`
 -- aplicando los separadores de `Settings` y reconstruye `track_fts_tri` con 'rebuild'.
+-- Migración v5 -> v6 (implementa WP53 en `db/mod.rs`): solo CREATE TABLE IF NOT EXISTS download
+-- y sus índices `idx_download_status` e `idx_download_created_at`. Sin alterar tablas previas.
 -- Al abrir cada conexión se debe ejecutar:
 --   PRAGMA journal_mode = WAL;
 --   PRAGMA foreign_keys = ON;
@@ -247,3 +249,26 @@ CREATE TRIGGER IF NOT EXISTS track_tri_au AFTER UPDATE OF title, artist, album O
   INSERT INTO track_fts_tri(rowid, title, artist, album)
   VALUES (new.id, new.title, new.artist, new.album);
 END;
+
+-- ---------------------------------------------------------------------------
+-- v6 (Fase 8, WP52): cola e historial persistente de descargas con yt-dlp
+-- ---------------------------------------------------------------------------
+
+-- Registro persistente de descargas. Al limpiar historial solo se borran filas
+-- en estados terminales (`done`, `error`, `cancelled`); nunca se borran archivos.
+CREATE TABLE IF NOT EXISTS download (
+  id INTEGER PRIMARY KEY,
+  url TEXT NOT NULL,
+  title TEXT,
+  status TEXT NOT NULL CHECK(status IN ('queued', 'probing', 'downloading', 'processing', 'done', 'error', 'cancelled')),
+  dest_dir TEXT,
+  playlist_id INTEGER REFERENCES playlist(id) ON DELETE SET NULL,
+  file_path TEXT,
+  track_id INTEGER REFERENCES track(id) ON DELETE SET NULL,
+  error_message TEXT,
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_download_status ON download(status);
+CREATE INDEX IF NOT EXISTS idx_download_created_at ON download(created_at DESC);

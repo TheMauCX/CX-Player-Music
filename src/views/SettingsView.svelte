@@ -23,6 +23,7 @@
   import AudioSettings from '../lib/components/settings/AudioSettings.svelte';
   import VisualSettings from '../lib/components/settings/VisualSettings.svelte';
   import IntegrationSettings from '../lib/components/settings/IntegrationSettings.svelte';
+  import DownloadSettings from '../lib/components/settings/DownloadSettings.svelte';
   import logoUrl from '../../assets/brand/logo-mark.png';
   import pkg from '../../package.json';
 
@@ -1332,6 +1333,7 @@
     <AudioSettings />
     <VisualSettings />
     <IntegrationSettings />
+    <DownloadSettings />
 
     <!-- 7. Sección Acerca de — Firma de marca con pie obligatorio "made by MauCX" (§0.1, §4.6) -->
     <section class="settings-section about-section">

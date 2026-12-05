@@ -6,10 +6,12 @@ import {
   applyUiScale,
   backupExportJson,
   backupImportJson,
+  DEFAULT_DOWNLOAD_SETTINGS,
   DEFAULT_DSP_CONFIG,
   DEFAULT_EQ_STATE,
   DEFAULT_SETTINGS,
   DEFAULT_SUBSONIC_SERVER,
+  normalizeDownloadSettings,
   pickOpenFile,
   pickSaveFile,
   settingsGet,
@@ -17,6 +19,7 @@ import {
 } from '../ipc';
 import type {
   BackupRestoreResult,
+  DownloadSettings,
   DspConfig,
   EqState,
   Settings,
@@ -42,6 +45,7 @@ export function mergeSettings(incoming: Partial<Settings>): Settings {
     eq: { ...DEFAULT_EQ_STATE, ...incoming.eq, bands: [...(incoming.eq?.bands ?? [])] },
     dsp: { ...DEFAULT_DSP_CONFIG, ...incoming.dsp },
     subsonicServer: { ...DEFAULT_SUBSONIC_SERVER, ...incoming.subsonicServer },
+    downloads: normalizeDownloadSettings(incoming.downloads),
   } as Settings;
 }
 
@@ -125,6 +129,10 @@ export class SettingsStore {
 
   get dsp(): DspConfig {
     return this.settings.dsp ?? { ...DEFAULT_DSP_CONFIG };
+  }
+
+  get downloads(): DownloadSettings {
+    return normalizeDownloadSettings(this.settings.downloads ?? DEFAULT_DOWNLOAD_SETTINGS);
   }
 
   async init(): Promise<void> {
@@ -228,6 +236,11 @@ export class SettingsStore {
 
   async setAudioDevice(audioDevice: string | null): Promise<void> {
     await this.update({ audioDevice });
+  }
+
+  async updateDownloads(partial: Partial<DownloadSettings>): Promise<void> {
+    const next = normalizeDownloadSettings({ ...this.downloads, ...partial });
+    await this.update({ downloads: next });
   }
 
   async exportBackup(targetPath?: string): Promise<string | null> {

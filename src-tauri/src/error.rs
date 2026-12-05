@@ -19,6 +19,8 @@ pub enum ErrorCode {
     NetworkError,
     /// v3: credenciales ausentes, revocadas o rechazadas.
     AuthError,
+    /// v4: fallo al instalar, verificar o ejecutar una herramienta externa (yt-dlp / motor JS).
+    ToolError,
 }
 
 impl ErrorCode {
@@ -34,6 +36,7 @@ impl ErrorCode {
             Self::InternalError => "INTERNAL_ERROR",
             Self::NetworkError => "NETWORK_ERROR",
             Self::AuthError => "AUTH_ERROR",
+            Self::ToolError => "TOOL_ERROR",
         }
     }
 }
@@ -70,6 +73,9 @@ pub enum AppError {
 
     #[error("{0}")]
     Auth(String),
+
+    #[error("{0}")]
+    Tool(String),
 }
 
 impl AppError {
@@ -85,6 +91,7 @@ impl AppError {
             Self::Internal(_) => ErrorCode::InternalError,
             Self::Network(_) => ErrorCode::NetworkError,
             Self::Auth(_) => ErrorCode::AuthError,
+            Self::Tool(_) => ErrorCode::ToolError,
         }
     }
 }

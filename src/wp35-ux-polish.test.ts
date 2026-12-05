@@ -322,4 +322,28 @@ describe('WP35 UX Integration: Botón Ajustes único, contorno en Sidebar y cero
 
     expect(violations, 'Se encontraron "//" decorativos en CSS o plantillas HTML').toEqual([]);
   });
+
+  it('En vistas filtradas, App.svelte encierra collection-filter-bar y LibraryView en un contenedor flex con min-height: 0 para no recortar .batch-action-bar', () => {
+    const appSvelte = fs.readFileSync(path.resolve(srcDir, 'App.svelte'), 'utf-8');
+    expect(appSvelte).toContain('<div class="library-stage">');
+    expect(appSvelte).toContain('<div class="library-stage-body">');
+    expect(appSvelte).toMatch(
+      /\.library-stage\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*height:\s*100%;[^}]*min-height:\s*0;/s,
+    );
+    expect(appSvelte).toMatch(
+      /\.library-stage-body\s*\{[^}]*flex:\s*1\s+1\s+0%;[^}]*min-height:\s*0;/s,
+    );
+    expect(appSvelte).toMatch(/\.collection-filter-bar\s*\{[^}]*flex-shrink:\s*0;/s);
+
+    const librarySvelte = fs.readFileSync(
+      path.resolve(srcDir, 'views/LibraryView.svelte'),
+      'utf-8',
+    );
+    expect(librarySvelte).toMatch(
+      /\.batch-action-bar\s*\{[^}]*max-width:\s*calc\(100%\s*-\s*var\(--space-6\)\);[^}]*flex-wrap:\s*wrap;/s,
+    );
+    expect(librarySvelte).toContain('manualPlaylists');
+    expect(librarySvelte).toContain('batch-playlist-menu');
+    expect(appSvelte).toContain('onBatchAddToPlaylist={handleBatchAddToPlaylist}');
+  });
 });

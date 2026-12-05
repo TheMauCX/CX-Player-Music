@@ -165,6 +165,16 @@ El servidor es de solo lectura, exige contraseña y bloquea los intentos repetid
 
 ---
 
+## ⬇️ Descargas (v1.3, opcional)
+
+CX Player incluye una vista de **Descargas** desactivada por defecto para obtener audio **M4A/AAC** de URLs compatibles con `yt-dlp`, etiquetarlo automáticamente e importarlo a tu biblioteca (y opcionalmente a una playlist).
+
+- **Bajo demanda:** ni `yt-dlp` ni el motor JavaScript (`QuickJS`) se incluyen en el instalador. Solo se descargan si lo activas y lo solicitas, verificando su integridad con **SHA-256**.
+- **Seguro y local:** sin shell, solo URLs `https://` públicas, sin sobrescribir archivos existentes y con cancelación limpia del árbol de procesos. Limpiar el historial nunca borra tus archivos del disco.
+- **Uso responsable:** eres responsable de tener derecho a descargar el contenido y de respetar los términos de servicio de cada sitio (incluidos sitios de terceros como YouTube, cuyos términos prohíben la descarga salvo donde lo permiten expresamente). CX Player no elude protecciones DRM ni restricciones de acceso.
+
+---
+
 ## 🔒 Privacidad
 
 Sin analíticas, rastreo ni telemetría. Tu biblioteca vive en una base de datos en tu equipo.
@@ -176,6 +186,7 @@ Sin analíticas, rastreo ni telemetría. Tu biblioteca vive en una base de datos
 | Letras (LRCLIB) y portadas (MusicBrainz, Cover Art Archive)  | Desactivada¹ | Ajustes → Letras y visual |
 | Scrobbling y Discord                                         | Desactivada  | Ajustes → Integraciones   |
 | Servidor Subsonic                                            | Desactivado  | Ajustes → Integraciones   |
+| Descargas (yt-dlp y QuickJS desde GitHub Releases)           | Desactivada  | Ajustes → Descargas       |
 
 <sub>¹ También se consulta si pulsas expresamente "Buscar en LRCLIB".</sub>
 
