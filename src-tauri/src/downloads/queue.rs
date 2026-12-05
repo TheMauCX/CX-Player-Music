@@ -758,7 +758,9 @@ impl DownloadManager {
 
         if let Some(thumb) = thumbnail_url {
             if let Ok(bytes) = fetch_safe_thumbnail(thumb) {
-                let _ = tags::write_cover_to_file(audio_path, &bytes);
+                // MP4/M4A solo admite JPEG/PNG: convierte WebP u otros formatos a JPEG.
+                let cover = normalize_cover_bytes(&bytes).unwrap_or(bytes);
+                let _ = tags::write_cover_to_file(audio_path, &cover);
             }
         }
     }
@@ -866,6 +868,22 @@ pub fn detect_link_platform(raw_url: &str) -> &'static str {
         "bandcamp"
     } else {
         "other"
+    }
+}
+
+/// Convierte una portada a JPEG si no es ya JPEG/PNG (p. ej. miniaturas WebP de YouTube),
+/// porque los contenedores MP4/M4A no admiten WebP. Devuelve `None` si ya es compatible
+/// o no se puede decodificar.
+pub(crate) fn normalize_cover_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Jpeg) | Ok(image::ImageFormat::Png) => None,
+        _ => {
+            let img = image::load_from_memory(bytes).ok()?;
+            let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
+            let mut out = std::io::Cursor::new(Vec::new());
+            rgb.write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
+            Some(out.into_inner())
+        }
     }
 }
 

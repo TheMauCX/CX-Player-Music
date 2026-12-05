@@ -747,7 +747,11 @@ fn build_no_shell_command(executable: &Path, args: &[String]) -> Command {
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        // Fuerza UTF-8 en la salida de yt-dlp para que títulos con comillas/acentos/CJK
+        // no se corrompan al imprimir la ruta final (`CXFILE|`).
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1003,13 +1007,42 @@ where
         return Err(AppError::Tool(msg));
     }
 
-    let filepath = printed_path
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-        .ok_or_else(|| {
+    let printed = printed_path.lock().ok().and_then(|g| g.clone());
+
+    // Si la ruta impresa no existe (p. ej. yt-dlp sanitizó distinto el nombre en disco que el
+    // texto impreso), se recurre al único archivo de audio completo dentro de `job_dir`.
+    let filepath = match printed {
+        Some(p) if p.is_file() => p,
+        other => find_single_audio_file(job_dir).or(other).ok_or_else(|| {
             AppError::Tool("yt-dlp terminó sin informar la ruta del archivo descargado".into())
-        })?;
+        })?,
+    };
 
     Ok(DownloadProcessOutcome::Completed { filepath })
+}
+
+/// Devuelve el único archivo de audio completo (sin `.part`/`.ytdl`/`.json`/imágenes) de `dir`.
+fn find_single_audio_file(dir: &Path) -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .filter(|p| {
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            matches!(
+                ext.as_str(),
+                "m4a" | "mp3" | "opus" | "ogg" | "flac" | "wav" | "aac" | "webm"
+            )
+        })
+        .collect();
+    if found.len() == 1 {
+        found.pop()
+    } else {
+        None
+    }
 }

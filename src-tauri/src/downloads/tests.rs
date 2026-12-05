@@ -957,3 +957,29 @@ fn cancel_kills_process_tree_and_cleans_partials() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cover_normalization_converts_webp_to_jpeg_and_keeps_jpeg_png() {
+    use crate::downloads::queue::normalize_cover_bytes;
+
+    let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        8,
+        8,
+        image::Rgb([200, 30, 90]),
+    ));
+
+    let mut webp = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut webp, image::ImageFormat::WebP)
+        .expect("codificar webp");
+    let converted = normalize_cover_bytes(webp.get_ref()).expect("webp debe convertirse");
+    assert!(matches!(
+        image::guess_format(&converted),
+        Ok(image::ImageFormat::Jpeg)
+    ));
+
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png)
+        .expect("codificar png");
+    assert!(normalize_cover_bytes(png.get_ref()).is_none());
+    assert!(normalize_cover_bytes(b"no es una imagen").is_none());
+}
