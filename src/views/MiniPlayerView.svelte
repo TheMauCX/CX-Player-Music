@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { TrackRow } from '../lib/ipc/types';
-  import { coverSrc } from '../lib/ipc';
+  import { coverSrc, windowClose } from '../lib/ipc';
   import PlayButton from '../lib/components/PlayButton.svelte';
   import NeuIconButton from '../lib/components/NeuIconButton.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -39,14 +39,23 @@
   function handleClose() {
     onClose?.();
   }
+
+  async function handleCloseWindow() {
+    await windowClose();
+  }
 </script>
 
 <div class="mini-view-shell">
   <div class="mini-stage">
     <!-- El widget Mini-player exactamente dimensionado a 320x96 px (§4.6) -->
-    <div class="mini-player-card" role="region" aria-label="Reproductor compacto">
+    <div
+      class="mini-player-card"
+      role="region"
+      aria-label="Reproductor compacto"
+      data-tauri-drag-region
+    >
       <!-- Portada raised -->
-      <div class="mini-cover">
+      <div class="mini-cover" data-tauri-drag-region>
         {#if artworkSrc}
           <img class="mini-cover-img" src={artworkSrc} alt="" draggable="false" />
         {:else if track?.artist === 'MauCX'}
@@ -56,13 +65,21 @@
         {/if}
       </div>
 
-      <!-- Info del track (título + artista truncados) -->
-      <div class="mini-meta">
-        <span class="mini-title truncate" title={track?.title ?? 'Sin reproducción'}>
+      <!-- Info del track (título + artista truncados, área de arrastre) -->
+      <div class="mini-meta" data-tauri-drag-region>
+        <span
+          class="mini-title truncate"
+          title={track?.title ?? 'Sin reproducción'}
+          data-tauri-drag-region
+        >
           {track?.title ?? 'Sin reproducción'}
         </span>
-        <div class="mini-artist-row">
-          <span class="mini-artist truncate" title={track?.artist ?? 'Elige una pista'}>
+        <div class="mini-artist-row" data-tauri-drag-region>
+          <span
+            class="mini-artist truncate"
+            title={track?.artist ?? 'Elige una pista'}
+            data-tauri-drag-region
+          >
             {track?.artist ?? 'Elige una pista'}
           </span>
           {#if isLoading}
@@ -90,16 +107,27 @@
         </NeuIconButton>
       </div>
 
-      <!-- Botón de expandir / maximizar -->
-      <button
-        type="button"
-        class="mini-expand-btn"
-        onclick={handleClose}
-        aria-label="Restaurar ventana completa"
-        title="Restaurar ventana"
-      >
-        <Icon name="expand" size={12} />
-      </button>
+      <!-- Botones discretos de restaurar / cerrar ventana en esquina superior derecha -->
+      <div class="mini-window-actions">
+        <button
+          type="button"
+          class="mini-expand-btn"
+          onclick={handleClose}
+          aria-label="Restaurar ventana completa"
+          title="Restaurar ventana"
+        >
+          <Icon name="expand" size={11} />
+        </button>
+        <button
+          type="button"
+          class="mini-close-btn"
+          onclick={() => void handleCloseWindow()}
+          aria-label="Cerrar ventana"
+          title="Cerrar"
+        >
+          <Icon name="close" size={11} />
+        </button>
+      </div>
     </div>
   </div>
 </div>
@@ -221,10 +249,17 @@
     flex-shrink: 0;
   }
 
-  .mini-expand-btn {
+  .mini-window-actions {
     position: absolute;
-    top: 6px;
-    right: 8px;
+    top: 4px;
+    right: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .mini-expand-btn,
+  .mini-close-btn {
     border: none;
     outline: none;
     background: transparent;
@@ -242,7 +277,12 @@
     color: var(--text-primary);
   }
 
-  .mini-expand-btn:focus-visible {
+  .mini-close-btn:hover {
+    color: var(--status-danger);
+  }
+
+  .mini-expand-btn:focus-visible,
+  .mini-close-btn:focus-visible {
     box-shadow: var(--glow-active);
   }
 
@@ -291,11 +331,16 @@
     padding: 1px 6px;
   }
 
-  :global([data-style='retro-jp']) .mini-expand-btn {
-    top: 5px;
-    right: 5px;
-    width: 22px;
-    height: 22px;
+  :global([data-style='retro-jp']) .mini-window-actions {
+    top: 4px;
+    right: 4px;
+    gap: 3px;
+  }
+
+  :global([data-style='retro-jp']) .mini-expand-btn,
+  :global([data-style='retro-jp']) .mini-close-btn {
+    width: 20px;
+    height: 20px;
     padding: 0;
     border: 1.5px solid var(--divider);
     border-radius: var(--radius-sm);
@@ -313,7 +358,14 @@
     border-color: var(--brand-magenta);
   }
 
-  :global([data-style='retro-jp']) .mini-expand-btn:focus-visible {
+  :global([data-style='retro-jp']) .mini-close-btn:hover {
+    background-color: var(--status-danger);
+    color: var(--surface);
+    border-color: var(--status-danger);
+  }
+
+  :global([data-style='retro-jp']) .mini-expand-btn:focus-visible,
+  :global([data-style='retro-jp']) .mini-close-btn:focus-visible {
     box-shadow: var(--glow-active);
   }
 
@@ -367,11 +419,16 @@
     padding: 1px 5px;
   }
 
-  :global([data-style='bw']) .mini-expand-btn {
-    top: 5px;
-    right: 5px;
-    width: 22px;
-    height: 22px;
+  :global([data-style='bw']) .mini-window-actions {
+    top: 4px;
+    right: 4px;
+    gap: 2px;
+  }
+
+  :global([data-style='bw']) .mini-expand-btn,
+  :global([data-style='bw']) .mini-close-btn {
+    width: 20px;
+    height: 20px;
     padding: 0;
     border: 1px solid var(--border-contrast);
     border-radius: var(--radius-sm);
@@ -380,13 +437,15 @@
     transition: none;
   }
 
-  :global([data-style='bw']) .mini-expand-btn:hover {
+  :global([data-style='bw']) .mini-expand-btn:hover,
+  :global([data-style='bw']) .mini-close-btn:hover {
     background-color: var(--surface);
     color: var(--text-primary);
     border-color: var(--border-contrast);
   }
 
-  :global([data-style='bw']) .mini-expand-btn:focus-visible {
+  :global([data-style='bw']) .mini-expand-btn:focus-visible,
+  :global([data-style='bw']) .mini-close-btn:focus-visible {
     box-shadow: var(--glow-active);
   }
 

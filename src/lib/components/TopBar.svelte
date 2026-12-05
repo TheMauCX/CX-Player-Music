@@ -1,6 +1,7 @@
 <script lang="ts">
   import NeuInput from './NeuInput.svelte';
   import ThemeSwitch from './ThemeSwitch.svelte';
+  import WindowControls from './WindowControls.svelte';
   import Icon from './Icon.svelte';
   import logoUrl from '../../../assets/brand/logo-mark.png';
 
@@ -33,9 +34,9 @@
   });
 </script>
 
-<header class="topbar-shell">
+<header class="topbar-shell" data-tauri-drag-region>
   <!-- Brand logo and app name -->
-  <div class="topbar-brand">
+  <div class="topbar-brand" data-tauri-drag-region>
     <button
       type="button"
       class="brand-button"
@@ -60,8 +61,8 @@
     </NeuInput>
   </div>
 
-  <!-- Right Actions: View shortcuts, ThemeSwitch -->
-  <div class="topbar-actions">
+  <!-- Right Actions: View shortcuts, ThemeSwitch y controles de ventana -->
+  <div class="topbar-actions" data-tauri-drag-region>
     <!-- Quick view switches -->
     <div class="view-toggles">
       <button
@@ -89,6 +90,8 @@
 
     <!-- Theme Switch (Dualidad Luz / Sombra) -->
     <ThemeSwitch />
+
+    <WindowControls />
   </div>
 </header>
 
@@ -110,7 +113,8 @@
   .topbar-brand {
     display: flex;
     align-items: center;
-    min-width: 200px;
+    min-width: 170px;
+    flex-shrink: 0;
   }
 
   .brand-button {
@@ -149,13 +153,15 @@
 
   .topbar-search {
     flex: 1;
-    max-width: 540px;
+    min-width: 160px;
+    max-width: 520px;
   }
 
   .topbar-actions {
     display: flex;
     align-items: center;
     gap: var(--space-3);
+    flex-shrink: 0;
   }
 
   .view-toggles {

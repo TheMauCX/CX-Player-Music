@@ -32,6 +32,7 @@
   } from './lib/stores';
 
   import TopBar from './lib/components/TopBar.svelte';
+  import WindowControls from './lib/components/WindowControls.svelte';
   import UpdateBanner from './lib/components/UpdateBanner.svelte';
   import CatalogBanner from './lib/components/CatalogBanner.svelte';
   import Sidebar, { type SidebarNav } from './lib/components/Sidebar.svelte';
@@ -851,7 +852,7 @@
   {#if activeView === 'showcase'}
     <!-- Vista de Showcase de Componentes con botón para volver a la app -->
     <div class="showcase-view-shell">
-      <div class="showcase-nav-bar">
+      <div class="showcase-nav-bar" data-tauri-drag-region>
         <NeuButton
           variant="accent"
           size="sm"
@@ -861,7 +862,10 @@
           <Icon name="arrow-left" size={14} />
           <span>Volver al Reproductor CX</span>
         </NeuButton>
-        <span class="showcase-notice">Showcase de Componentes Neumórficos (WP02)</span>
+        <span class="showcase-notice" data-tauri-drag-region
+          >Showcase de Componentes Neumórficos (WP02)</span
+        >
+        <WindowControls />
       </div>
       <div class="showcase-content-frame">
         <Showcase />

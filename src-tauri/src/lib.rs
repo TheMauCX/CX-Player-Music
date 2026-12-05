@@ -336,7 +336,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        .difference(tauri_plugin_window_state::StateFlags::DECORATIONS),
+                )
+                .build(),
+        )
         // WP48: atajos globales (se registran solo desde Rust según `Settings`).
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
@@ -447,6 +454,7 @@ pub fn run() {
             commands::library_v3::restart_watcher_async(&app_handle);
 
             if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_decorations(false);
                 let is_min = window.is_minimized().unwrap_or(false);
                 let is_max = window.is_maximized().unwrap_or(false);
                 let scale = window.scale_factor().unwrap_or(1.0);

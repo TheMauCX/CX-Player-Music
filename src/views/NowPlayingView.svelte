@@ -13,6 +13,7 @@
   import Icon, { type IconName } from '../lib/components/Icon.svelte';
   import StarIndicator from '../lib/components/StarIndicator.svelte';
   import VisualizerCanvas from '../lib/components/VisualizerCanvas.svelte';
+  import WindowControls from '../lib/components/WindowControls.svelte';
 
   interface Props {
     track: TrackRow | TrackDetail | null;
@@ -323,16 +324,16 @@
 </script>
 
 <div class="now-playing-container">
-  <!-- Barra superior con botón volver, firma y accesos rápidos -->
-  <header class="now-playing-nav">
+  <!-- Barra superior con botón volver, firma, accesos rápidos y controles de ventana -->
+  <header class="now-playing-nav" data-tauri-drag-region>
     <NeuButton variant="default" size="sm" onclick={onClose} ariaLabel="Volver a la biblioteca">
       <Icon name="arrow-left" size={16} />
       <span>Volver a Biblioteca</span>
     </NeuButton>
 
-    <div class="brand-signature">
+    <div class="brand-signature" data-tauri-drag-region>
       <StarIndicator active={isPlaying} size={18} />
-      <span class="signature-text">Ahora suena</span>
+      <span class="signature-text" data-tauri-drag-region>Ahora suena</span>
     </div>
 
     <!-- Pestañas para alternar entre Disco/Visualizador y Letras -->
@@ -392,6 +393,8 @@
       <NeuIconButton size="sm" ariaLabel="Ajustes de CX Player" onclick={onOpenSettings}>
         <Icon name="gear" size={16} />
       </NeuIconButton>
+
+      <WindowControls />
     </div>
   </header>
 
@@ -837,15 +840,17 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: var(--space-4) var(--space-6);
+    padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--divider);
-    gap: var(--space-3);
+    gap: var(--space-2);
+    flex-shrink: 0;
   }
 
   .brand-signature {
     display: flex;
     align-items: center;
     gap: var(--space-2);
+    flex-shrink: 0;
   }
 
   .signature-text {
@@ -854,6 +859,7 @@
     letter-spacing: 0.04em;
     color: var(--text-primary);
     text-transform: uppercase;
+    white-space: nowrap;
   }
 
   .view-mode-tabs {
@@ -864,6 +870,7 @@
     box-shadow: var(--neu-inset);
     padding: 3px;
     border-radius: var(--radius-control);
+    flex-shrink: 0;
   }
 
   .tab-choice-btn {
@@ -880,6 +887,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
+    white-space: nowrap;
     transition:
       background-color var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out);
@@ -904,6 +912,18 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 1080px) {
+    :global([data-style='bw']) .signature-text {
+      letter-spacing: 0.08em;
+    }
+
+    :global([data-style='bw']) .tab-choice-btn {
+      letter-spacing: 0.04em;
+      padding: var(--space-1) var(--space-2);
+    }
   }
 
   /* Main layout */
