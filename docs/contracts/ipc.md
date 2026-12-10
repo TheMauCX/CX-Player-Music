@@ -401,6 +401,7 @@ export interface Settings {
   // --- v3: letras y visual (red desactivada por defecto) ---
   lyricsAutoFetch?: boolean;         // defecto: false (LRCLIB)
   coverAutoFetch?: boolean;          // defecto: false (MusicBrainz + Cover Art Archive)
+  metadataAutoFetch?: boolean;       // v5: defecto: false (completa metadatos en línea al terminar cada descarga yt-dlp, §2.16)
   dynamicColors?: boolean;           // defecto: false (acento desde dominantColor, ver design-tokens §6)
   showMoodbar?: boolean;             // defecto: false
   // --- v3: integraciones (todas desactivadas por defecto) ---
@@ -822,6 +823,49 @@ export interface DownloadSettings {
 
 > **Seguridad y privacidad v4:** mientras `Settings.downloads.enabled` sea `false` no se realizan peticiones de red ni se descargan herramientas externas. Las herramientas viven bajo `%APPDATA%\com.maucx.cxplayer\tools\` y su integridad se valida con SHA-256 antes de ejecutarlas. Los procesos se lanzan sin shell, con `--` antes de la URL y se cancelan matando el árbol de procesos (Job Object en Windows). Nunca se sobrescriben archivos existentes ni se borran archivos de audio desde `download_clear_history`.
 
+### 2.16 Metadatos en línea (v5)
+```ts
+export type MetadataSource = 'deezer' | 'itunes';
+
+export interface MetadataCandidate {
+  source: MetadataSource;
+  sourceId: string;             // id de la pista en la fuente
+  title: string;
+  artist: string;
+  album: string | null;
+  albumArtist: string | null;
+  year: number | null;
+  trackNo: number | null;
+  discNo: number | null;
+  genre: string | null;
+  durationMs: number | null;
+  coverUrl: string | null;      // portada grande (solo HTTPS de dzcdn.net / mzstatic.com)
+  thumbUrl: string | null;      // miniatura para la vista previa
+  score: number;                // 0..1: parecido con la pista (título, artista y duración)
+}
+
+export interface MetadataApplyOptions {
+  overwrite: boolean;           // false: solo rellena campos vacíos (y la portada si no hay)
+  includeCover: boolean;        // descarga y aplica la portada del candidato
+  writeToFile: boolean;         // escribe también las etiquetas en el archivo de audio
+}
+
+export interface MetadataAutofillResult {
+  updated: number;              // pistas con algún campo nuevo
+  unchanged: number;            // coincidencia segura pero sin nada que rellenar
+  notFound: number;             // sin coincidencia segura (score < 0.8)
+  failed: number;               // error de red o de escritura
+}
+
+export interface MetadataProgressEvent {
+  done: number;
+  total: number;
+  trackId: number | null;
+}
+```
+
+> **Privacidad v5:** las búsquedas envían a Deezer / iTunes Search solo el título y el artista de la pista; nunca datos del usuario. Solo se hacen cuando el usuario las pide o activa `metadataAutoFetch`. Título y artista **nunca** se reemplazan salvo con `overwrite: true`. Con `includeCover: true` también se guarda como imagen propia del artista (`artist_cover`) la foto de Deezer de hasta 3 artistas de la pista que aún no tengan imagen; nunca se reemplaza una existente. El artista del álbum recibido conserva la grafía local si coincide sin distinguir mayúsculas, y `library_list_artists` agrupa los artistas sin distinguir mayúsculas.
+
 ---
 
 > **Paquete de biblioteca (`.cxpack`):** ZIP con `cx-library.json` (manifiesto: metadatos de usuario, playlists e imágenes propias de álbum/artista, con rutas relativas), `music/…` (audio, `.lrc`/`.txt` e imágenes de carpeta) y `covers/…`. `library_import_pack` lo extrae en `destDir`, registra `destDir/music` como biblioteca local, la escanea y restaura metadatos e imágenes sin tocar los ajustes ni otras carpetas.
@@ -959,6 +1003,14 @@ Cambios en comandos existentes (retrocompatibles):
 | `download_list` | *(sin argumentos)* | `DownloadItem[]` *(ordenadas por `created_at DESC`)* |
 | `download_clear_history` | *(sin argumentos)* | `number` *(filas borradas en estado terminal; **nunca** borra archivos del disco)* |
 
+### 3.3 Comandos v5 (Metadatos en línea)
+
+| Comando | Argumentos JS (`invoke`) | Retorno (`Promise<T>`) |
+|---|---|---|
+| `track_metadata_search` | `{ id: number, query?: string \| null }` *(sin `query`: usa título y artista de la pista)* | `MetadataCandidate[]` *(máx. 8, ordenados por `score` desc.)* |
+| `track_metadata_apply` | `{ id: number, candidate: MetadataCandidate, options: MetadataApplyOptions }` | `TrackDetail` |
+| `tracks_metadata_autofill` | `{ ids: number[], options: MetadataApplyOptions }` *(aplica el mejor candidato solo si `score >= 0.8`)* | `MetadataAutofillResult` *(progreso por `metadata://progress`)* |
+
 ---
 
 ## 4. Eventos Backend → Frontend (`app.emit` / `listen`)
@@ -982,4 +1034,5 @@ Cambios en comandos existentes (retrocompatibles):
 | `scrobble://status` *(v3)* | `ScrobbleStatus` | Al cambiar la conexión, la cola pendiente o al producirse un error |
 | `subsonic://status` *(v3)* | `SubsonicServerStatus` | Al arrancar/parar el servidor, cambiar `activeStreams` o producirse un error |
 | `download://progress` *(v4)* | `DownloadItem` | Máximo 4 Hz por descarga durante `downloading` y siempre en cambios de estado (`queued`, `probing`, `processing`, `done`, `error`, `cancelled`) |
+| `metadata://progress` *(v5)* | `MetadataProgressEvent` | Una vez por pista durante `tracks_metadata_autofill` |
 | `download://tools` *(v4)* | `DownloadToolsProgressEvent` | Throttled durante descarga/verificación de herramientas y una vez al cerrar en `'done'` o `'error'` |

@@ -41,6 +41,15 @@
     }
   }
 
+  async function toggleMetadataAutoFetch(value: boolean): Promise<void> {
+    try {
+      await settingsStore.update({ metadataAutoFetch: value });
+      saveError = null;
+    } catch {
+      saveError = 'No se pudo guardar el ajuste de metadatos.';
+    }
+  }
+
   async function acceptDisclaimer(): Promise<void> {
     try {
       await settingsStore.updateDownloads({ disclaimerAccepted: true });
@@ -128,6 +137,23 @@
           </span>
         </div>
         <NeuToggle checked={dl.enabled} ariaLabel="Habilitar descargas" onchange={toggleEnabled} />
+      </div>
+
+      <!-- v5: metadatos en línea al terminar cada descarga -->
+      <div class="setting-row">
+        <div class="setting-text">
+          <span class="setting-name">Completar metadatos al descargar</span>
+          <span class="setting-hint">
+            Al terminar cada descarga busca título y artista en Deezer (api.deezer.com) e iTunes
+            (itunes.apple.com) y rellena álbum, año, género y portada si la coincidencia es segura.
+            Nunca reemplaza datos que ya tenga la pista.
+          </span>
+        </div>
+        <NeuToggle
+          checked={settingsStore.settings.metadataAutoFetch ?? false}
+          ariaLabel="Completar metadatos en línea al terminar cada descarga"
+          onchange={toggleMetadataAutoFetch}
+        />
       </div>
 
       <!-- Aviso legal -->

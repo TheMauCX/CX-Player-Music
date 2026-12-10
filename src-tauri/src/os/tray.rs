@@ -37,11 +37,7 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::err
                 let _ = crate::commands::player_prev(app.clone(), state);
             }
             "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                crate::os::light_tray::show_main_window(app);
             }
             "quit" => {
                 let state = app.state::<crate::state::AppState>();
@@ -62,11 +58,7 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::err
             } = event
             {
                 let app = tray.app_handle();
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                crate::os::light_tray::show_main_window(app);
             }
         });
 
@@ -75,28 +67,6 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> Result<(), Box<dyn std::err
     }
 
     let _ = builder.build(app)?;
-
-    if let Some(window) = app.get_webview_window("main") {
-        let app_handle = app.clone();
-        window.on_window_event(move |event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let state = app_handle.state::<crate::state::AppState>();
-                let close_to_tray = state
-                    .db
-                    .read(crate::db::repo_tracks::get_settings)
-                    .map(|s| s.close_to_tray)
-                    .unwrap_or(true);
-                if close_to_tray {
-                    api.prevent_close();
-                    if let Some(w) = app_handle.get_webview_window("main") {
-                        let _ = w.hide();
-                    }
-                } else {
-                    crate::commands::save_session_snapshot(&state);
-                }
-            }
-        });
-    }
 
     Ok(())
 }

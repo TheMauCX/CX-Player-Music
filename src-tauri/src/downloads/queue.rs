@@ -704,6 +704,25 @@ impl DownloadManager {
         // Asegurar raíz `dest_dir` en biblioteca e importar con `scanner::reconcile_paths`.
         let track_id = self.import_into_library(&dest_dir, &final_canon, &validated_url, &rec)?;
 
+        // v5: completar álbum, año, género y portada en línea si el usuario lo activó.
+        // Un fallo aquí nunca invalida la descarga.
+        if let Some(track_id) = track_id {
+            let settings = self.db.read(repo_tracks::get_settings).unwrap_or_default();
+            if settings.metadata_auto_fetch {
+                let _ = tauri::async_runtime::block_on(crate::commands::metadata::autofill_track(
+                    Arc::clone(&self.db),
+                    self.cache_dir.clone(),
+                    &crate::library::metadata_fetch::MetadataEndpoints::default(),
+                    track_id,
+                    crate::library::metadata_fetch::MetadataApplyOptions {
+                        overwrite: false,
+                        include_cover: true,
+                        write_to_file: true,
+                    },
+                ));
+            }
+        }
+
         let norm_final = normalize_path(&final_canon);
         self.db.write(|conn| {
             repo_downloads::mark_done(conn, id, &norm_final, track_id, effective_title.as_deref())

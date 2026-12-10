@@ -268,8 +268,35 @@ fn serve_cover<R: tauri::Runtime>(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Identidad en la barra de tareas antes de crear ventanas (botones y jump list).
+    os::taskbar::set_app_user_model_id();
     let builder = tauri::Builder::default()
         .on_window_event(|window, event| {
+            // Modo ligero en bandeja: cerrar con `close_to_tray` destruye el WebView (libera los
+            // procesos `msedgewebview2.exe`) y la app sigue viva en la bandeja.
+            if window.label() == os::light_tray::MAIN_LABEL {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let app = window.app_handle();
+                    let state = app.state::<AppState>();
+                    let close_to_tray = state
+                        .db
+                        .read(db::repo_tracks::get_settings)
+                        .map(|s| s.close_to_tray)
+                        .unwrap_or(true);
+                    let in_mini = commands::MINI_MODE.load(std::sync::atomic::Ordering::Acquire);
+                    if os::light_tray::should_release_on_close(close_to_tray, in_mini) {
+                        os::light_tray::mark_released(app);
+                    } else if close_to_tray {
+                        api.prevent_close();
+                        if let Some(w) = app.get_webview_window(os::light_tray::MAIN_LABEL) {
+                            os::light_tray::hide_main_window(&w);
+                        }
+                    } else {
+                        commands::save_session_snapshot(&state);
+                    }
+                    return;
+                }
+            }
             if window.label() != "main" || !matches!(event, tauri::WindowEvent::Resized(_)) {
                 return;
             }
@@ -347,11 +374,12 @@ pub fn run() {
         // WP48: atajos globales (se registran solo desde Rust según `Settings`).
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+            // Tareas del clic derecho en la barra de tareas: actuar sin mostrar la ventana.
+            if let Some(action) = os::taskbar::media_action_from_args(&argv) {
+                os::taskbar::run_action(app, action);
+                return;
             }
+            os::light_tray::show_main_window(app);
             os::handle_cli_args(app, &argv, &cwd);
         }))
         .setup(|app| {
@@ -435,6 +463,8 @@ pub fn run() {
                 .send(audio::AudioCommand::SetVolume(initial_vol));
 
             let viz_enabled = Arc::clone(&state.viz_enabled);
+            // La copia de muestras hacia el analizador arranca apagada, igual que `viz_enabled`.
+            audio_engine.lock().unwrap().set_tap_enabled(false);
             let is_playing = Arc::new(AtomicBool::new(false));
             let viz_app = app_handle.clone();
             let analyzer_worker = AnalyzerWorker::spawn(
@@ -586,6 +616,9 @@ pub fn run() {
             commands::discovery::bookmark_remove,
             commands::lyrics_visual::lyrics_import,
             commands::lyrics_visual::album_fetch_cover,
+            commands::metadata::track_metadata_search,
+            commands::metadata::track_metadata_apply,
+            commands::metadata::tracks_metadata_autofill,
             commands::lyrics_visual::track_get_moodbar,
             // v3 (Fase 7, WP49): servidor Subsonic
             commands::subsonic::subsonic_server_set,
@@ -604,6 +637,17 @@ pub fn run() {
     match builder.build(tauri::generate_context!()) {
         Ok(app) => {
             app.run(|app_handle, event| {
+                // Con la ventana liberada en la bandeja, cerrar la última ventana no termina la app;
+                // "Salir" (`app.exit(0)`) trae `code: Some(_)` y sí cierra.
+                if let tauri::RunEvent::ExitRequested {
+                    code: None, api, ..
+                } = &event
+                {
+                    if os::light_tray::is_released() {
+                        api.prevent_exit();
+                        return;
+                    }
+                }
                 if matches!(
                     event,
                     tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit

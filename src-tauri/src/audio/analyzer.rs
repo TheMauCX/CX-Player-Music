@@ -42,7 +42,19 @@ pub const DECAY_ALPHA: f32 = 0.18;
 /// Periodo de emisión del analizador (~35.7 Hz, dentro del rango 30–45 Hz).
 pub const ANALYZER_INTERVAL: Duration = Duration::from_millis(28);
 /// Espera en reposo cuando `viz_enabled == false` o el reproductor no está en `Playing`.
-const IDLE_PARK_DURATION: Duration = Duration::from_millis(50);
+/// Es solo una red de seguridad: `set_playing`, `set_viz_enabled` y `wake_analyzer` despiertan al
+/// hilo al instante, así que en reposo se despierta 1 vez por segundo en lugar de 20.
+const IDLE_PARK_DURATION: Duration = Duration::from_millis(1_000);
+
+/// Hilo del analizador de la app, para despertarlo desde el comando `viz_set_enabled`.
+static ANALYZER_THREAD: std::sync::OnceLock<thread::Thread> = std::sync::OnceLock::new();
+
+/// Despierta al hilo del analizador (p. ej. al activar un visualizador desde el frontend).
+pub fn wake_analyzer() {
+    if let Some(t) = ANALYZER_THREAD.get() {
+        t.unpark();
+    }
+}
 
 /// Precalcula una ventana Hann de `FFT_SIZE` (`2048`) muestras.
 pub fn precalculate_hann_window() -> [f32; FFT_SIZE] {
@@ -317,6 +329,8 @@ impl AnalyzerWorker {
             .map_err(|e| {
                 AppError::Internal(format!("No se pudo crear el hilo del analizador FFT: {e}"))
             })?;
+
+        let _ = ANALYZER_THREAD.set(thread.thread().clone());
 
         Ok(Self {
             viz_enabled,

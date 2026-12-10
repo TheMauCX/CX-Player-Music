@@ -780,6 +780,9 @@ pub struct Settings {
     pub lyrics_auto_fetch: bool,
     #[serde(default)]
     pub cover_auto_fetch: bool,
+    /// v5: completa metadatos en línea (Deezer/iTunes) al terminar cada descarga de yt-dlp.
+    #[serde(default)]
+    pub metadata_auto_fetch: bool,
     #[serde(default)]
     pub dynamic_colors: bool,
     #[serde(default)]
@@ -840,6 +843,7 @@ impl Default for Settings {
             play_count_min_seconds: default_play_count_min_seconds(),
             lyrics_auto_fetch: false,
             cover_auto_fetch: false,
+            metadata_auto_fetch: false,
             dynamic_colors: false,
             show_moodbar: false,
             global_shortcuts_enabled: false,
@@ -1652,7 +1656,9 @@ impl AppState {
             ab_loop: Mutex::new(AbLoop::default()),
             sleep_timer_deadline: Mutex::new(None),
             scan_cancel: Arc::new(AtomicBool::new(false)),
-            viz_enabled: Arc::new(AtomicBool::new(true)),
+            // Apagado hasta que un visualizador del frontend lo pida con `vizAcquire`: así no se
+            // calcula ni se envía `viz://bands` mientras ninguna vista lo dibuja.
+            viz_enabled: Arc::new(AtomicBool::new(false)),
             cache_dir,
             catalog_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             watcher: Mutex::new(None),

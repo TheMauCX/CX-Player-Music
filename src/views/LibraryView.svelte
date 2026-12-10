@@ -14,6 +14,7 @@
   import ScanProgressBanner from '../lib/components/ScanProgressBanner.svelte';
   import OnboardingModal from '../lib/components/OnboardingModal.svelte';
   import BatchEditModal from '../lib/components/BatchEditModal.svelte';
+  import MetadataLookupModal from '../lib/components/MetadataLookupModal.svelte';
 
   interface Props {
     title?: string;
@@ -121,6 +122,8 @@
   let selectedTrackIds = $state<Set<number>>(new Set());
   let lastSelectedIndex = $state<number | null>(null);
   let showBatchModal = $state(false);
+  /** v5: pistas abiertas en el buscador de metadatos (vacío = cerrado). */
+  let metadataTracks = $state<TrackRow[]>([]);
   let showBatchPlaylistMenu = $state(false);
   let batchPlaylistFeedback = $state<string | null>(null);
   let batchPlaylistFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -932,6 +935,17 @@
 
         <button
           type="button"
+          class="batch-bar-btn"
+          onclick={() => (metadataTracks = tracks.filter((t) => selectedTrackIds.has(t.id)))}
+          aria-label="Completar metadatos en línea de la selección"
+          title="Completar metadatos en línea (Deezer / iTunes)"
+        >
+          <Icon name="search" size={14} />
+          <span>Completar metadatos</span>
+        </button>
+
+        <button
+          type="button"
           class="batch-bar-btn batch-primary-btn"
           onclick={() => (showBatchModal = true)}
           aria-label="Editar metadatos en lote"
@@ -971,6 +985,7 @@
   onSetRating={(t, value) => void handleSetRating(t, value)}
   onAddToPlaylist={handleAddToPlaylist}
   onEditTrack={(t) => onEditTrack?.(t.id)}
+  onLookupMetadata={(t) => (metadataTracks = [t])}
   onClose={closeContextMenu}
 />
 
@@ -1001,6 +1016,14 @@
     selectedTrackIds = new Set();
     onBatchSaved?.();
   }}
+/>
+
+<!-- v5: búsqueda de metadatos en línea (una pista) o autocompletado (selección) -->
+<MetadataLookupModal
+  open={metadataTracks.length > 0}
+  tracks={metadataTracks}
+  onClose={() => (metadataTracks = [])}
+  onApplied={() => onBatchSaved?.()}
 />
 
 <style>

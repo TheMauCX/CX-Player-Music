@@ -5,6 +5,7 @@ pub mod cover_fetch;
 pub mod covers;
 pub mod loudness;
 pub mod lyrics;
+pub mod metadata_fetch;
 pub mod moodbar;
 pub mod pack;
 pub mod scanner;

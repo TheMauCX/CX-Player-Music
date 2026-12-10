@@ -20,6 +20,8 @@
     onToggleFavorite?: (track: TrackRow) => void;
     onAddToPlaylist?: (track: TrackRow, playlistId: number) => void;
     onEditTrack?: (track: TrackRow) => void;
+    /** v5: busca álbum, año, género y portada en Deezer / iTunes. Sin él no se muestra. */
+    onLookupMetadata?: (track: TrackRow) => void;
     /** Valoración vigente de la pista (1..5) o `null`; se marca en el submenú de valoración. */
     currentRating?: number | null;
     /** Asigna 1..5 o quita (`null`) la valoración. Si no se pasa, el submenú no se muestra. */
@@ -40,6 +42,7 @@
     onToggleFavorite,
     onAddToPlaylist,
     onEditTrack,
+    onLookupMetadata,
     currentRating = null,
     onSetRating,
     onClose,
@@ -62,7 +65,7 @@
 
   // Posicionamiento inteligente para evitar salirse de la ventana
   const menuWidth = 230;
-  const menuHeight = 370;
+  const menuHeight = 410;
   const submenuWidth = 200;
 
   const posX = $derived.by(() => {
@@ -330,6 +333,20 @@
       </span>
       <span class="item-label">Editar información…</span>
     </button>
+
+    {#if onLookupMetadata}
+      <button
+        type="button"
+        class="menu-item-btn"
+        role="menuitem"
+        onclick={() => handleAction(() => onLookupMetadata?.(track))}
+      >
+        <span class="item-icon">
+          <Icon name="search" size={15} />
+        </span>
+        <span class="item-label">Buscar metadatos en línea…</span>
+      </button>
+    {/if}
   </div>
 {/if}
 

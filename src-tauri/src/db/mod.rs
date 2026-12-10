@@ -200,6 +200,8 @@ pub(crate) fn apply_migrations(conn: &Connection) -> AppResult<()> {
         migrate_v5_to_v6(conn)?;
     }
     repo_extras::seed_builtin_eq_presets(conn)?;
+    // Reparación de datos (no cambia el esquema): rutas verbatim de descargas antiguas.
+    repo_tracks::repair_verbatim_paths(conn)?;
     Ok(())
 }
 

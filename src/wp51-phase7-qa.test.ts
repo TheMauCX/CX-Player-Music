@@ -62,8 +62,9 @@ const SRC_FILES = walk(path.resolve(ROOT, 'src'), ['.svelte', '.ts', '.css']).fi
 describe('WP51 · 1. Paridad de contrato (ipc.md §3/§3.1/§3.2/§4)', () => {
   const v2 = contractCommands(sectionBetween(IPC_MD, '## 3. Comandos Tauri', '### 3.1'));
   const v3 = contractCommands(sectionBetween(IPC_MD, '### 3.1 Comandos v3', '### 3.2'));
-  const v4 = contractCommands(sectionBetween(IPC_MD, '### 3.2 Comandos v4', '## 4. Eventos'));
-  const contract = new Set([...v2, ...v3, ...v4]);
+  const v4 = contractCommands(sectionBetween(IPC_MD, '### 3.2 Comandos v4', '### 3.3'));
+  const v5 = contractCommands(sectionBetween(IPC_MD, '### 3.3 Comandos v5', '## 4. Eventos'));
+  const contract = new Set([...v2, ...v3, ...v4, ...v5]);
 
   const libRs = read('src-tauri/src/lib.rs');
   const handlerBlock = libRs.slice(libRs.indexOf('generate_handler!['));
@@ -82,14 +83,16 @@ describe('WP51 · 1. Paridad de contrato (ipc.md §3/§3.1/§3.2/§4)', () => {
     }
   }
 
-  it('el contrato no repite comandos y lista los 60 v2 + 38 v3 + 8 v4', () => {
+  it('el contrato no repite comandos y lista los 60 v2 + 38 v3 + 8 v4 + 3 v5', () => {
     expect(v2.length).toBe(60);
     expect(v3.length).toBe(38);
     expect(v4.length).toBe(8);
+    expect(v5.length).toBe(3);
+    expect(v5).toContain('tracks_metadata_autofill');
     expect(new Set(v2).size).toBe(v2.length);
     expect(new Set(v3).size).toBe(v3.length);
     expect(new Set(v4).size).toBe(v4.length);
-    expect(contract.size).toBe(v2.length + v3.length + v4.length);
+    expect(contract.size).toBe(v2.length + v3.length + v4.length + v5.length);
     expect(v3).toContain('library_remove_tracks');
     expect(v3).toContain('subsonic_server_status');
     expect(v4).toContain('download_tools_status');

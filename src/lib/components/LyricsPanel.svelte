@@ -7,7 +7,7 @@
     wordProgress,
   } from '../ipc';
   import type { LyricsData } from '../ipc/types';
-  import { visualStore } from '../stores';
+  import { playerStore, visualStore } from '../stores';
   import NeuButton from './NeuButton.svelte';
   import Icon from './Icon.svelte';
   import LyricsSyncEditor from './LyricsSyncEditor.svelte';
@@ -57,6 +57,13 @@
         )
       : 0,
   );
+
+  // El relleno por palabra del karaoke necesita la posición a ritmo de fotograma.
+  const hasWordTiming = $derived(parsedLrc.some((line) => line.words.length > 0));
+  $effect(() => {
+    if (!hasWordTiming) return;
+    return playerStore.requestSmoothPosition();
+  });
 
   const hasAnyLyrics = $derived(
     parsedLrc.length > 0 || Boolean(lyrics?.plainText && lyrics.plainText.trim().length > 0),

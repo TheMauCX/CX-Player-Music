@@ -8,3 +8,4 @@ export * from './lyrics-visual';
 export * from './subsonic';
 export * from './downloads';
 export * from './window';
+export * from './metadata';

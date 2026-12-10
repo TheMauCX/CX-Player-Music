@@ -78,9 +78,11 @@ pub fn backfill_track_ctime(db: &Db) -> AppResult<usize> {
     Ok(count)
 }
 
-/// Normaliza una ruta a formato consistente con separadores `/`.
+/// Normaliza una ruta a formato consistente con separadores `/`, sin el prefijo verbatim
+/// de Windows (`\\?\`) que añade `canonicalize`: la misma pista debe tener siempre la
+/// misma ruta, o el escáner la duplica y marca la original como perdida.
 pub fn normalize_path(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    crate::db::repo_tracks::strip_verbatim_prefix(&path.to_string_lossy().replace('\\', "/"))
 }
 
 /// Pliega mayúsculas/minúsculas en Windows (sistema de archivos insensible) para comparar rutas.

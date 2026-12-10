@@ -83,6 +83,46 @@ fn get_hwnd<R: Runtime>(_window: &tauri::WebviewWindow<R>) -> Option<*mut std::f
     None
 }
 
+/// Crea una ventana Win32 oculta (clase predefinida `STATIC`, nunca visible) que vive toda la
+/// sesión y sirve de anfitriona para SMTC, como el `DummyWindow` del ejemplo oficial de `souvlaki`.
+/// Se llama desde `setup` (hilo principal), cuyo bucle de mensajes de `tao` la atiende.
+#[cfg(target_os = "windows")]
+fn smtc_host_hwnd() -> Option<*mut std::ffi::c_void> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, WS_EX_TOOLWINDOW};
+
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let title: Vec<u16> = "CX Player SMTC\0".encode_utf16().collect();
+    // SAFETY: cadenas UTF-16 terminadas en NUL que viven durante la llamada; sin ventana padre ni
+    // menú; la ventana se mantiene durante toda la vida del proceso (no se destruye).
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            class.as_ptr(),
+            title.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            GetModuleHandleW(std::ptr::null()),
+            std::ptr::null(),
+        )
+    };
+    if hwnd.is_null() {
+        None
+    } else {
+        Some(hwnd)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn smtc_host_hwnd() -> Option<*mut std::ffi::c_void> {
+    None
+}
+
 /// Maneja los eventos originados en el teclado multimedia o la interfaz SMTC.
 pub fn handle_media_control_event<R: Runtime>(app: &AppHandle<R>, event: MediaControlEvent) {
     let state = app.state::<crate::state::AppState>();
@@ -168,7 +208,10 @@ pub fn sync_player_state<R: Runtime>(app: &AppHandle<R>, evt: &crate::state::Pla
 pub fn setup_media_controls<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<Arc<MediaControlsManager>, Box<dyn std::error::Error>> {
-    let hwnd = app.get_webview_window("main").and_then(|w| get_hwnd(&w));
+    // SMTC se ata a una ventana nativa oculta propia (no a la del WebView) para seguir funcionando
+    // cuando el modo ligero en bandeja destruye la ventana principal.
+    let hwnd =
+        smtc_host_hwnd().or_else(|| app.get_webview_window("main").and_then(|w| get_hwnd(&w)));
 
     let controls = if let Some(hwnd) = hwnd {
         let config = PlatformConfig {

@@ -477,6 +477,123 @@ pub fn mark_missing_except_paths(
 }
 
 // ---------------------------------------------------------------------------
+// Rutas con prefijo verbatim de Windows (`\\?\`)
+// ---------------------------------------------------------------------------
+
+/// Quita el prefijo verbatim de Windows de una ruta ya normalizada con `/`
+/// (`//?/C:/x` → `C:/x`, `//?/UNC/srv/x` → `//srv/x`). Otras rutas se devuelven tal cual.
+pub fn strip_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("//?/UNC/") {
+        return format!("//{rest}");
+    }
+    path.strip_prefix("//?/").unwrap_or(path).to_string()
+}
+
+/// Tablas (aparte de `track`) con columna `track_id`, descubiertas del esquema vivo.
+fn tables_with_track_id(conn: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT m.name FROM sqlite_master m
+         WHERE m.type = 'table' AND m.name <> 'track'
+           AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'track_id');",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Repara pistas guardadas con ruta verbatim (`//?/C:/…`), que producían las descargas de
+/// yt-dlp: el escáner volvía a importar el mismo archivo con la ruta normal y marcaba la
+/// original como perdida. Si existe ese duplicado, sus referencias (reproducciones, listas,
+/// enlaces…) pasan a la pista original y el duplicado se borra; después la original recupera
+/// la ruta normal. Idempotente: sin rutas verbatim no hace nada. Devuelve las pistas reparadas.
+pub fn repair_verbatim_paths(conn: &Connection) -> AppResult<usize> {
+    let verbatim: Vec<(i64, String)> = {
+        let mut stmt = conn.prepare("SELECT id, path FROM track WHERE path LIKE '//?/%';")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut v = Vec::new();
+        for row in rows {
+            v.push(row?);
+        }
+        v
+    };
+    if verbatim.is_empty() {
+        return Ok(0);
+    }
+
+    let tables = tables_with_track_id(conn)?;
+    let tx = conn.unchecked_transaction()?;
+    let mut repaired = 0;
+    for (orig_id, verbatim_path) in verbatim {
+        let plain = strip_verbatim_prefix(&verbatim_path);
+        let dup: Option<(i64, i64)> = tx
+            .query_row(
+                "SELECT id, missing FROM track
+                 WHERE id <> ?1 AND (path = ?2 OR (?3 AND lower(path) = lower(?2)))
+                 ORDER BY path = ?2 DESC LIMIT 1;",
+                rusqlite::params![orig_id, plain, cfg!(windows)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+
+        let missing = match dup {
+            Some((dup_id, dup_missing)) => {
+                for table in &tables {
+                    tx.execute(
+                        &format!(
+                            "UPDATE OR IGNORE \"{table}\" SET track_id = ?1 WHERE track_id = ?2;"
+                        ),
+                        [orig_id, dup_id],
+                    )?;
+                    tx.execute(
+                        &format!("DELETE FROM \"{table}\" WHERE track_id = ?1;"),
+                        [dup_id],
+                    )?;
+                }
+                // Contadores y marcas acumulados por el duplicado se suman a la original.
+                tx.execute(
+                    "UPDATE track SET
+                       play_count = track.play_count + d.play_count,
+                       skip_count = track.skip_count + d.skip_count,
+                       last_played_at = MAX(COALESCE(track.last_played_at, 0), COALESCE(d.last_played_at, 0)),
+                       favorite = MAX(track.favorite, d.favorite),
+                       rating = COALESCE(track.rating, d.rating),
+                       size = d.size,
+                       mtime = d.mtime
+                     FROM (SELECT * FROM track WHERE id = ?2) AS d
+                     WHERE track.id = ?1;",
+                    [orig_id, dup_id],
+                )?;
+                tx.execute(
+                    "UPDATE track SET last_played_at = NULL WHERE id = ?1 AND last_played_at = 0;",
+                    [orig_id],
+                )?;
+                tx.execute("DELETE FROM track WHERE id = ?1;", [dup_id])?;
+                dup_missing
+            }
+            None => i64::from(!std::path::Path::new(&plain).exists()),
+        };
+
+        tx.execute(
+            "UPDATE track SET path = ?1, missing = ?2 WHERE id = ?3;",
+            rusqlite::params![plain, missing, orig_id],
+        )?;
+        repaired += 1;
+    }
+    tx.execute(
+        "UPDATE download SET file_path = CASE
+           WHEN file_path LIKE '//?/UNC/%' THEN '//' || substr(file_path, 9)
+           ELSE substr(file_path, 5) END
+         WHERE file_path LIKE '//?/%';",
+        [],
+    )?;
+    tx.commit()?;
+    Ok(repaired)
+}
+
+// ---------------------------------------------------------------------------
 // Vistas de Biblioteca: Álbumes, Artistas y Carpetas (Fase 2)
 // ---------------------------------------------------------------------------
 
@@ -561,34 +678,50 @@ pub fn list_artists_v3(conn: &Connection, include_featured: bool) -> AppResult<V
     } else {
         "('main', 'album')"
     };
+    // Agrupa sin distinguir mayúsculas ("bbno$" y "Bbno$" son el mismo artista) y muestra la
+    // grafía más usada como artista principal. Cada pista cuenta una sola vez por artista.
     let sql = format!(
         r#"
         WITH resolved AS (
-            SELECT DISTINCT t.id AS track_id, ta.name AS artist_name
+            SELECT DISTINCT t.id AS track_id, ta.name AS artist_name,
+                   CASE WHEN ta.role = 'main' THEN 1 ELSE 0 END AS is_main
             FROM track t
             JOIN track_artist ta ON ta.track_id = t.id AND ta.role IN {roles}
             WHERE t.missing = 0
             UNION ALL
-            SELECT t.id, 'Artista desconocido'
+            SELECT t.id, 'Artista desconocido', 1
             FROM track t
             WHERE t.missing = 0
               AND NOT EXISTS (
                   SELECT 1 FROM track_artist ta2
                   WHERE ta2.track_id = t.id AND ta2.role IN {roles}
               )
+        ),
+        spelling AS (
+            SELECT lower(artist_name) AS k, artist_name,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY lower(artist_name)
+                       ORDER BY SUM(is_main) DESC, COUNT(*) DESC, artist_name
+                   ) AS rn
+            FROM resolved
+            GROUP BY lower(artist_name), artist_name
+        ),
+        per_track AS (
+            SELECT DISTINCT track_id, lower(artist_name) AS k FROM resolved
         )
         SELECT
-            r.artist_name,
+            s.artist_name,
             COUNT(DISTINCT COALESCE(NULLIF(TRIM(t.album), ''), 'Álbum desconocido')) AS album_count,
             COUNT(DISTINCT t.id) AS track_count,
             COALESCE(SUM(t.duration_ms), 0) AS duration_ms,
-            MAX(ra.cache_path) AS artwork_path
-        FROM resolved r
-        JOIN track t ON t.id = r.track_id
-        LEFT JOIN artist_cover rc ON rc.artist = r.artist_name
-        LEFT JOIN artwork ra ON rc.artwork_id = ra.id
-        GROUP BY r.artist_name
-        ORDER BY r.artist_name COLLATE NOCASE ASC;
+            (SELECT MAX(ra.cache_path) FROM artist_cover rc
+             JOIN artwork ra ON rc.artwork_id = ra.id
+             WHERE lower(rc.artist) = p.k) AS artwork_path
+        FROM per_track p
+        JOIN track t ON t.id = p.track_id
+        JOIN spelling s ON s.k = p.k AND s.rn = 1
+        GROUP BY p.k
+        ORDER BY s.artist_name COLLATE NOCASE ASC;
         "#
     );
     let mut stmt = conn.prepare(&sql)?;

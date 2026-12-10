@@ -14,6 +14,7 @@ pub mod downloads;
 pub mod integrations;
 pub mod library_v3;
 pub mod lyrics_visual;
+pub mod metadata;
 pub mod subsonic;
 
 use crate::audio::AudioCommand;
@@ -411,7 +412,11 @@ pub fn track_get(state: tauri::State<'_, AppState>, id: i64) -> AppResult<TrackD
         .read(|conn| repo_tracks::get_track_detail(conn, id))
 }
 
-fn update_track_file_stats(db: &crate::db::Db, track_id: i64, path: &str) -> AppResult<()> {
+pub(crate) fn update_track_file_stats(
+    db: &crate::db::Db,
+    track_id: i64,
+    path: &str,
+) -> AppResult<()> {
     let meta = std::fs::metadata(path)
         .map_err(|e| AppError::Io(format!("Failed to read metadata for {path}: {e}")))?;
     let size = meta.len() as i64;
@@ -993,6 +998,9 @@ pub fn player_set_device(state: tauri::State<'_, AppState>, name: Option<String>
 pub fn viz_set_enabled(state: tauri::State<'_, AppState>, enabled: bool) -> AppResult<()> {
     state.viz_enabled.store(enabled, Ordering::Relaxed);
     state.audio_engine.lock().unwrap().set_tap_enabled(enabled);
+    if enabled {
+        crate::audio::analyzer::wake_analyzer();
+    }
     Ok(())
 }
 
@@ -1486,6 +1494,7 @@ pub fn apply_mini_mode_with_notify<R: tauri::Runtime>(
             if emit_event {
                 let _ = events::emit_enter_mini_mode(app);
             }
+            crate::os::light_tray::set_webview_background(&window, false);
             let _ = window.show();
         }
         MiniModeAction::Exit => {
@@ -1519,6 +1528,7 @@ pub fn apply_mini_mode_with_notify<R: tauri::Runtime>(
             if emit_event {
                 let _ = events::emit_exit_mini_mode(app);
             }
+            crate::os::light_tray::set_webview_background(&window, false);
             let _ = window.show();
             let _ = window.set_focus();
         }

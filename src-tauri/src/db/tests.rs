@@ -2310,6 +2310,30 @@ mod v5 {
             .collect();
         assert_eq!(names, [("A", 2), ("B", 2)]);
 
+        // Grafías distintas del mismo artista (p. ej. artista del álbum traído de Deezer) se
+        // agrupan sin duplicar pistas y se muestra la grafía del artista principal.
+        db.write(|c| {
+            let id =
+                repo_tracks::upsert_track(c, &upsert(root, "C:/Music/4.mp3", "S4", Some("bbno$")))?;
+            repo_tracks::update_track_metadata(
+                c,
+                id,
+                &TrackPatch {
+                    album_artist: Some(Some("Bbno$".to_string())),
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let artists = db.read(|c| repo_tracks::list_artists_v3(c, false)).unwrap();
+        let bbno: Vec<_> = artists
+            .iter()
+            .filter(|a| a.artist.eq_ignore_ascii_case("bbno$"))
+            .map(|a| (a.artist.as_str(), a.track_count))
+            .collect();
+        assert_eq!(bbno, [("bbno$", 1)]);
+
         // El filtro por artista encuentra la pista del invitado.
         let res = db
             .read(|c| {
@@ -3461,5 +3485,139 @@ mod downloads_v6_tests {
         db.write(|c| repo_tracks::set_settings(c, &custom)).unwrap();
         let reloaded = db.read(repo_tracks::get_settings).unwrap();
         assert_eq!(reloaded.downloads, custom.downloads);
+    }
+}
+
+mod verbatim_repair {
+    use super::*;
+
+    fn upsert(db: &Db, root_id: i64, path: &str) -> i64 {
+        let data = TrackUpsert {
+            root_id,
+            path: path.to_string(),
+            size: 1_000,
+            mtime: 1_700_000_000,
+            ctime: None,
+            title: Some("Believer".to_string()),
+            artist: Some("Imagine Dragons".to_string()),
+            album: None,
+            album_artist: None,
+            track_no: None,
+            disc_no: None,
+            year: None,
+            genre: None,
+            duration_ms: Some(204_383),
+            sample_rate: None,
+            bitrate: None,
+            codec: None,
+            artwork_id: None,
+            replaygain_db: None,
+            waveform: None,
+        };
+        db.write(|conn| repo_tracks::upsert_track(conn, &data))
+            .unwrap()
+    }
+
+    #[test]
+    fn strip_verbatim_prefix_handles_drive_unc_and_plain_paths() {
+        assert_eq!(
+            repo_tracks::strip_verbatim_prefix("//?/C:/Music/a.m4a"),
+            "C:/Music/a.m4a"
+        );
+        assert_eq!(
+            repo_tracks::strip_verbatim_prefix("//?/UNC/srv/share/a.m4a"),
+            "//srv/share/a.m4a"
+        );
+        assert_eq!(
+            repo_tracks::strip_verbatim_prefix("C:/Music/a.m4a"),
+            "C:/Music/a.m4a"
+        );
+        assert_eq!(
+            crate::library::scanner::normalize_path(std::path::Path::new(r"\\?\C:\Music\a.m4a")),
+            "C:/Music/a.m4a"
+        );
+    }
+
+    #[test]
+    fn repair_merges_duplicate_into_original_and_is_idempotent() {
+        let db = Db::open_in_memory().unwrap();
+        let root = db
+            .write(|conn| repo_tracks::add_root(conn, "C:/Music/yt", RootKind::Local))
+            .unwrap();
+        let orig = upsert(&db, root.id, "//?/C:/Music/yt/Believer [x].m4a");
+        let dup = upsert(&db, root.id, "C:/Music/yt/Believer [x].m4a");
+        db.write(|conn| {
+            conn.execute_batch(&format!(
+                "UPDATE track SET missing = 1, play_count = 3 WHERE id = {orig};
+                 UPDATE track SET play_count = 2, rating = 4 WHERE id = {dup};
+                 INSERT INTO play_event(track_id, played_at, listened_ms) VALUES ({orig}, 1, 1000);
+                 INSERT INTO play_event(track_id, played_at, listened_ms) VALUES ({dup}, 2, 1000);
+                 INSERT INTO track_link(track_id, platform, url) VALUES ({orig}, 'youtube', 'u');
+                 INSERT INTO track_link(track_id, platform, url) VALUES ({dup}, 'youtube', 'u');
+                 INSERT INTO download(url, status, file_path, track_id, created_at)
+                   VALUES ('u', 'done', '//?/C:/Music/yt/Believer [x].m4a', {orig}, 1);"
+            ))?;
+            Ok(())
+        })
+        .unwrap();
+
+        let repaired = db.write(|c| repo_tracks::repair_verbatim_paths(c)).unwrap();
+        assert_eq!(repaired, 1);
+
+        db.read(|conn| {
+            let (path, missing, plays, rating): (String, i64, i64, Option<i64>) = conn.query_row(
+                "SELECT path, missing, play_count, rating FROM track WHERE id = ?1;",
+                [orig],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            assert_eq!(path, "C:/Music/yt/Believer [x].m4a");
+            assert_eq!(missing, 0);
+            assert_eq!(plays, 5);
+            assert_eq!(rating, Some(4));
+            let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+            assert_eq!(count("SELECT COUNT(*) FROM track;"), 1);
+            assert_eq!(
+                count(&format!(
+                    "SELECT COUNT(*) FROM play_event WHERE track_id = {orig};"
+                )),
+                2
+            );
+            assert_eq!(count("SELECT COUNT(*) FROM track_link;"), 1);
+            assert_eq!(
+                count("SELECT COUNT(*) FROM download WHERE file_path LIKE '//?/%';"),
+                0
+            );
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(
+            db.write(|c| repo_tracks::repair_verbatim_paths(c)).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn repair_without_duplicate_only_fixes_path() {
+        let db = Db::open_in_memory().unwrap();
+        let root = db
+            .write(|conn| repo_tracks::add_root(conn, "C:/Music/yt", RootKind::Local))
+            .unwrap();
+        let orig = upsert(&db, root.id, "//?/C:/no/existe/x.m4a");
+        assert_eq!(
+            db.write(|c| repo_tracks::repair_verbatim_paths(c)).unwrap(),
+            1
+        );
+        db.read(|conn| {
+            let (path, missing): (String, i64) = conn.query_row(
+                "SELECT path, missing FROM track WHERE id = ?1;",
+                [orig],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(path, "C:/no/existe/x.m4a");
+            assert_eq!(missing, 1);
+            Ok(())
+        })
+        .unwrap();
     }
 }

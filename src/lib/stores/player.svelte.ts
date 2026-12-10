@@ -52,6 +52,17 @@ import type {
 } from '../ipc';
 import { settingsStore } from './settings.svelte';
 
+/**
+ * Paso de la interpolación de posición mientras suena. Antes se actualizaba en cada fotograma
+ * (60 Hz) aunque la mayoría no movía ningún píxel. 1/4096 de la duración es menos de un píxel
+ * físico incluso en una barra de progreso de 4096 px, así que el dibujo es idéntico; se acota a
+ * [16, 100] ms para que el texto de segundos cambie con un retraso imperceptible.
+ */
+export function interpolationStepMs(durationMs: number | null | undefined): number {
+  if (!durationMs || durationMs <= 0) return 16;
+  return Math.min(100, Math.max(16, durationMs / 4096));
+}
+
 export class PlayerStore {
   status = $state<PlayerStatus>('stopped');
   currentTrackId = $state<number | null>(null);
@@ -81,7 +92,9 @@ export class PlayerStore {
   private sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
   private initialized = false;
 
-  private rafId: number | null = null;
+  private interpTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Vistas que necesitan la posición a ritmo de fotograma (p. ej. karaoke por palabra). */
+  private smoothRequests = 0;
   private lastPosTimestamp = 0;
   private lastAnchorPos = 0;
   private isWindowVisible = true;
@@ -109,8 +122,8 @@ export class PlayerStore {
   }
 
   private startInterpolation(): void {
-    if (this.rafId !== null) return;
-    if (typeof window === 'undefined' || typeof requestAnimationFrame === 'undefined') return;
+    if (this.interpTimer !== null) return;
+    if (typeof window === 'undefined') return;
     if (this.status !== 'playing' || !this.isWindowVisible) return;
 
     this.lastPosTimestamp = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -118,7 +131,7 @@ export class PlayerStore {
 
     const tick = () => {
       if (this.status !== 'playing' || !this.isWindowVisible) {
-        this.rafId = null;
+        this.interpTimer = null;
         return;
       }
 
@@ -130,22 +143,34 @@ export class PlayerStore {
         this.displayPositionMs = estimated;
       }
 
-      if (typeof requestAnimationFrame !== 'undefined') {
-        this.rafId = requestAnimationFrame(tick);
-      } else {
-        this.rafId = null;
-      }
+      this.interpTimer = setTimeout(tick, this.currentStepMs());
     };
 
-    this.rafId = requestAnimationFrame(tick);
+    this.interpTimer = setTimeout(tick, this.currentStepMs());
+  }
+
+  private currentStepMs(): number {
+    return this.smoothRequests > 0 ? 16 : interpolationStepMs(this.durationMs);
+  }
+
+  /**
+   * Pide actualizar la posición a ritmo de fotograma (16 ms) mientras la vista la necesite, como
+   * el relleno por palabra del karaoke. Devuelve la función que libera la petición.
+   */
+  requestSmoothPosition(): () => void {
+    this.smoothRequests += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.smoothRequests = Math.max(0, this.smoothRequests - 1);
+    };
   }
 
   private stopInterpolation(): void {
-    if (this.rafId !== null) {
-      if (typeof cancelAnimationFrame !== 'undefined') {
-        cancelAnimationFrame(this.rafId);
-      }
-      this.rafId = null;
+    if (this.interpTimer !== null) {
+      clearTimeout(this.interpTimer);
+      this.interpTimer = null;
     }
   }
 

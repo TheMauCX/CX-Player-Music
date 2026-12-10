@@ -378,6 +378,8 @@ export interface Settings {
   // --- v3: letras y visual ---
   lyricsAutoFetch?: boolean;
   coverAutoFetch?: boolean;
+  /** v5: completa metadatos en línea al terminar cada descarga de yt-dlp. */
+  metadataAutoFetch?: boolean;
   dynamicColors?: boolean;
   showMoodbar?: boolean;
   // --- v3: integraciones (tokens y contraseñas viven en keyring, nunca aquí) ---
@@ -784,6 +786,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   playCountMinSeconds: 30,
   lyricsAutoFetch: false,
   coverAutoFetch: false,
+  metadataAutoFetch: false,
   dynamicColors: false,
   showMoodbar: false,
   globalShortcutsEnabled: false,
@@ -927,4 +930,52 @@ export const IPC_EVENTS = {
   SUBSONIC_STATUS: 'subsonic://status', // v3
   DOWNLOAD_PROGRESS: 'download://progress', // v4
   DOWNLOAD_TOOLS: 'download://tools', // v4
+  METADATA_PROGRESS: 'metadata://progress', // v5
 } as const;
+
+// ---------------------------------------------------------------------------
+// Metadatos en línea (v5, `docs/contracts/ipc.md` §2.16)
+// ---------------------------------------------------------------------------
+
+export type MetadataSource = 'deezer' | 'itunes';
+
+export interface MetadataCandidate {
+  source: MetadataSource;
+  sourceId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  albumArtist: string | null;
+  year: number | null;
+  trackNo: number | null;
+  discNo: number | null;
+  genre: string | null;
+  durationMs: number | null;
+  coverUrl: string | null;
+  thumbUrl: string | null;
+  /** 0..1: parecido con la pista (título, artista y duración). */
+  score: number;
+}
+
+export interface MetadataApplyOptions {
+  /** false: solo rellena campos vacíos (y la portada si no hay). */
+  overwrite: boolean;
+  includeCover: boolean;
+  writeToFile: boolean;
+}
+
+export interface MetadataAutofillResult {
+  updated: number;
+  unchanged: number;
+  notFound: number;
+  failed: number;
+}
+
+export interface MetadataProgressEvent {
+  done: number;
+  total: number;
+  trackId: number | null;
+}
+
+/** Puntuación mínima con la que el autocompletado aplica un candidato sin preguntar. */
+export const METADATA_AUTOFILL_MIN_SCORE = 0.8;

@@ -1,6 +1,8 @@
 //! Integración con el sistema operativo (bandeja, SMTC, instancia única, drag-and-drop).
 
+pub mod light_tray;
 pub mod media_controls;
+pub mod taskbar;
 pub mod tray;
 
 use std::path::Path;
@@ -13,6 +15,7 @@ pub fn init_os_integrations(app: &mut App) -> Result<(), Box<dyn std::error::Err
     let handle = app.handle();
     tray::setup_tray(handle)?;
     media_controls::setup_media_controls(handle)?;
+    taskbar::setup(handle);
     Ok(())
 }
 
