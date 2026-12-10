@@ -54,8 +54,10 @@ jobs:
       - name: Rust test
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
+      # Sin artefactos del actualizador: firmarlos requiere la clave privada, que solo usa
+      # el workflow de release. Aquí basta con comprobar que el instalador se genera.
       - name: Tauri build
-        run: pnpm tauri build
+        run: pnpm tauri build --config src-tauri/tauri.ci.conf.json
 
       - name: Verify installer size (< 15 MB)
         shell: powershell
