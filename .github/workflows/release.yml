@@ -40,11 +40,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Frontend verification
-        run: |
-          pnpm check
-          pnpm lint
-          pnpm test
+      # Un paso por comando: en un bloque `run: |` de PowerShell solo cuenta el código de
+      # salida del último, y un fallo de `check` o `lint` quedaba oculto.
+      - name: Frontend typecheck
+        run: pnpm check
+
+      - name: Frontend lint
+        run: pnpm lint
+
+      - name: Frontend tests
+        run: pnpm test
 
       - name: Rust verification
         run: cargo test --manifest-path src-tauri/Cargo.toml

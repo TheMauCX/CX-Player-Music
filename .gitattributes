@@ -1,0 +1,21 @@
+# Saltos de línea LF en el repositorio y en todas las copias (incluidos los runners Windows
+# de GitHub, que por defecto convierten a CRLF y hacen fallar `prettier --check`).
+* text=auto eol=lf
+
+# Binarios explícitos (Git ya los detecta; esto evita cualquier conversión accidental).
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.mp3 binary
+*.flac binary
+*.wav binary
+*.ogg binary
+*.opus binary
+*.m4a binary
+*.mp4 binary
