@@ -36,17 +36,21 @@ static INIT_RUSTLS_PROVIDER: Once = Once::new();
 
 /// `true` si `url` puede consultarse: HTTPS siempre; HTTP solo hacia bucle local en los tests.
 pub fn is_allowed_url(url: &Url) -> bool {
-    if url.scheme().eq_ignore_ascii_case("https") {
-        return true;
-    }
-    #[cfg(test)]
-    if url.scheme().eq_ignore_ascii_case("http")
+    url.scheme().eq_ignore_ascii_case("https") || is_test_loopback(url)
+}
+
+/// En los tests se admite HTTP hacia el servidor local de pruebas.
+#[cfg(test)]
+fn is_test_loopback(url: &Url) -> bool {
+    url.scheme().eq_ignore_ascii_case("http")
         && url
             .host_str()
             .is_some_and(|h| h == "127.0.0.1" || h == "localhost" || h == "[::1]")
-    {
-        return true;
-    }
+}
+
+/// Fuera de los tests solo se admite HTTPS.
+#[cfg(not(test))]
+fn is_test_loopback(_url: &Url) -> bool {
     false
 }
 
