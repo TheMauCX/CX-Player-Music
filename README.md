@@ -38,7 +38,30 @@ Cambia toda la apariencia sin tocar tu biblioteca: **Neumórfico**, **Retro JP**
 
 ---
 
-## ✨ Novedades de la versión 1.2
+## ✨ Novedades de la versión 1.4
+
+**🏷️ Metadatos en línea** (opcional, solo cuando tú lo pides)
+
+- Clic derecho en una canción → **Buscar metadatos en línea…**: elige entre los candidatos de Deezer e iTunes y aplica título, artista, álbum, año, género, número de pista y portada.
+- Selecciona varias canciones y pulsa **Completar metadatos** para rellenar automáticamente solo los datos que faltan, con barra de progreso.
+- Los artistas reciben su **foto** y ya no se duplican por mayúsculas (`bbno$` y `Bbno$` son el mismo).
+- Nada se sobrescribe sin tu permiso: puedes elegir si reemplazar los datos existentes y si escribir los cambios en el archivo.
+
+**🪟 Barra de tareas de Windows**
+
+- Botones **⏮ ⏯ ⏭** en la miniatura del icono: controla la música sin abrir la ventana.
+- Clic derecho en el icono: reproducir/pausar, siguiente y anterior desde el menú de tareas.
+
+**⚡ Más ligero y más fiable**
+
+- Al cerrar a la bandeja se libera la interfaz y el consumo de memoria baja mucho; la música sigue sonando.
+- Menos uso de CPU mientras se reproduce.
+- Las canciones descargadas con `yt-dlp` ya no aparecen como "Sin conexión"; las que ya lo estaban se reparan solas al actualizar, conservando reproducciones, favoritos y listas.
+- Opción **Completar metadatos al descargar** en Ajustes → Descargas.
+
+---
+
+## 🗂️ Lo que llegó en la versión 1.2
 
 <table>
 <tr>
@@ -123,7 +146,7 @@ Cambia toda la apariencia sin tocar tu biblioteca: **Neumórfico**, **Retro JP**
 - **Listas:** manuales e inteligentes, con importación y exportación M3U8.
 - **Editor de etiquetas:** individual y por lotes, con portadas, notas, etiquetas propias y enlaces.
 - **Visualizador** de 64 bandas, barra de forma de onda y **mini-player** siempre visible.
-- **Windows:** controles multimedia del sistema, bandeja, asociación de archivos y arrastrar y soltar.
+- **Windows:** controles multimedia del sistema, botones en la barra de tareas, bandeja, asociación de archivos y arrastrar y soltar.
 - **Portabilidad:** copia de seguridad JSON, paquetes `.cxpack` y catálogo remoto sincronizable.
 - **Paleta de comandos** con `Ctrl + K`.
 
@@ -179,16 +202,17 @@ CX Player incluye una vista de **Descargas** desactivada por defecto para obtene
 
 Sin analíticas, rastreo ni telemetría. Tu biblioteca vive en una base de datos en tu equipo.
 
-| Conexión                                                     | Por defecto  | Dónde se cambia           |
-| :----------------------------------------------------------- | :----------: | :------------------------ |
-| Comprobar actualizaciones (GitHub)                           |   Activada   | Ajustes                   |
-| Sincronizar el catálogo de música original de MauCX (GitHub) |   Activada   | Ajustes → Catálogo        |
-| Letras (LRCLIB) y portadas (MusicBrainz, Cover Art Archive)  | Desactivada¹ | Ajustes → Letras y visual |
-| Scrobbling y Discord                                         | Desactivada  | Ajustes → Integraciones   |
-| Servidor Subsonic                                            | Desactivado  | Ajustes → Integraciones   |
-| Descargas (yt-dlp y QuickJS desde GitHub Releases)           | Desactivada  | Ajustes → Descargas       |
+| Conexión                                                     | Por defecto  | Dónde se cambia                       |
+| :----------------------------------------------------------- | :----------: | :------------------------------------ |
+| Comprobar actualizaciones (GitHub)                           |   Activada   | Ajustes                               |
+| Sincronizar el catálogo de música original de MauCX (GitHub) |   Activada   | Ajustes → Catálogo                    |
+| Letras (LRCLIB) y portadas (MusicBrainz, Cover Art Archive)  | Desactivada¹ | Ajustes → Letras y visual             |
+| Metadatos, portadas y fotos de artistas (Deezer, iTunes)     | Desactivada² | Menú contextual / Ajustes → Descargas |
+| Scrobbling y Discord                                         | Desactivada  | Ajustes → Integraciones               |
+| Servidor Subsonic                                            | Desactivado  | Ajustes → Integraciones               |
+| Descargas (yt-dlp y QuickJS desde GitHub Releases)           | Desactivada  | Ajustes → Descargas                   |
 
-<sub>¹ También se consulta si pulsas expresamente "Buscar en LRCLIB".</sub>
+<sub>¹ También se consulta si pulsas expresamente "Buscar en LRCLIB".<br />² Solo se consulta cuando pulsas "Buscar metadatos en línea…" o "Completar metadatos", o al descargar si activas "Completar metadatos al descargar". Solo se envían el título y el artista de la canción (o el texto que escribas en la búsqueda).</sub>
 
 Las contraseñas y tokens se guardan en el Administrador de credenciales de Windows, nunca en la base de datos.
 
