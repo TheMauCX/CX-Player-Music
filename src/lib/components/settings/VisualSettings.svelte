@@ -1,5 +1,7 @@
 <script lang="ts">
   import { settingsStore } from '../../stores';
+  import { visualizerPrefs } from '../../visualizer/prefs.svelte';
+  import { uiMotionStore } from '../../ui-motion.svelte';
   import NeuPanel from '../NeuPanel.svelte';
   import NeuToggle from '../NeuToggle.svelte';
   import Icon from '../Icon.svelte';
@@ -109,6 +111,36 @@
           checked={settings.showMoodbar ?? false}
           ariaLabel="Mostrar la moodbar en la barra de progreso"
           onchange={(v) => void updateSettings({ showMoodbar: v })}
+        />
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-text">
+          <span class="setting-name">Visualizador: reaccionar a la música</span>
+          <span class="setting-hint">
+            Anima los visualizadores de escenario (Wired, Retro TV, Trip, Dimension Glitch, Halo,
+            Ondas y Barras) al ritmo del espectro FFT en tiempo real.
+          </span>
+        </div>
+        <NeuToggle
+          checked={visualizerPrefs.reactToMusic}
+          ariaLabel="Visualizador reaccionar a la música"
+          onchange={(v) => visualizerPrefs.setReactToMusic(v)}
+        />
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-text">
+          <span class="setting-name">Animaciones fluidas de interfaz</span>
+          <span class="setting-hint">
+            Suaviza las transiciones entre vistas, modos y botones. Desactívalo para priorizar el
+            máximo rendimiento.
+          </span>
+        </div>
+        <NeuToggle
+          checked={uiMotionStore.enabled}
+          ariaLabel="Activar animaciones fluidas de interfaz"
+          onchange={(v) => uiMotionStore.setEnabled(v)}
         />
       </div>
     </div>

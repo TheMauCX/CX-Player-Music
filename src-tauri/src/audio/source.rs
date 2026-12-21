@@ -23,6 +23,7 @@ use super::backend::{PlaybackControls, TrackInfo, FADE_DURATION};
 use super::dsp::{
     DspChain, DspLink, SpeedMode, SpeedProcessor, MAX_DSP_CHANNELS, SILENCE_THRESHOLD,
 };
+use super::stream_buffer::{open_stream_source, StreamBuffer, StreamPcmSource};
 use super::symphonia_source::SymphoniaSource;
 
 /// Fuente decodificada desde disco convertida a `f32`.
@@ -32,6 +33,7 @@ use super::symphonia_source::SymphoniaSource;
 pub enum DecodedSource {
     Symphonia(SymphoniaSource),
     Rodio(SamplesConverter<Decoder<BufReader<File>>, f32>),
+    Stream(StreamPcmSource),
 }
 
 impl Iterator for DecodedSource {
@@ -42,6 +44,7 @@ impl Iterator for DecodedSource {
         match self {
             Self::Symphonia(s) => s.next(),
             Self::Rodio(s) => s.next(),
+            Self::Stream(s) => s.next(),
         }
     }
 
@@ -49,6 +52,7 @@ impl Iterator for DecodedSource {
         match self {
             Self::Symphonia(s) => s.size_hint(),
             Self::Rodio(s) => s.size_hint(),
+            Self::Stream(s) => s.size_hint(),
         }
     }
 }
@@ -58,6 +62,7 @@ impl Source for DecodedSource {
         match self {
             Self::Symphonia(s) => s.current_frame_len(),
             Self::Rodio(s) => s.current_frame_len(),
+            Self::Stream(s) => s.current_frame_len(),
         }
     }
 
@@ -65,6 +70,7 @@ impl Source for DecodedSource {
         match self {
             Self::Symphonia(s) => s.channels(),
             Self::Rodio(s) => s.channels(),
+            Self::Stream(s) => s.channels(),
         }
     }
 
@@ -72,6 +78,7 @@ impl Source for DecodedSource {
         match self {
             Self::Symphonia(s) => s.sample_rate(),
             Self::Rodio(s) => s.sample_rate(),
+            Self::Stream(s) => s.sample_rate(),
         }
     }
 
@@ -79,6 +86,7 @@ impl Source for DecodedSource {
         match self {
             Self::Symphonia(s) => s.total_duration(),
             Self::Rodio(s) => s.total_duration(),
+            Self::Stream(s) => s.total_duration(),
         }
     }
 
@@ -86,6 +94,7 @@ impl Source for DecodedSource {
         match self {
             Self::Symphonia(s) => s.try_seek(pos),
             Self::Rodio(s) => s.try_seek(pos),
+            Self::Stream(s) => s.try_seek(pos),
         }
     }
 }
@@ -96,6 +105,7 @@ impl DecodedSource {
         match self {
             Self::Symphonia(s) => s.codec_name(),
             Self::Rodio(_) => None,
+            Self::Stream(_) => Some("stream"),
         }
     }
 
@@ -104,6 +114,7 @@ impl DecodedSource {
         match self {
             Self::Symphonia(s) => s.bits_per_sample(),
             Self::Rodio(_) => None,
+            Self::Stream(_) => None,
         }
     }
 }
@@ -169,6 +180,21 @@ pub fn build_track_source(
             path.display()
         )));
     }
+    let source = SampleTap::new(ControlledSource::with_dsp(decoded, controls, dsp), tap);
+    Ok((source, info))
+}
+
+/// Construye la cadena `StreamPcmSource -> ControlledSource (DSP) -> SampleTap` para un stream HTTP.
+pub fn build_stream_source(
+    buffer: Arc<StreamBuffer>,
+    ext_hint: Option<&str>,
+    duration_hint: Option<Duration>,
+    controls: Arc<PlaybackControls>,
+    tap: TapSink,
+    dsp: DspLink,
+) -> AppResult<(TrackSource, TrackInfo)> {
+    let (stream_src, info) = open_stream_source(buffer, ext_hint, duration_hint)?;
+    let decoded = DecodedSource::Stream(stream_src);
     let source = SampleTap::new(ControlledSource::with_dsp(decoded, controls, dsp), tap);
     Ok((source, info))
 }

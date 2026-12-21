@@ -1,5 +1,6 @@
 //! Módulo de biblioteca local y en la nube.
 
+pub mod animated_cover;
 pub mod catalog;
 pub mod cover_fetch;
 pub mod covers;

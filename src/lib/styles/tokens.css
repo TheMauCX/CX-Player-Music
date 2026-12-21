@@ -129,6 +129,44 @@
   --mood-low: var(--brand-magenta);
   --mood-mid: var(--status-warning);
   --mood-high: #5ac8f0;
+
+  /* Visualizador de escenario (Wired, Retro TV, Trip, Dimension Glitch, Zen) */
+  --viz-void: #050408;
+  --viz-wired-line: #d494ff;
+  --viz-wired-glow: rgba(196, 108, 255, 0.36);
+  --viz-crt-scanline: rgba(255, 255, 255, 0.06);
+  --viz-crt-signal: #e9ecf4;
+  --viz-crt-red: #ff6e3a;
+  --viz-crt-cyan: #3ad7ff;
+  --viz-trip-core: #eef4ff;
+  --viz-trip-warm: #ff7a38;
+  --viz-trip-cool: #42b8ff;
+  --viz-trip-violet: #b65cff;
+  --viz-glitch-ink: #d6dae6;
+  --viz-glitch-head: #ffffff;
+  --viz-zen-sky-top: #7b8fa6;
+  --viz-zen-sky-mid: #c5ced6;
+  --viz-zen-sky-horizon: #f3c47d;
+  --viz-zen-sun-core: #fffdf5;
+  --viz-zen-sun-halo: rgba(255, 241, 198, 0.85);
+  --viz-zen-water-top: #dce4eb;
+  --viz-zen-water-mid: #8e9ba8;
+  --viz-zen-water-deep: #5e6a77;
+  --viz-zen-torii: #4d4a46;
+  --viz-zen-torii-reflect: rgba(68, 66, 66, 0.56);
+
+  /* Superficie cinematográfica fija para el Modo Inmersivo (inmune al modo claro) */
+  --immersive-bg: #0b0a0f;
+  --immersive-scrim: #0c0a12;
+  --immersive-glass: rgba(18, 16, 24, 0.72);
+  --immersive-glass-hover: rgba(32, 28, 42, 0.88);
+  --immersive-popover: #17151f;
+  --immersive-border: rgba(255, 255, 255, 0.14);
+  --immersive-text: #f4f2f8;
+  --immersive-text-secondary: rgba(238, 234, 246, 0.74);
+  --immersive-text-muted: rgba(226, 220, 238, 0.52);
+  --immersive-shadow: #050408;
+  --immersive-accent: #d86beb;
 }
 
 [data-theme='light'] {
@@ -375,7 +413,91 @@
   --outline-stroke-width: 0px;
 }
 
-/* 1. Movimiento reducido */
+/* 1. Movimiento reducido y control de animaciones fluidas de interfaz */
+:root {
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ui-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.994);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ui-mode-swap {
+  from {
+    opacity: 0;
+    transform: scale(0.986);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ui-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+[data-ui-motion='fluid'] .app-main-content > * {
+  animation: ui-view-enter var(--dur-normal) var(--ease-spring);
+}
+
+[data-ui-motion='fluid'] .tab-choice-btn,
+[data-ui-motion='fluid'] .visual-mode-btn,
+[data-ui-motion='fluid'] .pill-choice,
+[data-ui-motion='fluid'] .filter-tab,
+[data-ui-motion='fluid'] .engine-seg-btn,
+[data-ui-motion='fluid'] .nav-item-btn,
+[data-ui-motion='fluid'] .mode-pill {
+  transition:
+    transform var(--dur-fast) var(--ease-spring),
+    color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+[data-ui-motion='fluid'] .tab-choice-btn:active,
+[data-ui-motion='fluid'] .visual-mode-btn:active,
+[data-ui-motion='fluid'] .pill-choice:active,
+[data-ui-motion='fluid'] .filter-tab:active,
+[data-ui-motion='fluid'] .engine-seg-btn:active,
+[data-ui-motion='fluid'] .mode-pill:active,
+[data-ui-motion='fluid'] .col-toggle-pill:active {
+  transform: scale(0.96);
+}
+
+[data-ui-motion='fluid'] .now-playing-container,
+[data-ui-motion='fluid'] .immersive-shell {
+  animation: ui-mode-swap var(--dur-normal) var(--ease-spring);
+}
+
+[data-ui-motion='off'] {
+  --dur-press: 0ms;
+  --dur-fast: 0ms;
+  --dur-normal: 0ms;
+  --dur-slow: 0ms;
+}
+
+[data-ui-motion='off'] *,
+[data-ui-motion='off'] *::before,
+[data-ui-motion='off'] *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0ms !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root,
   [data-theme='dark'],

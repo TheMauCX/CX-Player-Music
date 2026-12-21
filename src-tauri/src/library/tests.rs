@@ -157,7 +157,7 @@ fn test_scan_valid_wav_without_tags_and_covers() {
 
     let dominant = artwork.2.expect("dominant color must be set");
     assert!(
-        dominant == "#FF0000" || dominant == "#FE0000",
+        dominant == "#FF0000" || dominant == "#FE0000" || dominant == "#FD0000",
         "Dominant color should be approximately red, got {dominant}"
     );
     assert!(

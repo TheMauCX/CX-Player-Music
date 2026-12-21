@@ -29,26 +29,25 @@
   let isDragging = $state(false);
   let hoverPct = $state<number | null>(null);
 
-  // Fallback a 64 barras sintéticas uniformes si waveform no está disponible o está vacío
-  const bars = $derived.by(() => {
-    if (waveform && waveform.length > 0) {
-      return waveform;
-    }
-    return Array.from({ length: 64 }, (_, i) => {
-      const angle = (i / 64) * Math.PI * 4;
-      return 0.25 + 0.5 * Math.abs(Math.sin(angle));
-    });
-  });
+  const hasRealWaveform = $derived(Boolean(waveform && waveform.length > 0));
+  const bars = $derived(hasRealWaveform && waveform ? waveform : []);
 
-  // --- Moodbar (design-tokens §6.2): solo con `showMoodbar` y datos válidos ---
+  // --- Moodbar (design-tokens §6.2) + Waveform en Canvas (0 nodos DOM por barra) ---
   let moodCanvas = $state<HTMLCanvasElement | null>(null);
+  let unplayedCanvas = $state<HTMLCanvasElement | null>(null);
+  let playedCanvas = $state<HTMLCanvasElement | null>(null);
   let areaWidth = $state(0);
   let areaHeight = $state(0);
+  let styleRevision = $state(0);
   const moodbar = $derived(
     settingsStore.settings.showMoodbar === true ? visualStore.moodbar : null,
   );
 
-  // Mide el área útil para dimensionar el canvas con la densidad de píxeles del dispositivo
+  // Canvas auxiliares reutilizables para moodbar (evita crear elementos en cada redibujo)
+  let moodScratchCanvas: HTMLCanvasElement | null = null;
+  let moodStripCanvas: HTMLCanvasElement | null = null;
+
+  // Mide el área útil para dimensionar los canvas con la densidad de píxeles del dispositivo
   $effect(() => {
     const el = areaEl;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -60,6 +59,19 @@
       }
     });
     observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  // Observa cambios de tema, estilo, contraste o acento dinámico (--dyn-accent-source)
+  $effect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      styleRevision += 1;
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-style', 'data-theme', 'data-contrast', 'style'],
+    });
     return () => observer.disconnect();
   });
 
@@ -77,20 +89,84 @@
     return [px[0], px[1], px[2]] as const;
   }
 
+  /** Dibuja una barra vertical con esquinas redondeadas opcionales en coordenadas lógicas. */
+  function fillBarRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radius: number,
+  ) {
+    const r = Math.min(radius, w * 0.5, h * 0.5);
+    if (r <= 0.1) {
+      ctx.fillRect(x, y, w, h);
+      return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /** Dibuja las barras de forma de onda en un canvas (se ejecuta solo al cambiar pista, tamaño o tema). */
+  function drawWaveformLayer(
+    canvas: HTMLCanvasElement,
+    peaks: readonly number[],
+    w: number,
+    h: number,
+    maxBarWidth: number,
+    radius: number,
+  ) {
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(h * dpr));
+    const ctx = canvas.getContext('2d');
+    if (!ctx || peaks.length === 0) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = getComputedStyle(canvas).color;
+
+    const count = peaks.length;
+    const slotW = w / count;
+    const barW = Math.max(1, Math.min(maxBarWidth, slotW - 2));
+    for (let i = 0; i < count; i++) {
+      const peak = peaks[i] ?? 0;
+      const heightRatio = Math.max(12, Math.min(100, Math.round(peak * 100))) / 100;
+      const barH = Math.max(1, h * heightRatio);
+      const x = i * slotW + (slotW - barW) * 0.5;
+      const y = (h - barH) * 0.5;
+      fillBarRect(ctx, x, y, barW, barH, radius);
+    }
+  }
+
   /** Dibuja la moodbar: cada segmento mezcla los tres tokens según su energía [graves, medios, agudos]. */
   function drawMoodbar(canvas: HTMLCanvasElement, data: readonly number[], w: number, h: number) {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     canvas.width = Math.max(1, Math.round(w * dpr));
     canvas.height = Math.max(1, Math.round(h * dpr));
     const ctx = canvas.getContext('2d');
-    const scratchCanvas = document.createElement('canvas');
-    scratchCanvas.width = 1;
-    scratchCanvas.height = 1;
-    const scratch = scratchCanvas.getContext('2d', { willReadFrequently: true });
-    const strip = document.createElement('canvas');
-    strip.width = MOODBAR_SEGMENTS;
-    strip.height = 1;
-    const stripCtx = strip.getContext('2d');
+    if (!moodScratchCanvas) {
+      moodScratchCanvas = document.createElement('canvas');
+      moodScratchCanvas.width = 1;
+      moodScratchCanvas.height = 1;
+    }
+    if (!moodStripCanvas) {
+      moodStripCanvas = document.createElement('canvas');
+      moodStripCanvas.width = MOODBAR_SEGMENTS;
+      moodStripCanvas.height = 1;
+    }
+    const scratch = moodScratchCanvas.getContext('2d', { willReadFrequently: true });
+    const stripCtx = moodStripCanvas.getContext('2d');
     if (!ctx || !scratch || !stripCtx) return;
 
     const low = readTokenRgb(scratch, canvas, '--mood-low');
@@ -113,8 +189,28 @@
     stripCtx.putImageData(image, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(strip, 0, 0, MOODBAR_SEGMENTS, 1, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(moodStripCanvas, 0, 0, MOODBAR_SEGMENTS, 1, 0, 0, canvas.width, canvas.height);
   }
+
+  $effect(() => {
+    const uCanvas = unplayedCanvas;
+    const pCanvas = playedCanvas;
+    const data = bars;
+    const w = areaWidth;
+    const h = areaHeight;
+    const style = settingsStore.settings.uiStyle;
+    void settingsStore.settings.theme;
+    void settingsStore.settings.highContrast;
+    void moodbar;
+    void styleRevision;
+    if (!uCanvas || !pCanvas || w <= 0 || h <= 0) return;
+    const isBw = style === 'bw';
+    const isRetroJp = style === 'retro-jp';
+    const maxBarWidth = isBw ? 2 : 6;
+    const radius = isBw || isRetroJp ? 0 : 2;
+    drawWaveformLayer(uCanvas, data, w, h, maxBarWidth, radius);
+    drawWaveformLayer(pCanvas, data, w, h, maxBarWidth, radius);
+  });
 
   $effect(() => {
     const canvas = moodCanvas;
@@ -125,6 +221,7 @@
     void settingsStore.settings.uiStyle;
     void settingsStore.settings.theme;
     void settingsStore.settings.highContrast;
+    void styleRevision;
     if (!canvas || !data || w <= 0 || h <= 0) return;
     drawMoodbar(canvas, data, w, h);
   });
@@ -244,28 +341,40 @@
     <!-- Moodbar (colores de los tokens --mood-*), detrás de las barras -->
     {#if moodbar}
       <canvas bind:this={moodCanvas} class="mood-canvas" aria-hidden="true"></canvas>
-      <!-- Atenúa la parte aún no reproducida para que el progreso se lea sobre la moodbar -->
-      <div class="mood-unplayed" style="left: {progressRatio * 100}%;" aria-hidden="true"></div>
+      <!-- Atenúa la parte aún no reproducida con scaleX (solo compositor, sin reflow) -->
+      <div
+        class="mood-unplayed"
+        style="transform: scaleX({1 - progressRatio});"
+        aria-hidden="true"
+      ></div>
     {/if}
 
-    <!-- Barras del waveform -->
-    <div class="bars-container" style="--bar-count: {bars.length};">
-      {#each bars as peak, idx (idx)}
-        {@const barRatio = (idx + 0.5) / bars.length}
-        {@const isPlayed = barRatio <= progressRatio}
-        {@const heightPct = Math.max(12, Math.min(100, Math.round(peak * 100)))}
-        <div
-          class="waveform-bar"
-          class:is-played={isPlayed}
-          style="height: {heightPct}%;"
-          data-index={idx}
-        ></div>
-      {/each}
-    </div>
+    <!-- Barras del waveform en dos capas canvas recortadas, o barra lineal limpia si no hay waveform -->
+    {#if hasRealWaveform}
+      <div class="bars-container" aria-hidden="true">
+        <div class="bars-clip-layer" style="clip-path: inset(0 0 0 {progressRatio * 100}%);">
+          <canvas bind:this={unplayedCanvas} class="waveform-canvas waveform-bars-unplayed"
+          ></canvas>
+        </div>
+        <div class="bars-clip-layer" style="clip-path: inset(0 {(1 - progressRatio) * 100}% 0 0);">
+          <canvas bind:this={playedCanvas} class="waveform-canvas waveform-bars-played"></canvas>
+        </div>
+      </div>
+    {:else}
+      <div class="flat-progress-rail" aria-hidden="true">
+        <div class="flat-progress-fill" style="transform: scaleX({progressRatio});"></div>
+      </div>
+    {/if}
 
-    <!-- Línea de cabeza de reproducción (playhead) -->
-    <div class="playhead-line" style="left: {progressRatio * 100}%;">
-      <div class="playhead-handle"></div>
+    <!-- Línea de cabeza de reproducción (playhead) movida por transform -->
+    <div
+      class="playhead-track"
+      style="transform: translate3d({progressRatio * 100}%, 0, 0);"
+      aria-hidden="true"
+    >
+      <div class="playhead-line">
+        <div class="playhead-handle"></div>
+      </div>
     </div>
 
     <!-- Marcador bucle A -->
@@ -284,7 +393,13 @@
 
     <!-- Línea guía al hacer hover -->
     {#if hoverPct !== null && !isDragging}
-      <div class="hover-guide-line" style="left: {hoverPct * 100}%;"></div>
+      <div
+        class="hover-track"
+        style="transform: translate3d({hoverPct * 100}%, 0, 0);"
+        aria-hidden="true"
+      >
+        <div class="hover-guide-line"></div>
+      </div>
     {/if}
   </div>
 </div>
@@ -305,6 +420,7 @@
     touch-action: none;
     user-select: none;
     outline: none;
+    contain: layout style;
   }
 
   .waveform-seekbar:focus-visible {
@@ -318,32 +434,61 @@
     height: 100%;
   }
 
-  /* Cada barra ocupa exactamente 1/N del ancho: así coincide con el playhead y los clics */
+  /* Capas de barras del waveform dibujadas en canvas sin nodos DOM por barra */
   .bars-container {
+    position: relative;
     width: 100%;
     height: 100%;
-    display: grid;
-    grid-template-columns: repeat(var(--bar-count), minmax(0, 1fr));
-    align-items: center;
     overflow: hidden;
+    z-index: 1;
+    pointer-events: none;
   }
 
-  .waveform-bar {
-    justify-self: center;
-    width: calc(100% - 2px);
-    max-width: 6px;
-    min-width: 1px;
-    border-radius: 2px;
-    background-color: var(--text-muted);
+  .bars-clip-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    contain: layout style paint;
+  }
+
+  .waveform-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+  }
+
+  .waveform-bars-unplayed {
+    color: var(--text-muted);
     opacity: 0.55;
-    transition:
-      background-color var(--dur-fast) var(--ease-out),
-      opacity var(--dur-fast) var(--ease-out);
   }
 
-  .waveform-bar.is-played {
-    background-color: var(--dyn-accent);
+  .waveform-bars-played {
+    color: var(--dyn-accent);
     opacity: 1;
+  }
+
+  /* Barra lineal limpia cuando una pista aún no tiene waveform precalculada (p. ej. online) */
+  .flat-progress-rail {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 6px;
+    transform: translateY(-50%);
+    border-radius: var(--radius-control);
+    background-color: var(--divider);
+    overflow: hidden;
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .flat-progress-fill {
+    width: 100%;
+    height: 100%;
+    background-color: var(--dyn-accent);
+    transform-origin: left center;
+    will-change: transform;
   }
 
   /* Moodbar: franja de color de los tokens --mood-* detrás de las barras */
@@ -360,29 +505,24 @@
 
   .mood-unplayed {
     position: absolute;
-    top: 0;
-    bottom: 0;
-    right: 0;
+    inset: 0;
     background-color: var(--surface);
     opacity: 0.55;
     border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    transform-origin: right center;
     pointer-events: none;
     z-index: 0;
-  }
-
-  .bars-container {
-    position: relative;
-    z-index: 1;
+    will-change: transform;
   }
 
   /* Con moodbar las barras pasan a siluetas neutras: la parte reproducida destaca más */
-  .waveform-seekbar.has-moodbar .waveform-bar {
-    background-color: var(--text-primary);
+  .waveform-seekbar.has-moodbar .waveform-bars-unplayed {
+    color: var(--text-primary);
     opacity: 0.28;
   }
 
-  .waveform-seekbar.has-moodbar .waveform-bar.is-played {
-    background-color: var(--text-primary);
+  .waveform-seekbar.has-moodbar .waveform-bars-played {
+    color: var(--text-primary);
     opacity: 0.8;
   }
 
@@ -404,16 +544,24 @@
     box-shadow: inset 0 0 8px var(--brand-magenta-glow);
   }
 
-  /* Playhead */
+  /* Playhead (pista de ancho completo movida con translate3d) */
+  .playhead-track {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+    will-change: transform;
+  }
+
   .playhead-line {
     position: absolute;
     top: 4px;
     bottom: 4px;
+    left: 0;
     width: 2px;
     background-color: var(--dyn-accent);
     transform: translateX(-50%);
     pointer-events: none;
-    z-index: 3;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -474,16 +622,23 @@
   }
 
   /* Hover guide */
+  .hover-track {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 2;
+  }
+
   .hover-guide-line {
     position: absolute;
     top: 6px;
     bottom: 6px;
+    left: 0;
     width: 1px;
     background-color: var(--text-secondary);
     opacity: 0.6;
     transform: translateX(-50%);
     pointer-events: none;
-    z-index: 2;
   }
 
   :global([data-contrast='high']) .waveform-seekbar {
@@ -499,9 +654,6 @@
   }
   :global([data-style='retro-jp']) .waveform-seekbar:focus-visible {
     box-shadow: var(--glow-active);
-  }
-  :global([data-style='retro-jp']) .waveform-bar {
-    border-radius: 0;
   }
   :global([data-style='retro-jp']) .ab-loop-range.is-active {
     box-shadow: none;
@@ -524,15 +676,12 @@
   :global([data-style='bw']) .waveform-seekbar:focus-visible {
     box-shadow: var(--glow-active);
   }
-  :global([data-style='bw']) .waveform-bar {
-    border-radius: 0;
-    max-width: 2px;
-    background-color: var(--text-secondary);
+  :global([data-style='bw']) .waveform-bars-unplayed {
+    color: var(--text-secondary);
     opacity: 1;
-    transition: none;
   }
-  :global([data-style='bw']) .waveform-bar.is-played {
-    background-color: var(--brand-magenta);
+  :global([data-style='bw']) .waveform-bars-played {
+    color: var(--brand-magenta);
   }
   :global([data-style='bw']) .ab-loop-range {
     border-radius: 0;

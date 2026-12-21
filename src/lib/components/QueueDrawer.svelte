@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { TrackDetail, TrackRow } from '../ipc/types';
   import { trackGet } from '../ipc';
-  import { playerStore, queueStore } from '../stores';
+  import { exploreStore, playerStore, queueStore } from '../stores';
   import { formatDuration } from '../mock/data';
+  import VirtualList from './VirtualList.svelte';
   import NeuIconButton from './NeuIconButton.svelte';
   import Icon from './Icon.svelte';
   import StarIndicator from './StarIndicator.svelte';
@@ -15,41 +16,94 @@
 
   let { open, tracks = [], onClose }: Props = $props();
 
-  let trackDetailsMap = $state<Map<number, TrackRow | TrackDetail>>(new Map());
+  let fetchedDetailsMap = $state<Map<number, TrackDetail>>(new Map());
+  let visibleRange = $state<{ start: number; end: number }>({ start: 0, end: 40 });
+  const inFlightIds = new Set<number>();
 
-  // Efecto reactivo para indexar pistas conocidas y cargar las faltantes
-  $effect(() => {
-    // 1. Añadir las pistas de la biblioteca recibidas a la caché
+  // Índice rápido de pistas visibles solo mientras el drawer está abierto
+  const libraryTracksMap = $derived.by(() => {
+    const map = new Map<number, TrackRow>();
+    if (!open) return map;
     for (const t of tracks) {
-      if (!trackDetailsMap.has(t.id)) {
-        trackDetailsMap.set(t.id, t);
-      }
+      map.set(t.id, t);
+    }
+    return map;
+  });
+
+  function resolveTrack(trackId: number): TrackRow | TrackDetail | undefined {
+    if (playerStore.currentTrack?.id === trackId) {
+      return playerStore.currentTrack;
+    }
+    return libraryTracksMap.get(trackId) ?? fetchedDetailsMap.get(trackId);
+  }
+
+  // Cargar vía trackGet únicamente las pistas visibles de la cola que falten y solo si está abierto
+  $effect(() => {
+    if (!open) return;
+
+    const slice = queueStore.trackIds.slice(visibleRange.start, visibleRange.end);
+    const missingIds: number[] = [];
+    const seen = new Set<number>();
+
+    for (const id of slice) {
+      if (seen.has(id) || inFlightIds.has(id)) continue;
+      seen.add(id);
+      if (resolveTrack(id)) continue;
+      missingIds.push(id);
+      inFlightIds.add(id);
     }
 
-    // 2. Si la pista activa en playerStore tiene detalle, añadirlo
-    if (playerStore.currentTrack) {
-      trackDetailsMap.set(playerStore.currentTrack.id, playerStore.currentTrack);
-    }
+    if (missingIds.length === 0) return;
 
-    // 3. Consultar vía trackGet las pistas de la cola que aún no estén en caché
-    const pendingIds = queueStore.trackIds.filter((id) => !trackDetailsMap.has(id));
-    if (pendingIds.length > 0) {
-      for (const id of pendingIds) {
-        void trackGet(id)
-          .then((detail) => {
-            const nextMap = new Map(trackDetailsMap);
-            nextMap.set(id, detail);
-            trackDetailsMap = nextMap;
-          })
-          .catch(() => {
-            // Ignorar pistas no encontradas
-          });
+    let cancelled = false;
+    void Promise.allSettled(missingIds.map((id) => trackGet(id))).then((results) => {
+      for (const id of missingIds) {
+        inFlightIds.delete(id);
       }
+      if (cancelled) return;
+      let nextMap: Map<number, TrackDetail> | null = null;
+      results.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          if (!nextMap) nextMap = new Map(fetchedDetailsMap);
+          nextMap.set(missingIds[idx], res.value);
+        }
+      });
+      if (nextMap) {
+        fetchedDetailsMap = nextMap;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  const isOnlineActive = $derived(
+    playerStore.currentTrack?.id === -1 && exploreStore.onlineQueue.length > 0,
+  );
+  let forcedQueueTab = $state<'auto' | 'online' | 'local'>('auto');
+  const activeQueueTab = $derived<'online' | 'local'>(
+    forcedQueueTab === 'online' && exploreStore.onlineQueue.length > 0
+      ? 'online'
+      : forcedQueueTab === 'local'
+        ? 'local'
+        : isOnlineActive
+          ? 'online'
+          : 'local',
+  );
+
+  $effect(() => {
+    if (!open) {
+      forcedQueueTab = 'auto';
     }
   });
 
   function handlePlayIndex(index: number) {
     void playerStore.playTracks(queueStore.trackIds, index);
+  }
+
+  function handlePlayOnlineIndex(index: number) {
+    void playerStore.playOnlineAtIndex(index);
   }
 
   function handleMoveUp(e: MouseEvent, index: number) {
@@ -130,103 +184,111 @@
       <!-- Cabecera del drawer -->
       <header class="queue-drawer-header">
         <div class="header-title-slot">
-          <Icon name="queue" size={18} />
-          <h2 class="drawer-title">Cola de reproducción</h2>
-          <span class="queue-count mono-tabular">({queueStore.totalTracks})</span>
+          <Icon name={activeQueueTab === 'online' ? 'cloud' : 'queue'} size={18} />
+          <h2 class="drawer-title">
+            {activeQueueTab === 'online' ? 'Cola online' : 'Cola de reproducción'}
+          </h2>
+          <span class="queue-count mono-tabular">
+            ({activeQueueTab === 'online'
+              ? exploreStore.onlineQueue.length
+              : queueStore.totalTracks})
+          </span>
         </div>
 
         <div class="header-actions">
-          <!-- Toggle Repeat -->
-          <NeuIconButton
-            size="sm"
-            ariaLabel="Modo de repetición: {queueStore.repeat}"
-            active={queueStore.repeat !== 'off'}
-            onclick={() => queueStore.toggleRepeat()}
-          >
-            {#if queueStore.repeat === 'one'}
-              <Icon name="repeat-one" size={15} />
-            {:else}
-              <Icon name="repeat" size={15} />
-            {/if}
-          </NeuIconButton>
-
-          <!-- Repetir la pista actual N veces (WP50) -->
-          <div class="repeat-n-wrap">
-            <button
-              type="button"
-              class="repeat-n-btn"
-              class:is-active={queueStore.repeatN !== null}
-              disabled={!canRepeatN}
-              aria-expanded={repeatNOpen}
-              aria-label={queueStore.repeatN !== null
-                ? `Repitiendo la pista ${queueStore.repeatN} veces más`
-                : 'Repetir la pista actual varias veces'}
-              title="Repetir la pista actual N veces"
-              onclick={() => {
-                repeatNOpen = !repeatNOpen;
-                repeatNError = null;
-              }}
+          {#if activeQueueTab === 'local'}
+            <!-- Toggle Repeat -->
+            <NeuIconButton
+              size="sm"
+              ariaLabel="Modo de repetición: {queueStore.repeat}"
+              active={queueStore.repeat !== 'off'}
+              onclick={() => queueStore.toggleRepeat()}
             >
-              <Icon name="repeat-one" size={14} />
-              <span class="repeat-n-label mono-tabular">
-                {queueStore.repeatN !== null ? `${queueStore.repeatN}×` : 'N×'}
-              </span>
-            </button>
+              {#if queueStore.repeat === 'one'}
+                <Icon name="repeat-one" size={15} />
+              {:else}
+                <Icon name="repeat" size={15} />
+              {/if}
+            </NeuIconButton>
 
-            {#if repeatNOpen && canRepeatN}
-              <div class="repeat-n-popover" role="dialog" aria-label="Repetir la pista actual">
-                <span class="repeat-n-title">Repetir esta pista N veces más</span>
-                <div class="repeat-n-chips">
-                  {#each REPEAT_N_PRESETS as n (n)}
+            <!-- Repetir la pista actual N veces (WP50) -->
+            <div class="repeat-n-wrap">
+              <button
+                type="button"
+                class="repeat-n-btn"
+                class:is-active={queueStore.repeatN !== null}
+                disabled={!canRepeatN}
+                aria-expanded={repeatNOpen}
+                aria-label={queueStore.repeatN !== null
+                  ? `Repitiendo la pista ${queueStore.repeatN} veces más`
+                  : 'Repetir la pista actual varias veces'}
+                title="Repetir la pista actual N veces"
+                onclick={() => {
+                  repeatNOpen = !repeatNOpen;
+                  repeatNError = null;
+                }}
+              >
+                <Icon name="repeat-one" size={14} />
+                <span class="repeat-n-label mono-tabular">
+                  {queueStore.repeatN !== null ? `${queueStore.repeatN}×` : 'N×'}
+                </span>
+              </button>
+
+              {#if repeatNOpen && canRepeatN}
+                <div class="repeat-n-popover" role="dialog" aria-label="Repetir la pista actual">
+                  <span class="repeat-n-title">Repetir esta pista N veces más</span>
+                  <div class="repeat-n-chips">
+                    {#each REPEAT_N_PRESETS as n (n)}
+                      <button
+                        type="button"
+                        class="repeat-n-chip mono-tabular"
+                        class:is-active={queueStore.repeatN === n}
+                        onclick={() => applyRepeatN(n)}
+                      >
+                        {n}×
+                      </button>
+                    {/each}
+                  </div>
+                  <form class="repeat-n-custom" onsubmit={handleCustomRepeatN}>
+                    <input
+                      class="repeat-n-input mono-tabular"
+                      type="number"
+                      min="1"
+                      max="99"
+                      step="1"
+                      inputmode="numeric"
+                      placeholder="Otro (1–99)"
+                      aria-label="Número de repeticiones personalizado"
+                      bind:value={repeatNCustom}
+                    />
+                    <button type="submit" class="repeat-n-chip">Aplicar</button>
+                  </form>
+                  {#if repeatNError}
+                    <p class="repeat-n-error" role="alert">{repeatNError}</p>
+                  {/if}
+                  {#if queueStore.repeatN !== null}
                     <button
                       type="button"
-                      class="repeat-n-chip mono-tabular"
-                      class:is-active={queueStore.repeatN === n}
-                      onclick={() => applyRepeatN(n)}
+                      class="repeat-n-chip clear"
+                      onclick={() => applyRepeatN(null)}
                     >
-                      {n}×
+                      Quitar repetición ({queueStore.repeatN}× restantes)
                     </button>
-                  {/each}
+                  {/if}
                 </div>
-                <form class="repeat-n-custom" onsubmit={handleCustomRepeatN}>
-                  <input
-                    class="repeat-n-input mono-tabular"
-                    type="number"
-                    min="1"
-                    max="99"
-                    step="1"
-                    inputmode="numeric"
-                    placeholder="Otro (1–99)"
-                    aria-label="Número de repeticiones personalizado"
-                    bind:value={repeatNCustom}
-                  />
-                  <button type="submit" class="repeat-n-chip">Aplicar</button>
-                </form>
-                {#if repeatNError}
-                  <p class="repeat-n-error" role="alert">{repeatNError}</p>
-                {/if}
-                {#if queueStore.repeatN !== null}
-                  <button
-                    type="button"
-                    class="repeat-n-chip clear"
-                    onclick={() => applyRepeatN(null)}
-                  >
-                    Quitar repetición ({queueStore.repeatN}× restantes)
-                  </button>
-                {/if}
-              </div>
-            {/if}
-          </div>
+              {/if}
+            </div>
 
-          <!-- Toggle Shuffle -->
-          <NeuIconButton
-            size="sm"
-            ariaLabel="Reproducción aleatoria"
-            active={queueStore.shuffle}
-            onclick={() => queueStore.toggleShuffle()}
-          >
-            <Icon name="shuffle" size={15} />
-          </NeuIconButton>
+            <!-- Toggle Shuffle -->
+            <NeuIconButton
+              size="sm"
+              ariaLabel="Reproducción aleatoria"
+              active={queueStore.shuffle}
+              onclick={() => queueStore.toggleShuffle()}
+            >
+              <Icon name="shuffle" size={15} />
+            </NeuIconButton>
+          {/if}
 
           <!-- Botón Cerrar -->
           <NeuIconButton size="sm" ariaLabel="Cerrar cola" onclick={onClose}>
@@ -235,9 +297,123 @@
         </div>
       </header>
 
-      <!-- Lista de pistas de la cola -->
+      {#if exploreStore.onlineQueue.length > 0 && queueStore.totalTracks > 0}
+        <div class="queue-source-tabs" role="tablist" aria-label="Origen de la cola">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeQueueTab === 'online'}
+            class="queue-source-tab"
+            class:is-active={activeQueueTab === 'online'}
+            onclick={() => (forcedQueueTab = 'online')}
+          >
+            Online ({exploreStore.onlineQueue.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeQueueTab === 'local'}
+            class="queue-source-tab"
+            class:is-active={activeQueueTab === 'local'}
+            onclick={() => (forcedQueueTab = 'local')}
+          >
+            Local ({queueStore.totalTracks})
+          </button>
+        </div>
+      {/if}
+
+      <!-- Lista virtualizada de pistas de la cola (Online o Local) -->
       <div class="queue-tracks-list" role="list">
-        {#if queueStore.isEmpty}
+        {#if activeQueueTab === 'online'}
+          {#if exploreStore.onlineQueue.length === 0}
+            <div class="queue-empty-state">
+              <div class="empty-icon-wrap">
+                <Icon name="cloud" size={32} />
+              </div>
+              <p class="empty-title">Sin cola online</p>
+              <p class="empty-subtitle">Reproduce una canción en Explorar Online para crearla.</p>
+            </div>
+          {:else}
+            <div class="online-queue-scroll">
+              {#each exploreStore.onlineQueue as oTrack, index (oTrack.videoId + ':' + index)}
+                {@const isCurrent =
+                  playerStore.currentTrack?.id === -1 && index === exploreStore.onlineQueueIndex}
+                <div class="queue-row" class:is-active={isCurrent}>
+                  <button
+                    type="button"
+                    class="queue-row-main"
+                    onclick={() => handlePlayOnlineIndex(index)}
+                    aria-label="Reproducir {oTrack.title}"
+                  >
+                    <div class="queue-row-index">
+                      {#if isCurrent}
+                        {#if playerStore.isPlaying}
+                          <span class="active-pulse">
+                            <Icon name="volume" size={14} />
+                          </span>
+                        {:else}
+                          <Icon name="play" size={12} />
+                        {/if}
+                      {:else}
+                        <span class="index-num mono-tabular">{index + 1}</span>
+                      {/if}
+                    </div>
+
+                    <div class="queue-row-meta">
+                      <span class="row-title" title={oTrack.title}>{oTrack.title}</span>
+                      <span class="row-artist" title={oTrack.artist}>{oTrack.artist}</span>
+                    </div>
+
+                    <span class="queue-row-duration mono-tabular">
+                      {oTrack.durationMs ? formatDuration(oTrack.durationMs) : '—'}
+                    </span>
+                  </button>
+
+                  <div class="queue-row-actions">
+                    <button
+                      type="button"
+                      class="action-btn"
+                      disabled={index === 0}
+                      title="Mover arriba"
+                      aria-label="Mover arriba"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        exploreStore.moveOnlineQueueItem(index, index - 1);
+                      }}
+                    >
+                      <Icon name="arrow-up" size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      class="action-btn"
+                      disabled={index === exploreStore.onlineQueue.length - 1}
+                      title="Mover abajo"
+                      aria-label="Mover abajo"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        exploreStore.moveOnlineQueueItem(index, index + 1);
+                      }}
+                    >
+                      <Icon name="arrow-down" size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      class="action-btn remove-btn"
+                      title="Quitar de la cola"
+                      aria-label="Quitar de la cola"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        exploreStore.removeFromOnlineQueue(index);
+                      }}
+                    >
+                      <Icon name="close" size={13} />
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {:else if queueStore.isEmpty}
           <div class="queue-empty-state">
             <div class="empty-icon-wrap">
               <Icon name="queue" size={32} />
@@ -246,86 +422,98 @@
             <p class="empty-subtitle">Reproduce una canción o álbum para comenzar.</p>
           </div>
         {:else}
-          {#each queueStore.trackIds as trackId, index (trackId + '-' + index)}
-            {@const isCurrent = index === queueStore.currentIndex}
-            {@const track = trackDetailsMap.get(trackId)}
-            <div class="queue-row" class:is-active={isCurrent}>
-              <!-- Botón principal para saltar a esta pista -->
-              <button
-                type="button"
-                class="queue-row-main"
-                onclick={() => handlePlayIndex(index)}
-                aria-label="Reproducir {track?.title ?? `pista ${index + 1}`}"
-              >
-                <!-- Indicador de pista actual / índice -->
-                <div class="queue-row-index">
-                  {#if isCurrent}
-                    {#if track?.artist === 'MauCX'}
-                      <StarIndicator active={playerStore.isPlaying} size={16} />
-                    {:else if playerStore.isPlaying}
-                      <span class="active-pulse">
-                        <Icon name="volume" size={14} />
-                      </span>
+          <VirtualList
+            items={queueStore.trackIds}
+            itemHeight={52}
+            overscan={8}
+            ariaLabel="Lista de pistas en cola"
+            onrangechange={(start, end) => {
+              if (visibleRange.start !== start || visibleRange.end !== end) {
+                visibleRange = { start, end };
+              }
+            }}
+          >
+            {#snippet children({ item: trackId, index })}
+              {@const isCurrent = index === queueStore.currentIndex}
+              {@const track = resolveTrack(trackId)}
+              <div class="queue-row" class:is-active={isCurrent}>
+                <!-- Botón principal para saltar a esta pista -->
+                <button
+                  type="button"
+                  class="queue-row-main"
+                  onclick={() => handlePlayIndex(index)}
+                  aria-label="Reproducir {track?.title ?? `pista ${index + 1}`}"
+                >
+                  <!-- Indicador de pista actual / índice -->
+                  <div class="queue-row-index">
+                    {#if isCurrent}
+                      {#if track?.artist === 'MauCX'}
+                        <StarIndicator active={playerStore.isPlaying} size={16} />
+                      {:else if playerStore.isPlaying}
+                        <span class="active-pulse">
+                          <Icon name="volume" size={14} />
+                        </span>
+                      {:else}
+                        <Icon name="play" size={12} />
+                      {/if}
                     {:else}
-                      <Icon name="play" size={12} />
+                      <span class="index-num mono-tabular">{index + 1}</span>
                     {/if}
-                  {:else}
-                    <span class="index-num mono-tabular">{index + 1}</span>
-                  {/if}
-                </div>
+                  </div>
 
-                <!-- Metadatos de la pista -->
-                <div class="queue-row-meta">
-                  <span class="row-title" title={track?.title ?? `Pista #${trackId}`}>
-                    {track?.title ?? `Pista #${trackId}`}
+                  <!-- Metadatos de la pista -->
+                  <div class="queue-row-meta">
+                    <span class="row-title" title={track?.title ?? `Pista #${trackId}`}>
+                      {track?.title ?? `Pista #${trackId}`}
+                    </span>
+                    <span class="row-artist" title={track?.artist ?? 'Artista desconocido'}>
+                      {track?.artist ?? 'Artista desconocido'}
+                    </span>
+                  </div>
+
+                  <!-- Duración -->
+                  <span class="queue-row-duration mono-tabular">
+                    {formatDuration(track?.durationMs ?? 0)}
                   </span>
-                  <span class="row-artist" title={track?.artist ?? 'Artista desconocido'}>
-                    {track?.artist ?? 'Artista desconocido'}
-                  </span>
+                </button>
+
+                <!-- Acciones de fila: mover arriba, mover abajo, quitar -->
+                <div class="queue-row-actions">
+                  <button
+                    type="button"
+                    class="action-btn"
+                    disabled={index === 0}
+                    title="Mover arriba"
+                    aria-label="Mover arriba"
+                    onclick={(e) => handleMoveUp(e, index)}
+                  >
+                    <Icon name="arrow-up" size={13} />
+                  </button>
+
+                  <button
+                    type="button"
+                    class="action-btn"
+                    disabled={index === queueStore.trackIds.length - 1}
+                    title="Mover abajo"
+                    aria-label="Mover abajo"
+                    onclick={(e) => handleMoveDown(e, index)}
+                  >
+                    <Icon name="arrow-down" size={13} />
+                  </button>
+
+                  <button
+                    type="button"
+                    class="action-btn remove-btn"
+                    title="Quitar de la cola"
+                    aria-label="Quitar de la cola"
+                    onclick={(e) => handleRemove(e, index)}
+                  >
+                    <Icon name="close" size={13} />
+                  </button>
                 </div>
-
-                <!-- Duración -->
-                <span class="queue-row-duration mono-tabular">
-                  {formatDuration(track?.durationMs ?? 0)}
-                </span>
-              </button>
-
-              <!-- Acciones de fila: mover arriba, mover abajo, quitar -->
-              <div class="queue-row-actions">
-                <button
-                  type="button"
-                  class="action-btn"
-                  disabled={index === 0}
-                  title="Mover arriba"
-                  aria-label="Mover arriba"
-                  onclick={(e) => handleMoveUp(e, index)}
-                >
-                  <Icon name="arrow-up" size={13} />
-                </button>
-
-                <button
-                  type="button"
-                  class="action-btn"
-                  disabled={index === queueStore.trackIds.length - 1}
-                  title="Mover abajo"
-                  aria-label="Mover abajo"
-                  onclick={(e) => handleMoveDown(e, index)}
-                >
-                  <Icon name="arrow-down" size={13} />
-                </button>
-
-                <button
-                  type="button"
-                  class="action-btn remove-btn"
-                  title="Quitar de la cola"
-                  aria-label="Quitar de la cola"
-                  onclick={(e) => handleRemove(e, index)}
-                >
-                  <Icon name="close" size={13} />
-                </button>
               </div>
-            </div>
-          {/each}
+            {/snippet}
+          </VirtualList>
         {/if}
       </div>
     </div>
@@ -405,6 +593,42 @@
   .queue-count {
     font-size: var(--fs-xs);
     color: var(--text-muted);
+  }
+
+  .queue-source-tabs {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-4);
+    border-bottom: 1px solid var(--divider);
+    flex-shrink: 0;
+  }
+
+  .queue-source-tab {
+    flex: 1;
+    padding: 5px var(--space-2);
+    border: var(--control-border);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .queue-source-tab.is-active {
+    background-color: var(--surface-row-active);
+    color: var(--brand-magenta-soft);
+    font-weight: var(--fw-bold);
+  }
+
+  .online-queue-scroll {
+    height: 100%;
+    overflow-y: auto;
   }
 
   .header-actions {
@@ -579,7 +803,10 @@
   /* Tracks list */
   .queue-tracks-list {
     flex: 1;
-    overflow-y: auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     padding: var(--space-2) 0;
   }
 
@@ -626,13 +853,16 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
+    height: 52px;
     padding: var(--space-1) var(--space-4);
+    box-sizing: border-box;
     background: transparent;
     border: none;
     box-shadow: var(--neu-flat);
     user-select: none;
     transition: background-color var(--dur-fast) var(--ease-out);
     position: relative;
+    contain: layout style paint;
   }
 
   .queue-row:hover {

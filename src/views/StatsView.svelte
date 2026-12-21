@@ -57,6 +57,14 @@
   import { trackGet } from '../lib/ipc';
   import { libraryStore } from '../lib/stores';
   import Icon from '../lib/components/Icon.svelte';
+  import NeuButton from '../lib/components/NeuButton.svelte';
+
+  interface Props {
+    onOpenWrapped?: () => void;
+    onOpenDiscover?: () => void;
+  }
+
+  let { onOpenWrapped, onOpenDiscover }: Props = $props();
 
   let period = $state<StatsPeriod>('all');
   let summary = $state<StatsSummary | null>(null);
@@ -138,6 +146,27 @@
   <header class="stats-header">
     <div class="title-block">
       <h1 class="view-title">Estadísticas</h1>
+      {#if onOpenWrapped || onOpenDiscover}
+        <div class="stats-quick-links">
+          {#if onOpenWrapped}
+            <NeuButton variant="default" size="sm" onclick={onOpenWrapped} ariaLabel="Ver Recap">
+              <Icon name="star" size={14} />
+              <span>Recap</span>
+            </NeuButton>
+          {/if}
+          {#if onOpenDiscover}
+            <NeuButton
+              variant="default"
+              size="sm"
+              onclick={onOpenDiscover}
+              ariaLabel="Abrir Descubrir"
+            >
+              <Icon name="sparkle" size={14} />
+              <span>Descubrir</span>
+            </NeuButton>
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <div
@@ -326,6 +355,19 @@
     gap: var(--space-4);
     flex-wrap: wrap;
     margin-bottom: var(--space-5);
+  }
+
+  .title-block {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  .stats-quick-links {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
   }
 
   .view-title {

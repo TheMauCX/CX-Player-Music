@@ -3,6 +3,7 @@
   import { formatDuration } from '../lib/mock/data';
   import { coverSrc } from '../lib/ipc';
   import Icon from '../lib/components/Icon.svelte';
+  import VirtualGrid from '../lib/components/VirtualGrid.svelte';
 
   interface Props {
     artists: ArtistSummary[];
@@ -70,9 +71,15 @@
       </p>
     </div>
   {:else}
-    <!-- Cuadrícula neumórfica de tarjetas de artistas -->
-    <div class="artists-grid" aria-label="Lista de artistas">
-      {#each filteredArtists as artist (artist.artist)}
+    <!-- Cuadrícula neumórfica virtualizada de tarjetas de artistas -->
+    <VirtualGrid
+      items={filteredArtists}
+      minColWidth={180}
+      gap={24}
+      rowHeight={254}
+      ariaLabel="Lista de artistas"
+    >
+      {#snippet children({ item: artist })}
         {@const artworkSrc = resolveArtworkSrc(artist.artworkPath)}
         <div
           class="artist-card"
@@ -90,7 +97,13 @@
           <!-- Avatar circular neumórfico (--neu-inset) -->
           <div class="artist-avatar-frame">
             {#if artworkSrc}
-              <img src={artworkSrc} alt={artist.artist} class="artist-avatar-img" loading="lazy" />
+              <img
+                src={artworkSrc}
+                alt={artist.artist}
+                class="artist-avatar-img"
+                loading="lazy"
+                decoding="async"
+              />
             {:else}
               <div class="artist-avatar-placeholder">
                 <Icon name="user" size={44} />
@@ -149,8 +162,8 @@
             {/if}
           </div>
         </div>
-      {/each}
-    </div>
+      {/snippet}
+    </VirtualGrid>
   {/if}
 </div>
 
@@ -160,9 +173,9 @@
     flex-direction: column;
     height: 100%;
     width: 100%;
-    padding: var(--space-5) var(--space-6);
+    padding: var(--space-5) var(--space-6) 0;
     box-sizing: border-box;
-    overflow-y: auto;
+    overflow: hidden;
     user-select: none;
     background-color: var(--surface);
   }
@@ -248,14 +261,6 @@
     color: var(--text-primary);
   }
 
-  /* Grid neumórfica de artistas */
-  .artists-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: var(--space-5);
-    padding-bottom: var(--space-6);
-  }
-
   .artist-card {
     display: flex;
     flex-direction: column;
@@ -269,6 +274,7 @@
     box-sizing: border-box;
     transition: transform var(--dur-fast) var(--ease-out);
     position: relative;
+    contain: layout style;
   }
 
   .artist-card:hover {

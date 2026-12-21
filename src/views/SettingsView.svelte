@@ -13,8 +13,15 @@
   import { libraryStore, playerStore, settingsStore } from '../lib/stores';
   import NeuPanel from '../lib/components/NeuPanel.svelte';
   import NeuButton from '../lib/components/NeuButton.svelte';
+  import NeuInput from '../lib/components/NeuInput.svelte';
   import NeuToggle from '../lib/components/NeuToggle.svelte';
   import NeuSlider from '../lib/components/NeuSlider.svelte';
+  import {
+    getPreferredLyricsProvider,
+    LYRICS_PROVIDERS,
+    setPreferredLyricsProvider,
+    type LyricsProviderId,
+  } from '../lib/lyrics-provider';
   import ThemeSwitch from '../lib/components/ThemeSwitch.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import StarIndicator from '../lib/components/StarIndicator.svelte';
@@ -64,6 +71,74 @@
   }: Props = $props();
 
   let isAdding = $state(false);
+  let settingsSearch = $state('');
+  let settingsContentEl = $state<HTMLElement | null>(null);
+  let settingsMatchCount = $state<number | null>(null);
+  let preferredLyricsProvider = $state<LyricsProviderId>(getPreferredLyricsProvider());
+
+  function selectPreferredLyricsProvider(provider: LyricsProviderId) {
+    preferredLyricsProvider = provider;
+    setPreferredLyricsProvider(provider);
+  }
+
+  function normalizeSearchText(raw: string): string {
+    return raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  // Filtra secciones y filas de ajustes en vivo al escribir en el buscador de Ajustes.
+  $effect(() => {
+    const root = settingsContentEl;
+    const term = normalizeSearchText(settingsSearch);
+    if (!root) return;
+
+    const sections = Array.from(root.querySelectorAll<HTMLElement>(':scope > .settings-section'));
+    if (!term) {
+      for (const sec of sections) {
+        sec.hidden = false;
+        for (const row of sec.querySelectorAll<HTMLElement>('.setting-row')) {
+          row.hidden = false;
+        }
+      }
+      settingsMatchCount = null;
+      return;
+    }
+
+    let visibleSections = 0;
+    for (const sec of sections) {
+      const titleText = normalizeSearchText(sec.querySelector('.section-title')?.textContent ?? '');
+      const sectionMatchesTitle = titleText.includes(term);
+      const rows = Array.from(sec.querySelectorAll<HTMLElement>('.setting-row'));
+
+      if (sectionMatchesTitle) {
+        sec.hidden = false;
+        for (const row of rows) row.hidden = false;
+        visibleSections += 1;
+        continue;
+      }
+
+      if (rows.length === 0) {
+        const wholeText = normalizeSearchText(sec.textContent ?? '');
+        const match = wholeText.includes(term);
+        sec.hidden = !match;
+        if (match) visibleSections += 1;
+        continue;
+      }
+
+      let anyRowVisible = false;
+      for (const row of rows) {
+        const match = normalizeSearchText(row.textContent ?? '').includes(term);
+        row.hidden = !match;
+        if (match) anyRowVisible = true;
+      }
+      sec.hidden = !anyRowVisible;
+      if (anyRowVisible) visibleSections += 1;
+    }
+    settingsMatchCount = visibleSections;
+  });
 
   // Estado de exportación/importación de paquetes de biblioteca
   const pack = $derived(libraryStore.pack);
@@ -152,6 +227,16 @@
   function toggleAlwaysOnTop(checked: boolean) {
     void settingsStore.setMiniPlayerAlwaysOnTop(checked);
     onUpdateSettings?.({ miniPlayerAlwaysOnTop: checked });
+  }
+
+  function toggleMinimizeToMiniPlayer(checked: boolean) {
+    void settingsStore.setMinimizeToMiniPlayer(checked);
+    onUpdateSettings?.({ minimizeToMiniPlayer: checked });
+  }
+
+  function toggleOpenFileFocusNowPlaying(checked: boolean) {
+    void settingsStore.setOpenFileFocusNowPlaying(checked);
+    onUpdateSettings?.({ openFileFocusNowPlaying: checked });
   }
 
   // Backup y sincronización (v1.0)
@@ -415,7 +500,7 @@
 </script>
 
 <div class="settings-shell">
-  <!-- Cabecera de Ajustes con botón volver -->
+  <!-- Cabecera de Ajustes con botón volver y buscador en vivo -->
   <header class="settings-header">
     <div class="header-left">
       <NeuButton variant="default" size="sm" onclick={onClose} ariaLabel="Volver a la biblioteca">
@@ -424,10 +509,27 @@
       </NeuButton>
       <h1 class="settings-main-title">Ajustes</h1>
     </div>
+    <div class="settings-search-wrap">
+      <NeuInput
+        value={settingsSearch}
+        placeholder="Buscar ajuste (ej. letras, audio, online, tema, mini…)"
+        clearable
+        ariaLabel="Buscar ajustes"
+        oninput={(v) => (settingsSearch = v)}
+      >
+        <Icon name="search" size={15} />
+      </NeuInput>
+    </div>
   </header>
 
   <!-- Contenido de Ajustes en secciones neumórficas -->
-  <main class="settings-content">
+  <main class="settings-content" bind:this={settingsContentEl}>
+    {#if settingsMatchCount === 0}
+      <div class="settings-empty-search" role="status">
+        <Icon name="search" size={20} />
+        <span>No se encontraron ajustes para «{settingsSearch.trim()}».</span>
+      </div>
+    {/if}
     <!-- 1. Raíces de Biblioteca y Fuentes en la Nube -->
     <section class="settings-section">
       <NeuPanel variant="raised" padding="md">
@@ -920,6 +1022,21 @@
             </div>
           </div>
 
+          <!-- Minimizar al Mini-Player -->
+          <div class="setting-row">
+            <div class="setting-text">
+              <span class="setting-name">Minimizar abre el Mini-Player</span>
+              <span class="setting-hint">
+                Si está desactivado, el botón de minimizar envía la ventana a la barra de tareas
+              </span>
+            </div>
+            <NeuToggle
+              checked={settings.minimizeToMiniPlayer ?? true}
+              ariaLabel="Minimizar abre el Mini-Player"
+              onchange={toggleMinimizeToMiniPlayer}
+            />
+          </div>
+
           <!-- Mini-Player Always-on-top -->
           <div class="setting-row">
             <div class="setting-text">
@@ -1171,6 +1288,124 @@
             onchange={toggleCloseToTray}
           />
         </div>
+
+        <div class="setting-row">
+          <div class="setting-text">
+            <span class="setting-name">Enfocar Ahora suena al abrir un archivo</span>
+            <span class="setting-hint">
+              Al abrir un audio desde Windows, muestra la vista Ahora suena (si se desactiva,
+              muestra la carpeta del archivo)
+            </span>
+          </div>
+          <NeuToggle
+            checked={settings.openFileFocusNowPlaying ?? true}
+            ariaLabel="Enfocar Ahora suena al abrir un archivo"
+            onchange={toggleOpenFileFocusNowPlaying}
+          />
+        </div>
+      </NeuPanel>
+    </section>
+
+    <!-- 5b. Híbrido Online y Portadas Animadas (v6) -->
+    <section class="settings-section">
+      <NeuPanel variant="raised" padding="md">
+        <div class="section-title-wrap">
+          <Icon name="cloud" size={20} />
+          <h2 class="section-title">Explorar Online y Portadas Animadas</h2>
+        </div>
+
+        <div class="settings-rows-group">
+          <div class="setting-row">
+            <div class="setting-text">
+              <span class="setting-name">Portadas animadas (modo inmersivo)</span>
+              <span class="setting-hint">
+                Reproduce clips locales (cover.mp4 / cover.webm) o en caché LRU online con
+                aceleración por GPU y pausa automática en bandeja
+              </span>
+            </div>
+            <NeuToggle
+              checked={settings.animatedCovers ?? true}
+              ariaLabel="Portadas animadas"
+              onchange={(checked) => {
+                void settingsStore.update({ animatedCovers: checked });
+                onUpdateSettings?.({ animatedCovers: checked });
+              }}
+            />
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-text">
+              <span class="setting-name">Activar Explorar Online (InnerTube)</span>
+              <span class="setting-hint">
+                Si se desactiva, CX Player opera en modo 100 % solo local (cero peticiones online)
+              </span>
+            </div>
+            <NeuToggle
+              checked={settings.onlineEnabled ?? true}
+              ariaLabel="Activar Explorar Online"
+              onchange={(checked) => {
+                void settingsStore.update({ onlineEnabled: checked });
+                onUpdateSettings?.({ onlineEnabled: checked });
+              }}
+            />
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-text">
+              <span class="setting-name">Proveedor de letras por defecto</span>
+              <span class="setting-hint">
+                Elige el proveedor automático para letras sincronizadas (LRCLIB suele devolver
+                letras completas; Better Lyrics / LyricsPlus priorizan palabra por palabra)
+              </span>
+            </div>
+            <div
+              class="pills-selector"
+              role="radiogroup"
+              aria-label="Proveedor de letras por defecto"
+            >
+              {#each LYRICS_PROVIDERS as p (p.id)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={preferredLyricsProvider === p.id}
+                  class="pill-choice"
+                  class:is-active={preferredLyricsProvider === p.id}
+                  onclick={() => selectPreferredLyricsProvider(p.id)}
+                >
+                  {p.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-text">
+              <span class="setting-name">Motor de streaming online</span>
+              <span class="setting-hint">
+                InnerTube directo (rápido, recomendado) o yt-dlp (respaldo si YouTube cambia)
+              </span>
+            </div>
+            <NeuButton
+              variant="default"
+              size="sm"
+              onclick={() => {
+                const next =
+                  (settings.onlineStreamEngine ?? 'innertube') === 'innertube'
+                    ? 'ytdlp'
+                    : 'innertube';
+                void settingsStore.update({ onlineStreamEngine: next });
+                onUpdateSettings?.({ onlineStreamEngine: next });
+              }}
+              ariaLabel="Cambiar motor de streaming online"
+            >
+              <span
+                >{(settings.onlineStreamEngine ?? 'innertube') === 'innertube'
+                  ? 'InnerTube (rápido)'
+                  : 'yt-dlp (respaldo)'}</span
+              >
+            </NeuButton>
+          </div>
+        </div>
       </NeuPanel>
     </section>
 
@@ -1376,8 +1611,28 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--space-4);
+    flex-wrap: wrap;
     padding: var(--space-4) var(--space-6);
     border-bottom: 1px solid var(--divider);
+  }
+
+  .settings-search-wrap {
+    width: min(340px, 100%);
+    flex: 0 1 340px;
+  }
+
+  .settings-empty-search {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: var(--space-6);
+    border-radius: var(--radius-panel);
+    background-color: var(--surface);
+    box-shadow: var(--neu-inset);
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
   }
 
   .header-left {

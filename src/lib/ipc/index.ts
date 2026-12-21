@@ -9,3 +9,4 @@ export * from './subsonic';
 export * from './downloads';
 export * from './window';
 export * from './metadata';
+export * from './mochy-v6';

@@ -8,6 +8,7 @@ pub mod headless;
 pub mod opus_decoder;
 pub mod rodio_backend;
 pub mod source;
+pub mod stream_buffer;
 pub mod symphonia_source;
 
 pub use analyzer::{
@@ -29,9 +30,10 @@ pub use engine::{
 pub use headless::HeadlessBackend;
 pub use rodio_backend::{list_audio_devices, RodioBackend};
 pub use source::{
-    build_track_source, decode_file, ControlledSource, DecodedSource, SampleTap, TapSink,
-    TrackSource,
+    build_stream_source, build_track_source, decode_file, ControlledSource, DecodedSource,
+    SampleTap, TapSink, TrackSource,
 };
+pub use stream_buffer::{open_stream_source, StreamBuffer, StreamPcmSource};
 
 #[cfg(test)]
 mod tests {
@@ -658,6 +660,69 @@ mod tests {
         let (engine, _channels) = AudioEngine::spawn(|| Ok(HeadlessBackend::new(1.0)))?;
         engine.send(AudioCommand::SetDevice(Some("Mock Output".to_string())))?;
         engine.send(AudioCommand::SetDevice(None))?;
+        engine.shutdown()?;
+        Ok(())
+    }
+
+    #[test]
+    fn engine_play_at_seeks_before_emitting_playing_and_reports_real_duration() -> TestResult {
+        let dir = TempDirGuard::new("play_at")?;
+        let wav_path = dir.path().join("long.wav");
+        write_test_wav(&wav_path, 44_100, 2, 1_500)?;
+
+        let (engine, channels) = AudioEngine::spawn(|| Ok(HeadlessBackend::new(1.0)))?;
+        engine.send(AudioCommand::SetVolume(0.0))?;
+        engine.send(AudioCommand::PlayAt(wav_path, Duration::from_millis(700)))?;
+
+        let playing_evt = recv_until(&channels.events, Duration::from_secs(2), |evt| {
+            matches!(
+                evt,
+                EngineEvent::StateChanged {
+                    status: PlayerStatus::Playing,
+                    ..
+                }
+            )
+        })?;
+        match playing_evt {
+            EngineEvent::StateChanged { duration_ms, .. } => {
+                let dur = duration_ms.ok_or("Expected real duration_ms from PlayAt")?;
+                assert!(
+                    (1_450..=1_550).contains(&dur),
+                    "Expected ~1500 ms duration, got {dur}"
+                );
+            }
+            _ => unreachable!(),
+        }
+
+        // El primer Position tras PlayAt debe llegar ya en ~700 ms (nunca un parpadeo a 0 ms).
+        let first_pos = recv_until(&channels.events, Duration::from_secs(2), |evt| {
+            matches!(evt, EngineEvent::Position(_))
+        })?;
+        match first_pos {
+            EngineEvent::Position(p) => {
+                assert!(
+                    p.position_ms >= 650,
+                    "PlayAt should emit seeked position (~700ms), got {}ms",
+                    p.position_ms
+                );
+            }
+            _ => unreachable!(),
+        }
+
+        // Seek posterior hacia atrás mientras suena funciona sin error.
+        engine.send(AudioCommand::Seek(Duration::from_millis(200)))?;
+        let sought_pos = recv_until(
+            &channels.events,
+            Duration::from_secs(2),
+            |evt| matches!(evt, EngineEvent::Position(p) if p.position_ms < 450),
+        )?;
+        match sought_pos {
+            EngineEvent::Position(p) => {
+                assert!(p.position_ms >= 150 && p.position_ms < 450);
+            }
+            _ => unreachable!(),
+        }
+
         engine.shutdown()?;
         Ok(())
     }

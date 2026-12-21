@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="es" data-style="neumorphic" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CX Design Kit — Preview</title>
+    <!-- Solo depende de tokens.css. Las fuentes web no se cargan aquí (usa la pila de respaldo del sistema). -->
+    <link rel="stylesheet" href="./styles/tokens.css" />
+    <style>
+      * { box-sizing: border-box; }
+      body { min-height: 100vh; padding: var(--space-6); user-select: text; }
+      h1, h2, h3 { margin: 0 0 var(--space-3); }
+      h2 { font-size: var(--fs-lg); margin-top: var(--space-6); color: var(--text-secondary); }
+      .bar { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin: var(--space-4) 0 var(--space-5); }
+      .seg { display: inline-flex; gap: var(--space-2); }
+      .btn { position: relative; height: 36px; padding: 0 var(--space-4); border: var(--control-border); background: var(--surface);
+        color: var(--text-primary); font: var(--fw-medium) var(--fs-sm) var(--font-sans); border-radius: var(--radius-control); cursor: pointer; }
+      .btn::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: var(--neu-raised-sm); pointer-events: none; }
+      .btn[aria-pressed='true'] { color: var(--text-accent); }
+      .btn[aria-pressed='true']::before { box-shadow: var(--neu-inset); }
+      .btn:focus-visible { outline: none; box-shadow: var(--glow-active); }
+      .btn span { position: relative; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-3); }
+      .sw { border-radius: var(--radius-sm); border: 1px solid var(--divider); overflow: hidden; font-size: var(--fs-xs); }
+      .sw i { display: block; height: 44px; }
+      .sw b { display: block; padding: var(--space-2); font-family: var(--font-mono); font-weight: var(--fw-regular); color: var(--text-secondary); }
+      .elev { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-5); }
+      .box { height: 90px; display: grid; place-items: center; background: var(--surface-elevated); border: var(--border-retro);
+        border-radius: var(--radius-panel); font-size: var(--fs-sm); color: var(--text-secondary); }
+      .row { display: flex; align-items: center; height: 44px; padding: 0 var(--space-5); gap: var(--space-4); }
+      .row:hover { background: var(--surface-row-hover); }
+      .row.on { background: var(--surface-row-active); }
+      .row .t { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-muted); margin-left: auto; }
+      .star { width: 18px; height: 18px; color: var(--brand-magenta); }
+      .inv { padding: var(--space-4); background: var(--surface-contrast); color: var(--text-on-contrast); border-radius: var(--radius-panel); }
+      .type p { margin: 0 0 var(--space-2); }
+    </style>
+  </head>
+  <body>
+    <h1>CX Design Kit</h1>
+    <div class="bar">
+      <div class="seg" id="styles"></div>
+      <div class="seg" id="themes"></div>
+      <div class="seg"><button class="btn" id="hc" aria-pressed="false"><span>Alto contraste</span></button></div>
+    </div>
+
+    <h2>Superficies y texto</h2>
+    <div class="grid" id="swatches"></div>
+
+    <h2>Acento y estado</h2>
+    <div class="grid" id="accent"></div>
+
+    <h2>Elevaciones</h2>
+    <div class="elev">
+      <div class="box" style="box-shadow: var(--neu-raised)">raised</div>
+      <div class="box" style="box-shadow: var(--neu-raised-sm)">raised-sm</div>
+      <div class="box" style="box-shadow: var(--neu-inset)">inset</div>
+      <div class="box" style="box-shadow: var(--neu-flat)">flat</div>
+      <div class="box" style="box-shadow: var(--glow-active)">glow-active</div>
+    </div>
+
+    <h2>Filas planas e invertido</h2>
+    <div>
+      <div class="row"><svg class="star" viewBox="0 0 24 24" fill="currentColor" style="color: var(--text-muted)"><path d="M12,2 C12.4,8.5 13.5,10.8 21,11.5 C13.5,12.2 12.4,14.5 12,22 C11.6,14.5 10.5,12.2 3,11.5 C10.5,10.8 11.6,8.5 12,2 Z"/></svg>Fila normal<span class="t">3:42</span></div>
+      <div class="row on"><svg class="star" viewBox="0 0 24 24" fill="currentColor"><path d="M12,2 C12.4,8.5 13.5,10.8 21,11.5 C13.5,12.2 12.4,14.5 12,22 C11.6,14.5 10.5,12.2 3,11.5 C10.5,10.8 11.6,8.5 12,2 Z"/></svg>Fila activa<span class="t">1:12</span></div>
+    </div>
+    <div class="inv" style="margin-top: var(--space-4)">Bloque invertido (<code>--surface-contrast</code> / <code>--text-on-contrast</code>)</div>
+
+    <h2>Tipografía</h2>
+    <div class="type">
+      <h1>Display XL — Título 2xl</h1>
+      <p style="font-size: var(--fs-xl)">fs-xl · 24px</p>
+      <p style="font-size: var(--fs-lg)">fs-lg · 18px</p>
+      <p style="font-size: var(--fs-md)">fs-md · 15px — texto base</p>
+      <p style="font-size: var(--fs-sm); color: var(--text-secondary)">fs-sm · 13px secundario</p>
+      <p style="font-size: var(--fs-xs); color: var(--text-muted)">fs-xs · 12px atenuado</p>
+      <p style="font-family: var(--font-mono); font-variant-numeric: tabular-nums">00:00 / 12:34 · 0123456789 (mono tabular)</p>
+    </div>
+
+    <script>
+      const root = document.documentElement;
+      const state = { style: 'neumorphic', theme: 'dark', hc: false };
+      const STYLES = [['neumorphic', 'Neumorfismo'], ['retro-jp', 'Retro JP'], ['bw', 'B&W']];
+      const THEMES = [['dark', 'Oscuro'], ['light', 'Claro']];
+      const SURF = ['surface', 'surface-elevated', 'surface-contrast', 'surface-row-hover', 'surface-row-active', 'text-primary', 'text-secondary', 'text-muted', 'divider'];
+      const ACC = ['brand-magenta', 'brand-magenta-soft', 'brand-magenta-ink', 'brand-magenta-subtle', 'text-accent', 'status-danger', 'status-warning', 'mood-low', 'mood-mid', 'mood-high'];
+
+      function seg(id, items, key) {
+        const el = document.getElementById(id);
+        items.forEach(([v, label]) => {
+          const b = document.createElement('button');
+          b.className = 'btn'; b.dataset.v = v; b.innerHTML = '<span>' + label + '</span>';
+          b.onclick = () => { state[key] = v; apply(); };
+          el.appendChild(b);
+        });
+      }
+      function swatches(id, names) {
+        document.getElementById(id).innerHTML = names.map((n) =>
+          '<div class="sw"><i style="background: var(--' + n + ')"></i><b>--' + n + '</b></div>').join('');
+      }
+      function apply() {
+        root.setAttribute('data-style', state.style);
+        root.setAttribute('data-theme', state.theme);
+        state.hc ? root.setAttribute('data-contrast', 'high') : root.removeAttribute('data-contrast');
+        document.querySelectorAll('#styles .btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === state.style)));
+        document.querySelectorAll('#themes .btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === state.theme)));
+        document.getElementById('hc').setAttribute('aria-pressed', String(state.hc));
+      }
+      seg('styles', STYLES, 'style');
+      seg('themes', THEMES, 'theme');
+      document.getElementById('hc').onclick = () => { state.hc = !state.hc; apply(); };
+      swatches('swatches', SURF);
+      swatches('accent', ACC);
+      apply();
+    </script>
+  </body>
+</html>

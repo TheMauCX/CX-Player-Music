@@ -13,6 +13,7 @@ import {
   listenPlayerError,
   listenPlayerPosition,
   listenPlayerState,
+  onlinePlayStream,
   playerGetAudioPath,
   playerListDevices,
   playerNext,
@@ -44,12 +45,14 @@ import type {
   EqPresetInput,
   EqState,
   LyricsData,
+  OnlineStreamPlayResult,
   PlayerErrorEvent,
   PlayerPositionEvent,
   PlayerStateEvent,
   PlayerStatus,
   TrackDetail,
 } from '../ipc';
+import { exploreStore } from './explore.svelte';
 import { settingsStore } from './settings.svelte';
 
 /**
@@ -97,6 +100,9 @@ export class PlayerStore {
   private smoothRequests = 0;
   private lastPosTimestamp = 0;
   private lastAnchorPos = 0;
+  private seekGuardTargetMs: number | null = null;
+  private seekGuardMinUntil = 0;
+  private seekGuardUntil = 0;
   private isWindowVisible = true;
   private visibilityHandler: (() => void) | null = null;
 
@@ -138,7 +144,7 @@ export class PlayerStore {
       if (!this.isScrubbing) {
         const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
         const elapsed = now - this.lastPosTimestamp;
-        const dur = this.durationMs ?? Infinity;
+        const dur = this.durationMs && this.durationMs > 0 ? this.durationMs : Infinity;
         const estimated = Math.min(dur, Math.max(0, this.lastAnchorPos + elapsed));
         this.displayPositionMs = estimated;
       }
@@ -212,8 +218,15 @@ export class PlayerStore {
     this.unlistenState = await listenPlayerState((event: PlayerStateEvent) => {
       this.status = event.status;
       this.applyTrackChange(event.trackId);
-      if (event.durationMs !== null && event.durationMs !== undefined) {
+      if (event.durationMs !== null && event.durationMs !== undefined && event.durationMs > 0) {
         this.durationMs = event.durationMs;
+        if (
+          this.currentTrack &&
+          (this.currentTrack.id === -1 || !this.currentTrack.durationMs) &&
+          this.currentTrack.durationMs !== event.durationMs
+        ) {
+          this.currentTrack = { ...this.currentTrack, durationMs: event.durationMs };
+        }
       }
       this.volume = event.volume;
 
@@ -228,9 +241,28 @@ export class PlayerStore {
     });
 
     this.unlistenPos = await listenPlayerPosition((event: PlayerPositionEvent) => {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (this.seekGuardTargetMs !== null) {
+        const nearTarget = Math.abs(event.positionMs - this.seekGuardTargetMs) <= 1500;
+        if (nearTarget) {
+          if (now >= this.seekGuardMinUntil) {
+            this.seekGuardTargetMs = null;
+            this.seekGuardMinUntil = 0;
+            this.seekGuardUntil = 0;
+          }
+        } else if (now < this.seekGuardUntil) {
+          // Ignora eventos de posición en vuelo anteriores al salto para no devolver la barra.
+          return;
+        } else {
+          this.seekGuardTargetMs = null;
+          this.seekGuardMinUntil = 0;
+          this.seekGuardUntil = 0;
+        }
+      }
+
       this.positionMs = event.positionMs;
       this.lastAnchorPos = event.positionMs;
-      this.lastPosTimestamp = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      this.lastPosTimestamp = now;
 
       if (!this.isScrubbing) {
         if (this.status !== 'playing') {
@@ -290,10 +322,18 @@ export class PlayerStore {
     const changed = this.currentTrackId !== trackId;
     if (changed) {
       this.currentTrackId = trackId;
+      this.seekGuardTargetMs = null;
+      this.seekGuardMinUntil = 0;
+      this.seekGuardUntil = 0;
       this.abLoop = { startMs: null, endMs: null, active: false };
+      if (!this.isScrubbing) {
+        this.positionMs = 0;
+        this.displayPositionMs = 0;
+        this.lastAnchorPos = 0;
+      }
     }
     if (trackId === null) {
-      if (changed) {
+      if (changed && this.currentTrack?.id !== -1) {
         this.currentTrack = null;
         this.waveform = null;
         this.lyrics = null;
@@ -301,6 +341,8 @@ export class PlayerStore {
       return;
     }
     if (changed) {
+      this.waveform = null;
+      this.lyrics = null;
       void this.loadWaveform(trackId);
       void this.loadLyrics(trackId);
     }
@@ -324,10 +366,58 @@ export class PlayerStore {
   }
 
   reconcileWithQueue(queueTrackId: number | null): void {
-    if (queueTrackId === null) return;
+    if (queueTrackId === null || this.currentTrack?.id === -1) return;
     if (this.status !== 'playing' && this.status !== 'paused') return;
     if (this.currentTrackId === queueTrackId && this.currentTrack?.id === queueTrackId) return;
     this.applyTrackChange(queueTrackId);
+  }
+
+  /** Registra los metadatos visuales de un stream online sin escribir en la biblioteca SQLite. */
+  setVirtualOnlineTrack(info: OnlineStreamPlayResult): void {
+    this.currentTrackId = null;
+    this.seekGuardTargetMs = null;
+    this.seekGuardUntil = 0;
+    this.durationMs = info.durationMs;
+    this.positionMs = 0;
+    this.displayPositionMs = 0;
+    this.lastAnchorPos = 0;
+    this.waveform = null;
+    this.lyrics = null;
+    this.currentTrack = {
+      id: -1,
+      path: '',
+      title: info.title,
+      artist: info.artist,
+      album: info.album,
+      albumArtist: info.artist,
+      durationMs: info.durationMs,
+      trackNo: null,
+      discNo: null,
+      year: null,
+      genre: null,
+      codec: info.engine === 'innertube' ? 'STREAM · INNERTUBE' : 'STREAM · YT-DLP',
+      bitrate: null,
+      sampleRate: null,
+      favorite: false,
+      playCount: 0,
+      artworkPath: info.thumbnailUrl,
+      dominantColor: null,
+      rootKind: 'local',
+      rootId: 0,
+      size: 0,
+      replaygainDb: null,
+      mtime: 0,
+      ctime: null,
+      addedAt: Math.floor(Date.now() / 1000),
+      rating: null,
+      skipCount: 0,
+      lastPlayedAt: null,
+      missing: false,
+      customTags: [],
+      links: [],
+    };
+    // Si esta canción online ya tenía letras en caché en memoria, cárgalas al instante para la pestaña .lrc
+    void this.loadLyrics(-1, false);
   }
 
   async loadTrackDetail(id: number, attempt = 0): Promise<TrackDetail | null> {
@@ -354,29 +444,99 @@ export class PlayerStore {
   }
 
   async toggle(): Promise<void> {
+    // Si una pista online quedó detenida (p. ej. tras terminar o fallo transitorio), re-lanza su stream.
+    if (this.currentTrack?.id === -1 && this.status === 'stopped') {
+      const activeOnline = exploreStore.onlineQueue[exploreStore.onlineQueueIndex];
+      if (activeOnline && !this.switchingOnlineTrack) {
+        this.switchingOnlineTrack = true;
+        try {
+          const res = await onlinePlayStream(activeOnline, settingsStore.onlineStreamEngine);
+          this.setVirtualOnlineTrack(res);
+          return;
+        } finally {
+          this.switchingOnlineTrack = false;
+        }
+      }
+    }
     await playerToggle();
   }
 
+  private switchingOnlineTrack = false;
+
+  async playOnlineAtIndex(index: number): Promise<void> {
+    const target = exploreStore.onlineQueue[index];
+    if (!target || this.switchingOnlineTrack) return;
+    this.switchingOnlineTrack = true;
+    try {
+      exploreStore.onlineQueueIndex = index;
+      const res = await onlinePlayStream(target, settingsStore.onlineStreamEngine);
+      this.setVirtualOnlineTrack(res);
+    } finally {
+      this.switchingOnlineTrack = false;
+    }
+  }
+
   async next(): Promise<void> {
+    if (this.currentTrack?.id === -1 && exploreStore.onlineQueue.length > 0) {
+      if (this.switchingOnlineTrack) return;
+      const adjacent = exploreStore.peekAdjacent(1);
+      if (!adjacent) return;
+      this.switchingOnlineTrack = true;
+      try {
+        exploreStore.onlineQueueIndex = adjacent.index;
+        const res = await onlinePlayStream(adjacent.track, settingsStore.onlineStreamEngine);
+        this.setVirtualOnlineTrack(res);
+      } finally {
+        this.switchingOnlineTrack = false;
+      }
+      return;
+    }
     await playerNext();
   }
 
   async prev(): Promise<void> {
+    if (this.currentTrack?.id === -1 && exploreStore.onlineQueue.length > 0) {
+      if (this.displayPositionMs > 3000) {
+        await this.seek(0);
+        return;
+      }
+      if (this.switchingOnlineTrack) return;
+      const adjacent = exploreStore.peekAdjacent(-1);
+      if (!adjacent) {
+        await this.seek(0);
+        return;
+      }
+      this.switchingOnlineTrack = true;
+      try {
+        exploreStore.onlineQueueIndex = adjacent.index;
+        const res = await onlinePlayStream(adjacent.track, settingsStore.onlineStreamEngine);
+        this.setVirtualOnlineTrack(res);
+      } finally {
+        this.switchingOnlineTrack = false;
+      }
+      return;
+    }
     await playerPrev();
   }
 
   async stop(): Promise<void> {
     this.stopInterpolation();
+    this.seekGuardTargetMs = null;
+    this.seekGuardUntil = 0;
     await playerStop();
     this.positionMs = 0;
     this.displayPositionMs = 0;
   }
 
   async seek(positionMs: number): Promise<void> {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.seekGuardTargetMs = positionMs;
+    this.seekGuardMinUntil = now + 400;
+    this.seekGuardUntil = now + 1800;
     this.positionMs = positionMs;
     this.displayPositionMs = positionMs;
     this.lastAnchorPos = positionMs;
-    this.lastPosTimestamp = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.lastPosTimestamp = now;
     await playerSeek(positionMs);
   }
 
@@ -432,7 +592,9 @@ export class PlayerStore {
   async loadLyrics(trackId: number, fetchOnline = false): Promise<LyricsData | null> {
     try {
       const l = await trackGetLyrics(trackId, fetchOnline);
-      this.lyrics = l;
+      if (this.currentTrackId === trackId || this.currentTrack?.id === trackId) {
+        this.lyrics = l;
+      }
       return l;
     } catch {
       return null;

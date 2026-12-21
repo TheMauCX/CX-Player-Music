@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 use super::dsp::DspLink;
 use super::source::TapSink;
+use super::stream_buffer::StreamBuffer;
 
 /// Duración de la rampa de volumen al pausar y reanudar.
 pub const FADE_DURATION: Duration = Duration::from_millis(80);
@@ -208,6 +209,21 @@ pub trait AudioBackend {
         self.load(path, controls, tap, dsp)
     }
 
+    /// Carga un stream progresivo en memoria (`StreamBuffer`) con la misma cadena DSP/FFT.
+    fn load_stream(
+        &mut self,
+        _buffer: Arc<StreamBuffer>,
+        _ext_hint: Option<&str>,
+        _duration_hint: Option<Duration>,
+        _controls: Arc<PlaybackControls>,
+        _tap: TapSink,
+        _dsp: DspLink,
+    ) -> AppResult<TrackInfo> {
+        Err(AppError::Audio(
+            "Este backend de audio no admite reproducción por stream".into(),
+        ))
+    }
+
     /// Reanuda la salida tras `pause`.
     fn play(&mut self);
 
@@ -236,6 +252,9 @@ pub trait AudioBackend {
     /// Gancho periódico para backends sin callback propio (p. ej. el backend headless).
     fn service(&mut self) {}
 
+    /// Libera el stream de salida tras un periodo en reposo (`Stopped`) para ahorrar energía.
+    fn suspend_idle(&mut self) {}
+
     /// Dispositivo y formato de salida efectivos (para la ruta de audio).
     fn output_info(&self) -> OutputInfo {
         OutputInfo::default()
@@ -253,5 +272,11 @@ pub trait AudioBackend {
     /// de control ni en el *callback* de audio.
     fn device_probe(&self) -> Option<DeviceProbe> {
         None
+    }
+
+    /// Indica si la plataforma usa notificaciones nativas (p. ej. `IMMNotificationClient`)
+    /// en lugar de sondeo periódico en `cx-audio-devices`.
+    fn uses_os_device_events(&self) -> bool {
+        false
     }
 }

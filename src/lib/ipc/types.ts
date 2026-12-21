@@ -186,6 +186,39 @@ export interface TracksQueryResult {
   items: TrackRow[];
 }
 
+export interface LibraryCounts {
+  total: number;
+  favorites: number;
+}
+
+export interface DailyActivityPoint {
+  day: string;
+  plays: number;
+  listenedMs: number;
+}
+
+export interface DailyActivityResult {
+  days: DailyActivityPoint[];
+  currentStreakDays: number;
+  longestStreakDays: number;
+  activeDays: number;
+}
+
+export interface CodecBreakdown {
+  codec: string;
+  count: number;
+  bytes: number;
+}
+
+export interface LibraryStorageSummary {
+  totalTracks: number;
+  totalDurationMs: number;
+  totalBytes: number;
+  losslessTracks: number;
+  losslessPct: number;
+  codecs: CodecBreakdown[];
+}
+
 export interface AlbumSummary {
   album: string;
   albumArtist: string | null;
@@ -353,6 +386,8 @@ export interface Settings {
   autoBackupDrive?: boolean;
   backupPath?: string | null;
   miniPlayerAlwaysOnTop?: boolean;
+  minimizeToMiniPlayer?: boolean;
+  openFileFocusNowPlaying?: boolean;
   autoCheckUpdates?: boolean;
   catalogUrl?: string | null;
   catalogAutoSync?: boolean;
@@ -391,6 +426,10 @@ export interface Settings {
   subsonicServer?: SubsonicServerConfig;
   // --- v4 (Fase 8): descargas con yt-dlp (desactivado por defecto) ---
   downloads?: DownloadSettings;
+  // --- v6 (Híbrido Mochy): portadas animadas y Explorar Online ---
+  animatedCovers?: boolean;
+  onlineEnabled?: boolean;
+  onlineStreamEngine?: OnlineStreamEngine;
 }
 
 // ---------------------------------------------------------------------------
@@ -765,6 +804,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   autoBackupDrive: false,
   backupPath: null,
   miniPlayerAlwaysOnTop: true,
+  minimizeToMiniPlayer: true,
+  openFileFocusNowPlaying: true,
   autoCheckUpdates: true,
   catalogUrl: null,
   catalogAutoSync: true,
@@ -796,6 +837,9 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   scrobbleLastfm: false,
   subsonicServer: DEFAULT_SUBSONIC_SERVER,
   downloads: DEFAULT_DOWNLOAD_SETTINGS,
+  animatedCovers: true,
+  onlineEnabled: true,
+  onlineStreamEngine: 'innertube',
 };
 
 export interface PlayerStateEvent {
@@ -979,3 +1023,79 @@ export interface MetadataProgressEvent {
 
 /** Puntuación mínima con la que el autocompletado aplica un candidato sin preguntar. */
 export const METADATA_AUTOFILL_MIN_SCORE = 0.8;
+
+// ---------------------------------------------------------------------------
+// Híbrido Mochy (v6, `docs/contracts/ipc.md` §2.17)
+// ---------------------------------------------------------------------------
+
+export type OnlineStreamEngine = 'ytdlp' | 'innertube';
+
+export interface RichLyricWord {
+  startMs: number;
+  endMs: number | null;
+  text: string;
+}
+
+export interface RichLyricLine {
+  startMs: number;
+  endMs: number | null;
+  text: string;
+  words: RichLyricWord[];
+}
+
+export interface RichLyricsData {
+  trackId: number;
+  provider: string;
+  wordSynced: boolean;
+  lines: RichLyricLine[];
+  plainText: string | null;
+}
+
+export interface AnimatedCoverResult {
+  trackId: number;
+  source: 'local' | 'online' | 'none';
+  videoPath: string | null;
+  mime: string | null;
+}
+
+export interface OnlineTrack {
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number | null;
+  thumbnailUrl: string | null;
+  url: string;
+}
+
+export interface OnlineAlbum {
+  browseId: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  thumbnailUrl: string | null;
+}
+
+export interface OnlineArtist {
+  browseId: string;
+  name: string;
+  subscribers: string | null;
+  thumbnailUrl: string | null;
+}
+
+export interface OnlineSearchResult {
+  query: string;
+  songs: OnlineTrack[];
+  albums: OnlineAlbum[];
+  artists: OnlineArtist[];
+}
+
+export interface OnlineStreamPlayResult {
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number | null;
+  thumbnailUrl: string | null;
+  engine: OnlineStreamEngine;
+}

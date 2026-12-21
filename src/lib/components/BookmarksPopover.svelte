@@ -40,7 +40,7 @@
   let editingLabel = $state('');
   let loadSeq = 0;
 
-  const trackId = $derived(track?.id ?? null);
+  const trackId = $derived(track && track.id > 0 ? track.id : null);
 
   async function load(id: number) {
     const seq = ++loadSeq;

@@ -243,9 +243,11 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { historyQuery, trackGet, wrappedGet } from '../lib/ipc';
+  import { historyQuery, statsSummary, trackGet, wrappedGet } from '../lib/ipc';
   import type { TrackRow } from '../lib/ipc/types';
   import Icon from '../lib/components/Icon.svelte';
+
+  type RecapPeriod = 'week' | 'month' | 'year';
 
   interface Props {
     onBack?: () => void;
@@ -255,6 +257,8 @@
 
   const nowYear = new Date().getFullYear();
 
+  let period = $state<RecapPeriod>('year');
+  let periodDeltaPct = $state<number | null>(null);
   let year = $state(nowYear);
   let years = $state<number[]>([nowYear]);
   let report = $state<WrappedReport | null>(null);
@@ -312,23 +316,65 @@
     isLoading = true;
     loadError = null;
     exportMessage = null;
+    periodDeltaPct = null;
     try {
-      const result = await wrappedGet(year);
-      if (seq !== loadSeq) return;
-      await resolveTracks([
-        ...result.topTracks.map((t) => t.trackId),
-        ...(result.firstTrackId !== null ? [result.firstTrackId] : []),
-      ]);
-      if (seq !== loadSeq) return;
-      report = result;
+      if (period === 'year') {
+        const result = await wrappedGet(year);
+        if (seq !== loadSeq) return;
+        await resolveTracks([
+          ...result.topTracks.map((t) => t.trackId),
+          ...(result.firstTrackId !== null ? [result.firstTrackId] : []),
+        ]);
+        if (seq !== loadSeq) return;
+        report = result;
+      } else {
+        const spanSecs = period === 'week' ? 7 * 86_400 : 30 * 86_400;
+        const nowSecs = Math.floor(Date.now() / 1000);
+        const [cur, prev] = await Promise.all([
+          statsSummary({ from: nowSecs - spanSecs, to: nowSecs }),
+          statsSummary({ from: nowSecs - spanSecs * 2, to: nowSecs - spanSecs }),
+        ]);
+        if (seq !== loadSeq) return;
+        await resolveTracks(cur.topTracks.map((t) => t.trackId));
+        if (seq !== loadSeq) return;
+        if (prev.totalListenedMs > 0) {
+          periodDeltaPct = Math.round(
+            ((cur.totalListenedMs - prev.totalListenedMs) / prev.totalListenedMs) * 100,
+          );
+        }
+        report = {
+          year: nowYear,
+          from: nowSecs - spanSecs,
+          to: nowSecs,
+          totalPlays: cur.totalPlays,
+          totalListenedMs: cur.totalListenedMs,
+          uniqueTracks: cur.uniqueTracks,
+          uniqueArtists: cur.uniqueArtists,
+          topTracks: cur.topTracks,
+          topArtists: cur.topArtists,
+          topGenres: [],
+          topMonth: null,
+          longestStreakDays: 0,
+          firstTrackId: cur.topTracks[0]?.trackId ?? null,
+          newDiscoveries: 0,
+          playsByHour: cur.playsByHour,
+          playsByWeekday: cur.playsByWeekday,
+        };
+      }
     } catch (err) {
       if (seq === loadSeq) {
         report = null;
-        loadError = (err as Error)?.message || 'No se pudo cargar tu Wrapped.';
+        loadError = (err as Error)?.message || 'No se pudo cargar tu Recap.';
       }
     } finally {
       if (seq === loadSeq) isLoading = false;
     }
+  }
+
+  function selectPeriod(next: RecapPeriod) {
+    if (next === period) return;
+    period = next;
+    void load();
   }
 
   function selectYear(next: number) {
@@ -398,31 +444,60 @@
           <span>Descubrir</span>
         </button>
       {/if}
-      <h1 class="view-title">CX Wrapped</h1>
+      <h1 class="view-title">Recap · CX Wrapped</h1>
     </div>
 
     <div class="header-controls">
-      <div
-        class="year-selector"
-        role="radiogroup"
-        aria-label="Año del informe"
-        tabindex="-1"
-        onkeydown={handleYearKeydown}
-      >
-        {#each years as y (y)}
-          <button
-            type="button"
-            class="year-btn mono-num"
-            class:is-active={year === y}
-            role="radio"
-            aria-checked={year === y}
-            tabindex={year === y ? 0 : -1}
-            onclick={() => selectYear(y)}
-          >
-            {y}
-          </button>
-        {/each}
+      <div class="period-selector" role="group" aria-label="Periodo del Recap">
+        <button
+          type="button"
+          class="year-btn"
+          class:is-active={period === 'week'}
+          onclick={() => selectPeriod('week')}
+        >
+          Semana
+        </button>
+        <button
+          type="button"
+          class="year-btn"
+          class:is-active={period === 'month'}
+          onclick={() => selectPeriod('month')}
+        >
+          Mes
+        </button>
+        <button
+          type="button"
+          class="year-btn"
+          class:is-active={period === 'year'}
+          onclick={() => selectPeriod('year')}
+        >
+          Año
+        </button>
       </div>
+
+      {#if period === 'year'}
+        <div
+          class="year-selector"
+          role="radiogroup"
+          aria-label="Año del informe"
+          tabindex="-1"
+          onkeydown={handleYearKeydown}
+        >
+          {#each years as y (y)}
+            <button
+              type="button"
+              class="year-btn mono-num"
+              class:is-active={year === y}
+              role="radio"
+              aria-checked={year === y}
+              tabindex={year === y ? 0 : -1}
+              onclick={() => selectYear(y)}
+            >
+              {y}
+            </button>
+          {/each}
+        </div>
+      {/if}
 
       <button type="button" class="export-btn" disabled={empty || isLoading} onclick={exportImage}>
         <Icon name="export" size={14} />
@@ -455,9 +530,22 @@
     </div>
   {:else if report}
     <section class="hero" aria-label="Resumen de {report.year}">
-      <span class="hero-kicker">Tu {report.year} en música</span>
-      <span class="hero-value mono-num">{report.totalPlays.toLocaleString('es-ES')}</span>
-      <span class="hero-label">reproducciones · {formatListenTime(report.totalListenedMs)}</span>
+      <span class="hero-kicker">
+        {period === 'week'
+          ? 'Últimos 7 días en música'
+          : period === 'month'
+            ? 'Últimos 30 días en música'
+            : `Tu ${report.year} en música`}
+      </span>
+      <span class="hero-value mono-num">
+        {Math.max(0, Math.round(report.totalListenedMs / 60_000)).toLocaleString('es-ES')}
+      </span>
+      <span class="hero-label">
+        minutos de música · {report.totalPlays.toLocaleString('es-ES')} reproducciones
+        {#if periodDeltaPct !== null}
+          · {periodDeltaPct >= 0 ? '▲' : '▼'} {Math.abs(periodDeltaPct)}% vs periodo anterior
+        {/if}
+      </span>
     </section>
 
     <section class="card-grid" aria-label="Tarjetas del año">
@@ -570,6 +658,7 @@
     flex-wrap: wrap;
   }
 
+  .period-selector,
   .year-selector {
     display: inline-flex;
     gap: var(--space-2);

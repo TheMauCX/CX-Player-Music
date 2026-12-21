@@ -1,6 +1,7 @@
 <script module lang="ts">
   /** Destinos de navegación del menú lateral (WP45 añade géneros, años, historial y estadísticas). */
   export type SidebarNav =
+    | 'home'
     | 'all'
     | 'albums'
     | 'artists'
@@ -12,6 +13,8 @@
     | 'stats'
     | 'discover'
     | 'wrapped'
+    | 'visualizer'
+    | 'explore'
     | 'downloads'
     | number
     | 'showcase'
@@ -21,6 +24,7 @@
 <script lang="ts">
   import type { Playlist, SmartPlaylistRules } from '../ipc/types';
   import { playlistsStore } from '../stores/playlists.svelte';
+  import { settingsStore } from '../stores/settings.svelte';
   import Icon from './Icon.svelte';
   import Toast from './Toast.svelte';
   import SmartPlaylistModal from './SmartPlaylistModal.svelte';
@@ -34,6 +38,8 @@
     artistsCount?: number;
     foldersCount?: number;
     activeDownloadsCount?: number;
+    collapsed?: boolean;
+    onToggleCollapse?: () => void;
     onSelectNav?:
       | ((nav: SidebarNav) => void)
       | ((nav: 'all' | 'favorites' | number | 'showcase' | 'settings') => void);
@@ -60,6 +66,8 @@
     artistsCount,
     foldersCount,
     activeDownloadsCount = 0,
+    collapsed = false,
+    onToggleCollapse,
     onSelectNav,
     onCreatePlaylist,
     onCreateSmartPlaylist,
@@ -98,6 +106,30 @@
 
   // Estado de carpetas de playlists colapsadas
   let collapsedFolders = $state<Set<string>>(new Set());
+
+  // Grupo colapsable por hover y clic para Álbumes / Artistas / Géneros / Años
+  let catalogPinned = $state(false);
+  let catalogHovered = $state(false);
+  let catalogCollapsedOverride = $state(false);
+  const isCatalogChildActive = $derived(
+    activeNav === 'albums' ||
+      activeNav === 'artists' ||
+      activeNav === 'genres' ||
+      activeNav === 'years',
+  );
+  const isCatalogExpanded = $derived(
+    !catalogCollapsedOverride && (catalogPinned || catalogHovered || isCatalogChildActive),
+  );
+
+  function handleCatalogTriggerClick() {
+    if (isCatalogExpanded) {
+      catalogPinned = false;
+      catalogCollapsedOverride = true;
+    } else {
+      catalogCollapsedOverride = false;
+      catalogPinned = true;
+    }
+  }
 
   // Agrupamiento de playlists por carpeta
   const rootPlaylists = $derived(
@@ -438,19 +470,50 @@
   {/if}
 {/snippet}
 
-<aside class="sidebar-shell" aria-label="Navegación principal">
+<aside class="sidebar-shell" class:is-collapsed={collapsed} aria-label="Navegación principal">
   <!-- Un único scroll para biblioteca y playlists; el pie queda fijo -->
   <div class="sidebar-scroll">
     <!-- Sección Principal: Biblioteca / Vistas -->
     <div class="sidebar-group">
       <span class="group-heading">Biblioteca</span>
       <nav class="nav-list">
+        <!-- Inicio (Home dashboard) -->
+        <button
+          type="button"
+          class="nav-item-btn"
+          class:is-active={activeNav === 'home'}
+          onclick={() => selectNav('home')}
+          title="Inicio"
+        >
+          <span class="nav-icon">
+            <Icon name="home" size={18} />
+          </span>
+          <span class="nav-label">Inicio</span>
+        </button>
+
+        <!-- Explorar Online (v6, justo después de Inicio cuando onlineEnabled está activo) -->
+        {#if settingsStore.onlineEnabled}
+          <button
+            type="button"
+            class="nav-item-btn"
+            class:is-active={activeNav === 'explore'}
+            onclick={() => selectNav('explore')}
+            title="Explorar Online"
+          >
+            <span class="nav-icon">
+              <Icon name="cloud" size={18} />
+            </span>
+            <span class="nav-label">Explorar Online</span>
+          </button>
+        {/if}
+
         <!-- Canciones -->
         <button
           type="button"
           class="nav-item-btn"
           class:is-active={activeNav === 'all'}
           onclick={() => selectNav('all')}
+          title="Canciones"
         >
           <span class="nav-icon">
             <Icon name="music" size={18} />
@@ -459,63 +522,100 @@
           <span class="nav-counter">{totalTracksCount}</span>
         </button>
 
-        <!-- Álbumes -->
-        <button
-          type="button"
-          class="nav-item-btn"
-          class:is-active={activeNav === 'albums'}
-          onclick={() => selectNav('albums')}
+        <!-- Grupo fluido colapsable al pasar el mouse o hacer clic: Álbumes, Artistas, Géneros y Años -->
+        <div
+          class="catalog-hover-group"
+          class:is-expanded={isCatalogExpanded}
+          class:has-active-child={isCatalogChildActive}
+          role="group"
+          aria-label="Catálogo"
+          onmouseenter={() => {
+            catalogHovered = true;
+          }}
+          onmouseleave={() => {
+            catalogHovered = false;
+            catalogCollapsedOverride = false;
+          }}
         >
-          <span class="nav-icon">
-            <Icon name="disc" size={18} />
-          </span>
-          <span class="nav-label">Álbumes</span>
-          {#if albumsCount !== undefined}
-            <span class="nav-counter">{albumsCount}</span>
-          {/if}
-        </button>
+          <button
+            type="button"
+            class="nav-item-btn catalog-group-trigger"
+            class:is-active={isCatalogChildActive}
+            onclick={handleCatalogTriggerClick}
+            aria-expanded={isCatalogExpanded}
+            title="Catálogo (Álbumes, Artistas, Géneros, Años)"
+          >
+            <span class="nav-icon">
+              <Icon name="catalog" size={18} />
+            </span>
+            <span class="nav-label">Catálogo</span>
+            <span class="catalog-chevron" aria-hidden="true">
+              <Icon name="chevron-down" size={13} />
+            </span>
+          </button>
 
-        <!-- Artistas -->
-        <button
-          type="button"
-          class="nav-item-btn"
-          class:is-active={activeNav === 'artists'}
-          onclick={() => selectNav('artists')}
-        >
-          <span class="nav-icon">
-            <Icon name="user" size={18} />
-          </span>
-          <span class="nav-label">Artistas</span>
-          {#if artistsCount !== undefined}
-            <span class="nav-counter">{artistsCount}</span>
-          {/if}
-        </button>
+          <div class="catalog-sublist-wrap">
+            <div class="catalog-sublist">
+              <button
+                type="button"
+                class="nav-item-btn nav-subitem-btn"
+                class:is-active={activeNav === 'albums'}
+                onclick={() => selectNav('albums')}
+                title="Álbumes"
+              >
+                <span class="nav-icon">
+                  <Icon name="disc" size={16} />
+                </span>
+                <span class="nav-label">Álbumes</span>
+                {#if albumsCount !== undefined}
+                  <span class="nav-counter">{albumsCount}</span>
+                {/if}
+              </button>
 
-        <!-- Géneros (v3) -->
-        <button
-          type="button"
-          class="nav-item-btn"
-          class:is-active={activeNav === 'genres'}
-          onclick={() => selectNav('genres')}
-        >
-          <span class="nav-icon">
-            <Icon name="tag" size={18} />
-          </span>
-          <span class="nav-label">Géneros</span>
-        </button>
+              <button
+                type="button"
+                class="nav-item-btn nav-subitem-btn"
+                class:is-active={activeNav === 'artists'}
+                onclick={() => selectNav('artists')}
+                title="Artistas"
+              >
+                <span class="nav-icon">
+                  <Icon name="user" size={16} />
+                </span>
+                <span class="nav-label">Artistas</span>
+                {#if artistsCount !== undefined}
+                  <span class="nav-counter">{artistsCount}</span>
+                {/if}
+              </button>
 
-        <!-- Años y décadas (v3) -->
-        <button
-          type="button"
-          class="nav-item-btn"
-          class:is-active={activeNav === 'years'}
-          onclick={() => selectNav('years')}
-        >
-          <span class="nav-icon">
-            <Icon name="queue" size={18} />
-          </span>
-          <span class="nav-label">Años</span>
-        </button>
+              <button
+                type="button"
+                class="nav-item-btn nav-subitem-btn"
+                class:is-active={activeNav === 'genres'}
+                onclick={() => selectNav('genres')}
+                title="Géneros"
+              >
+                <span class="nav-icon">
+                  <Icon name="tag" size={16} />
+                </span>
+                <span class="nav-label">Géneros</span>
+              </button>
+
+              <button
+                type="button"
+                class="nav-item-btn nav-subitem-btn"
+                class:is-active={activeNav === 'years'}
+                onclick={() => selectNav('years')}
+                title="Años"
+              >
+                <span class="nav-icon">
+                  <Icon name="queue" size={16} />
+                </span>
+                <span class="nav-label">Años</span>
+              </button>
+            </div>
+          </div>
+        </div>
 
         <!-- Carpetas -->
         <button
@@ -523,6 +623,7 @@
           class="nav-item-btn"
           class:is-active={activeNav === 'folders'}
           onclick={() => selectNav('folders')}
+          title="Carpetas"
         >
           <span class="nav-icon">
             <Icon name="folder" size={18} />
@@ -539,6 +640,7 @@
           class="nav-item-btn"
           class:is-active={activeNav === 'favorites'}
           onclick={() => selectNav('favorites')}
+          title="Favoritos"
         >
           <span class="nav-icon heart-icon">
             <Icon name="heart-fill" size={18} />
@@ -555,6 +657,7 @@
           class="nav-item-btn"
           class:is-active={activeNav === 'history'}
           onclick={() => selectNav('history')}
+          title="Historial"
         >
           <span class="nav-icon">
             <Icon name="refresh" size={18} />
@@ -562,12 +665,13 @@
           <span class="nav-label">Historial</span>
         </button>
 
-        <!-- Estadísticas (v3) -->
+        <!-- Estadísticas (v3; Recap accesible desde Inicio y Estadísticas) -->
         <button
           type="button"
           class="nav-item-btn"
-          class:is-active={activeNav === 'stats'}
+          class:is-active={activeNav === 'stats' || activeNav === 'wrapped'}
           onclick={() => selectNav('stats')}
+          title="Estadísticas y Recap"
         >
           <span class="nav-icon">
             <Icon name="sliders" size={18} />
@@ -575,17 +679,18 @@
           <span class="nav-label">Estadísticas</span>
         </button>
 
-        <!-- Descubrir (WP50): "En este día", similares y CX Wrapped -->
+        <!-- Visualizador dedicado -->
         <button
           type="button"
           class="nav-item-btn"
-          class:is-active={activeNav === 'discover' || activeNav === 'wrapped'}
-          onclick={() => selectNav('discover')}
+          class:is-active={activeNav === 'visualizer'}
+          onclick={() => selectNav('visualizer')}
+          title="Visualizador"
         >
           <span class="nav-icon">
-            <Icon name="sparkle" size={18} />
+            <Icon name="visualizer" size={18} />
           </span>
-          <span class="nav-label">Descubrir</span>
+          <span class="nav-label">Visualizador</span>
         </button>
 
         <!-- Descargas (WP54) -->
@@ -594,6 +699,7 @@
           class="nav-item-btn"
           class:is-active={activeNav === 'downloads'}
           onclick={() => selectNav('downloads')}
+          title="Descargas"
         >
           <span class="nav-icon">
             <Icon name="download" size={18} />
@@ -726,12 +832,29 @@
       class="nav-item-btn secondary-btn"
       class:is-active={activeNav === 'settings'}
       onclick={() => selectNav('settings')}
+      title="Ajustes"
     >
       <span class="nav-icon">
         <Icon name="gear" size={16} />
       </span>
       <span class="nav-label">Ajustes</span>
     </button>
+
+    {#if onToggleCollapse}
+      <button
+        type="button"
+        class="nav-item-btn secondary-btn collapse-sidebar-btn"
+        onclick={onToggleCollapse}
+        aria-label={collapsed ? 'Expandir barra lateral' : 'Colapsar barra lateral'}
+        aria-expanded={!collapsed}
+        title={collapsed ? 'Expandir menú' : 'Colapsar menú'}
+      >
+        <span class="nav-icon">
+          <Icon name="sidebar" size={16} />
+        </span>
+        <span class="nav-label">{collapsed ? 'Expandir menú' : 'Colapsar menú'}</span>
+      </button>
+    {/if}
   </div>
 </aside>
 
@@ -768,6 +891,77 @@
     user-select: none;
     flex-shrink: 0;
     overflow: hidden;
+    transition: width var(--dur-normal) var(--ease-out);
+  }
+
+  .sidebar-shell.is-collapsed {
+    width: 68px;
+    padding: var(--space-4) var(--space-2);
+  }
+
+  .sidebar-shell.is-collapsed .group-heading,
+  .sidebar-shell.is-collapsed .playlists-group,
+  .sidebar-shell.is-collapsed .nav-label,
+  .sidebar-shell.is-collapsed .nav-counter,
+  .sidebar-shell.is-collapsed .catalog-chevron {
+    display: none;
+  }
+
+  /* Grupo colapsable fluido por hover para Álbumes, Artistas, Géneros y Años */
+  .catalog-hover-group {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .catalog-chevron {
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-muted);
+    transition: transform var(--dur-normal) var(--ease-out);
+  }
+
+  .catalog-hover-group.is-expanded .catalog-chevron {
+    transform: rotate(180deg);
+  }
+
+  .catalog-sublist-wrap {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows var(--dur-normal) var(--ease-out),
+      opacity var(--dur-fast) var(--ease-out);
+  }
+
+  .catalog-hover-group.is-expanded .catalog-sublist-wrap {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  .catalog-sublist {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-left: var(--space-3);
+    margin-left: var(--space-3);
+    border-left: 1px solid var(--divider);
+  }
+
+  .nav-subitem-btn {
+    padding: 6px var(--space-2);
+    font-size: var(--fs-xs);
+  }
+
+  .sidebar-shell.is-collapsed .catalog-sublist {
+    padding-left: 0;
+    margin-left: 0;
+    border-left: none;
+  }
+
+  .sidebar-shell.is-collapsed .nav-item-btn {
+    justify-content: center;
+    padding: var(--space-2);
   }
 
   /* El margen negativo lleva el scroll al borde y deja sitio al anillo de foco */

@@ -24,7 +24,8 @@
   let urlInput = $state('');
   let selectedUrls = $state<Set<string>>(new Set());
   let customDestDir = $state<string | null>(null);
-  let targetPlaylistId = $state<number | null>(null);
+  let playlistSelection = $state<string>('');
+  let autoPlaylistName = $state('');
   let lastProbeRef: ProbeResult | null = null;
 
   const dlSettings = $derived(settingsStore.downloads);
@@ -63,8 +64,13 @@
       lastProbeRef = res;
       if (res) {
         selectedUrls = new Set(res.entries.map((entry) => entry.url));
+        const cleanTitle = res.title.trim();
+        autoPlaylistName = cleanTitle;
+        playlistSelection = res.isPlaylist && cleanTitle.length > 0 ? '__auto__' : '';
       } else {
         selectedUrls = new Set();
+        autoPlaylistName = '';
+        playlistSelection = '';
       }
     }
   });
@@ -122,8 +128,7 @@
   }
 
   function handlePlaylistSelect(e: Event): void {
-    const val = (e.target as HTMLSelectElement).value;
-    targetPlaylistId = val === '' ? null : Number(val);
+    playlistSelection = (e.target as HTMLSelectElement).value;
   }
 
   async function handleStartDownload(): Promise<void> {
@@ -132,10 +137,39 @@
       .map((entry) => entry.url)
       .filter((u) => selectedUrls.has(u));
     if (orderedUrls.length === 0) return;
+
+    let resolvedPlaylistId: number | null = null;
+    if (playlistSelection === '__auto__') {
+      const desiredName =
+        autoPlaylistName.trim() || probeResult.title.trim() || 'Playlist importada';
+      const existing = manualPlaylists.find(
+        (p) => p.name.trim().toLowerCase() === desiredName.toLowerCase(),
+      );
+      if (existing) {
+        resolvedPlaylistId = existing.id;
+      } else {
+        try {
+          const createdPlaylist = await playlistsStore.create(desiredName);
+          resolvedPlaylistId = createdPlaylist.id;
+        } catch (err) {
+          downloadsStore.actionError =
+            err instanceof Error && err.message
+              ? err.message
+              : `No se pudo crear la playlist «${desiredName}».`;
+          return;
+        }
+      }
+    } else if (playlistSelection !== '') {
+      const parsed = Number(playlistSelection);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        resolvedPlaylistId = parsed;
+      }
+    }
+
     const created = await downloadsStore.start({
       urls: orderedUrls,
       destDir: effectiveDestDir,
-      playlistId: targetPlaylistId,
+      playlistId: resolvedPlaylistId,
     });
     if (created.length > 0) {
       downloadsStore.clearProbe();
@@ -202,10 +236,7 @@
         <Icon name="download" size={22} />
         <h1 class="view-title">Descargas</h1>
       </div>
-      <p class="view-subtitle">
-        Obtén audio M4A/AAC de URLs compatibles con yt-dlp e impórtalo automáticamente a tu
-        biblioteca.
-      </p>
+      <p class="view-subtitle">Audio M4A/AAC directo a tu biblioteca</p>
     </div>
 
     <div class="header-actions">
@@ -566,14 +597,30 @@
                 <select
                   id="download-playlist-select"
                   class="neu-select"
-                  value={targetPlaylistId === null ? '' : String(targetPlaylistId)}
+                  value={playlistSelection}
                   onchange={handlePlaylistSelect}
                 >
                   <option value="">Ninguna (solo biblioteca)</option>
+                  {#if probeResult.isPlaylist || probeResult.entries.length > 1}
+                    <option value="__auto__">
+                      + Crear playlist «{autoPlaylistName.trim() || probeResult.title}»
+                    </option>
+                  {/if}
                   {#each manualPlaylists as pl (pl.id)}
                     <option value={String(pl.id)}>{pl.name}</option>
                   {/each}
                 </select>
+                {#if playlistSelection === '__auto__'}
+                  <div class="auto-playlist-name-row">
+                    <NeuInput
+                      bind:value={autoPlaylistName}
+                      placeholder="Nombre de la nueva playlist…"
+                      ariaLabel="Nombre de la playlist a crear automáticamente"
+                    >
+                      <Icon name="plus" size={14} />
+                    </NeuInput>
+                  </div>
+                {/if}
               </div>
             </div>
 
@@ -1197,6 +1244,10 @@
     font-size: var(--fs-sm);
     box-shadow: var(--neu-inset);
     outline: none;
+  }
+
+  .auto-playlist-name-row {
+    margin-top: var(--space-1);
   }
 
   .neu-select:focus-visible {

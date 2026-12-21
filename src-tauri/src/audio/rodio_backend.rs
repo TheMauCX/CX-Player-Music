@@ -4,6 +4,8 @@
 //! destruye exclusivamente dentro del hilo de audio dedicado.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +19,8 @@ use super::backend::{
     AudioBackend, DeviceProbe, DeviceSnapshot, OutputInfo, PlaybackControls, TrackInfo,
 };
 use super::dsp::DspLink;
-use super::source::{build_track_source, TapSink};
+use super::source::{build_stream_source, build_track_source, TapSink};
+use super::stream_buffer::StreamBuffer;
 
 /// Lista los dispositivos de salida de audio disponibles en el sistema.
 ///
@@ -60,8 +63,8 @@ fn snapshot_devices() -> Option<DeviceSnapshot> {
 }
 
 pub struct RodioBackend {
-    _stream: OutputStream,
-    handle: OutputStreamHandle,
+    stream: Option<(OutputStream, OutputStreamHandle)>,
+    device_name: Option<String>,
     sink: Option<Sink>,
     /// Pista saliente de un crossfade: sigue sonando (mezclada por `rodio`) hasta acabar su fundido.
     fading: Option<Sink>,
@@ -85,13 +88,28 @@ impl RodioBackend {
     pub fn new() -> AppResult<Self> {
         let (stream, handle, output) = Self::open_stream(None)?;
         Ok(Self {
-            _stream: stream,
-            handle,
+            stream: Some((stream, handle)),
+            device_name: None,
             sink: None,
             fading: None,
             volume: 1.0,
             output,
         })
+    }
+
+    fn ensure_stream(&mut self) -> AppResult<&OutputStreamHandle> {
+        if self.stream.is_none() {
+            let (stream, handle, output) = Self::open_stream(self.device_name.as_deref())?;
+            self.output = output;
+            self.stream = Some((stream, handle));
+        }
+        // Acabamos de garantizar que `self.stream` es `Some`.
+        match self.stream.as_ref() {
+            Some((_, handle)) => Ok(handle),
+            None => Err(AppError::Audio(
+                "No se pudo inicializar el stream de audio".into(),
+            )),
+        }
     }
 
     fn open_stream(
@@ -147,9 +165,11 @@ impl AudioBackend for RodioBackend {
     ) -> AppResult<TrackInfo> {
         self.stop();
         let (source, info) = build_track_source(path, controls, tap, dsp)?;
-        let sink = Sink::try_new(&self.handle)
+        let volume = self.volume;
+        let handle = self.ensure_stream()?;
+        let sink = Sink::try_new(handle)
             .map_err(|e| AppError::Audio(format!("No se pudo crear el sink de audio: {e}")))?;
-        sink.set_volume(self.volume);
+        sink.set_volume(volume);
         sink.append(source);
         sink.play();
         self.sink = Some(sink);
@@ -164,9 +184,11 @@ impl AudioBackend for RodioBackend {
         dsp: DspLink,
     ) -> AppResult<TrackInfo> {
         let (source, info) = build_track_source(path, controls, tap, dsp)?;
-        let sink = Sink::try_new(&self.handle)
+        let volume = self.volume;
+        let handle = self.ensure_stream()?;
+        let sink = Sink::try_new(handle)
             .map_err(|e| AppError::Audio(format!("No se pudo crear el sink de audio: {e}")))?;
-        sink.set_volume(self.volume);
+        sink.set_volume(volume);
         sink.append(source);
         sink.play();
         if let Some(old) = self.fading.take() {
@@ -174,6 +196,29 @@ impl AudioBackend for RodioBackend {
         }
         // La pista anterior sigue en su propio sink: el mezclador de `rodio` suma ambas.
         self.fading = self.sink.replace(sink);
+        Ok(info)
+    }
+
+    fn load_stream(
+        &mut self,
+        buffer: Arc<StreamBuffer>,
+        ext_hint: Option<&str>,
+        duration_hint: Option<Duration>,
+        controls: Arc<PlaybackControls>,
+        tap: TapSink,
+        dsp: DspLink,
+    ) -> AppResult<TrackInfo> {
+        let (source, info) =
+            build_stream_source(buffer, ext_hint, duration_hint, controls, tap, dsp)?;
+        let volume = self.volume;
+        let handle = self.ensure_stream()?;
+        let sink = Sink::try_new(handle)
+            .map_err(|e| AppError::Audio(format!("No se pudo crear el sink de audio: {e}")))?;
+        sink.set_volume(volume);
+        sink.append(source);
+        sink.play();
+        self.stop();
+        self.sink = Some(sink);
         Ok(info)
     }
 
@@ -210,6 +255,12 @@ impl AudioBackend for RodioBackend {
         }
     }
 
+    fn suspend_idle(&mut self) {
+        if self.sink.is_none() && self.fading.is_none() {
+            self.stream = None;
+        }
+    }
+
     fn seek(&mut self, position: Duration) -> AppResult<()> {
         let sink = self
             .sink
@@ -230,10 +281,14 @@ impl AudioBackend for RodioBackend {
     }
 
     fn set_device(&mut self, device_name: Option<&str>) -> AppResult<()> {
-        let (stream, handle, output) = Self::open_stream(device_name)?;
+        let normalized = device_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let (stream, handle, output) = Self::open_stream(normalized.as_deref())?;
         self.stop();
-        self._stream = stream;
-        self.handle = handle;
+        self.device_name = normalized;
+        self.stream = Some((stream, handle));
         self.output = output;
         Ok(())
     }
@@ -248,5 +303,135 @@ impl AudioBackend for RodioBackend {
 
     fn device_probe(&self) -> Option<DeviceProbe> {
         Some(Arc::new(snapshot_devices))
+    }
+
+    fn uses_os_device_events(&self) -> bool {
+        cfg!(target_os = "windows")
+    }
+}
+
+/// Suscriptor COM a eventos de cambio de dispositivos WASAPI en Windows (`IMMNotificationClient`).
+/// Elimina el sondeo periódico de 1 s en `cx-audio-devices` manteniendo detección instantánea.
+#[cfg(target_os = "windows")]
+pub(super) struct OsDeviceNotifier {
+    enumerator: windows::Win32::Media::Audio::IMMDeviceEnumerator,
+    client: windows::Win32::Media::Audio::IMMNotificationClient,
+    com_initialized: bool,
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for OsDeviceNotifier {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self
+                .enumerator
+                .UnregisterEndpointNotificationCallback(&self.client);
+            if self.com_initialized {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[windows_core::implement(windows::Win32::Media::Audio::IMMNotificationClient)]
+struct WasapiNotificationClient {
+    on_change: Sender<super::engine::DeviceWake>,
+    pending: Arc<AtomicBool>,
+}
+
+#[cfg(target_os = "windows")]
+impl WasapiNotificationClient {
+    fn signal(&self) {
+        if !self.pending.swap(true, Ordering::AcqRel) {
+            let _ = self.on_change.send(super::engine::DeviceWake::Changed);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl windows::Win32::Media::Audio::IMMNotificationClient_Impl for WasapiNotificationClient_Impl {
+    fn OnDeviceStateChanged(
+        &self,
+        _pwstrdeviceid: &windows_core::PCWSTR,
+        _dwnewstate: windows::Win32::Media::Audio::DEVICE_STATE,
+    ) -> windows_core::Result<()> {
+        self.signal();
+        Ok(())
+    }
+
+    fn OnDeviceAdded(&self, _pwstrdeviceid: &windows_core::PCWSTR) -> windows_core::Result<()> {
+        self.signal();
+        Ok(())
+    }
+
+    fn OnDeviceRemoved(&self, _pwstrdeviceid: &windows_core::PCWSTR) -> windows_core::Result<()> {
+        self.signal();
+        Ok(())
+    }
+
+    fn OnDefaultDeviceChanged(
+        &self,
+        flow: windows::Win32::Media::Audio::EDataFlow,
+        _role: windows::Win32::Media::Audio::ERole,
+        _pwstrdefaultdeviceid: &windows_core::PCWSTR,
+    ) -> windows_core::Result<()> {
+        if flow == windows::Win32::Media::Audio::eRender {
+            self.signal();
+        }
+        Ok(())
+    }
+
+    fn OnPropertyValueChanged(
+        &self,
+        _pwstrdeviceid: &windows_core::PCWSTR,
+        _key: &windows::Win32::Foundation::PROPERTYKEY,
+    ) -> windows_core::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn register_os_device_notifier(
+    on_change: Sender<super::engine::DeviceWake>,
+    pending: Arc<AtomicBool>,
+) -> Option<OsDeviceNotifier> {
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::Media::Audio::{
+        IMMDeviceEnumerator, IMMNotificationClient, MMDeviceEnumerator,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let com_initialized = hr.is_ok();
+        if hr.is_err() && hr != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        let Ok(enumerator): windows_core::Result<IMMDeviceEnumerator> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            if com_initialized {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+            return None;
+        };
+        let client: IMMNotificationClient = WasapiNotificationClient { on_change, pending }.into();
+        if enumerator
+            .RegisterEndpointNotificationCallback(&client)
+            .is_err()
+        {
+            if com_initialized {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+            return None;
+        }
+        Some(OsDeviceNotifier {
+            enumerator,
+            client,
+            com_initialized,
+        })
     }
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { TrackRow } from '../lib/ipc/types';
   import { coverSrc, windowClose } from '../lib/ipc';
+  import { playerStore } from '../lib/stores';
   import PlayButton from '../lib/components/PlayButton.svelte';
   import NeuIconButton from '../lib/components/NeuIconButton.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -29,7 +30,11 @@
   }: Props = $props();
 
   const artworkSrc = $derived(coverSrc(track?.artworkPath));
-  const durationMs = $derived(track?.durationMs ?? 180000);
+  const durationMs = $derived(
+    (track && track.id === playerStore.currentTrack?.id ? playerStore.durationMs : null) ??
+      track?.durationMs ??
+      0,
+  );
   const progressRatio = $derived(
     durationMs > 0 ? Math.max(0, Math.min(1, positionMs / durationMs)) : 0,
   );

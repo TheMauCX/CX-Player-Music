@@ -68,8 +68,8 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { HistoryEntry, TrackRow } from '../lib/ipc/types';
-  import { trackGet } from '../lib/ipc';
+  import type { DailyActivityResult, HistoryEntry, TrackRow } from '../lib/ipc/types';
+  import { statsDailyActivity, trackGet } from '../lib/ipc';
   import { formatDuration } from '../lib/mock/data';
   import { libraryStore, playerStore } from '../lib/stores';
   import Icon from '../lib/components/Icon.svelte';
@@ -87,7 +87,58 @@
   let confirmIds = $state<number[] | null>(null);
   let isDeleting = $state(false);
   let deleteError = $state<string | null>(null);
+  let activity = $state<DailyActivityResult | null>(null);
+  let selectedDayKey = $state<string | null>(null);
   let loadSeq = 0;
+
+  interface HeatmapCell {
+    key: string;
+    plays: number;
+    level: 0 | 1 | 2 | 3 | 4;
+  }
+
+  const heatmapCells = $derived.by<HeatmapCell[]>(() => {
+    const totalDays = 364;
+    const byDay = new Map<string, number>();
+    let maxPlays = 0;
+    for (const pt of activity?.days ?? []) {
+      byDay.set(pt.day, pt.plays);
+      if (pt.plays > maxPlays) maxPlays = pt.plays;
+    }
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const cells: HeatmapCell[] = [];
+    for (let i = totalDays - 1; i >= 0; i -= 1) {
+      const d = new Date(today.getTime() - i * 86_400_000);
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      const key = `${yyyy}-${mm}-${dd}`;
+      const plays = byDay.get(key) ?? 0;
+      let level: 0 | 1 | 2 | 3 | 4 = 0;
+      if (plays > 0 && maxPlays > 0) {
+        const ratio = plays / maxPlays;
+        level = ratio > 0.75 ? 4 : ratio > 0.45 ? 3 : ratio > 0.2 ? 2 : 1;
+      }
+      cells.push({ key, plays, level });
+    }
+    return cells;
+  });
+
+  function selectHeatmapDay(dayKey: string) {
+    if (selectedDayKey === dayKey) {
+      selectedDayKey = null;
+      preset = 'all';
+      customFrom = '';
+      customTo = '';
+    } else {
+      selectedDayKey = dayKey;
+      preset = 'custom';
+      customFrom = dayKey;
+      customTo = dayKey;
+    }
+    applyFilters();
+  }
 
   const entries = $derived(libraryStore.history);
   const total = $derived(libraryStore.historyTotal);
@@ -223,6 +274,11 @@
 
   onMount(() => {
     void load();
+    void statsDailyActivity(365)
+      .then((res) => {
+        activity = res;
+      })
+      .catch(() => {});
   });
 </script>
 
@@ -234,6 +290,52 @@
     </div>
   </header>
 
+  <!-- Mapa de actividad de los últimos 12 meses (clic en un día filtra esa fecha) -->
+  <section class="heatmap-panel" aria-label="Actividad de los últimos 12 meses">
+    <div class="heatmap-header">
+      <h2 class="heatmap-title">Últimos 12 meses</h2>
+      <div class="heatmap-meta mono-num">
+        {#if activity && activity.currentStreakDays > 0}
+          <span class="streak-pill">
+            {activity.currentStreakDays}
+            {activity.currentStreakDays === 1 ? 'día seguido' : 'días seguidos'}
+          </span>
+        {/if}
+        {#if activity}
+          <span>{activity.activeDays} días activos</span>
+        {/if}
+      </div>
+    </div>
+    <div class="heatmap-grid" role="group" aria-label="Calendario de escuchas por día">
+      {#each heatmapCells as cell (cell.key)}
+        <button
+          type="button"
+          class="hm-cell level-{cell.level}"
+          class:is-selected={selectedDayKey === cell.key}
+          onclick={() => selectHeatmapDay(cell.key)}
+          title="{cell.key}: {cell.plays} {cell.plays === 1 ? 'reproducción' : 'reproducciones'}"
+          aria-label="Filtrar día {cell.key}, {cell.plays} reproducciones"
+        ></button>
+      {/each}
+    </div>
+    <div class="heatmap-footer">
+      <span class="heatmap-hint">
+        {selectedDayKey
+          ? `Mostrando escuchas del ${selectedDayKey}`
+          : 'Haz clic en cualquier día para ver qué escuchaste.'}
+      </span>
+      {#if selectedDayKey}
+        <button
+          type="button"
+          class="clear-day-btn"
+          onclick={() => selectHeatmapDay(selectedDayKey ?? '')}
+        >
+          Quitar filtro de día
+        </button>
+      {/if}
+    </div>
+  </section>
+
   <!-- Filtros por rango -->
   <div class="history-filters" role="group" aria-label="Filtros del historial">
     <label class="filter-field">
@@ -243,6 +345,7 @@
         value={preset}
         onchange={(e) => {
           preset = e.currentTarget.value as HistoryRangePreset;
+          if (preset !== 'custom') selectedDayKey = null;
           applyFilters();
         }}
       >
@@ -459,6 +562,120 @@
     overflow-y: auto;
     user-select: none;
     background-color: var(--surface);
+  }
+
+  .heatmap-panel {
+    background-color: var(--surface);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--neu-raised);
+    border: 1px solid var(--divider);
+    padding: var(--space-4) var(--space-5);
+    margin-bottom: var(--space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .heatmap-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  .heatmap-title {
+    margin: 0;
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    color: var(--text-primary);
+  }
+
+  .heatmap-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+  }
+
+  .streak-pill {
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-control);
+    background-color: var(--brand-magenta-subtle);
+    color: var(--text-accent);
+    font-weight: var(--fw-bold);
+  }
+
+  .heatmap-grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(7, 1fr);
+    gap: 3px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .hm-cell {
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    border: none;
+    padding: 0;
+    background-color: var(--surface-row-hover);
+    cursor: pointer;
+    transition: transform var(--dur-fast) var(--ease-out);
+  }
+
+  .hm-cell:hover {
+    transform: scale(1.25);
+    outline: 1px solid var(--text-primary);
+  }
+
+  .hm-cell.level-1 {
+    background-color: color-mix(in srgb, var(--brand-magenta) 28%, var(--surface-row-hover));
+  }
+
+  .hm-cell.level-2 {
+    background-color: color-mix(in srgb, var(--brand-magenta) 52%, var(--surface-row-hover));
+  }
+
+  .hm-cell.level-3 {
+    background-color: color-mix(in srgb, var(--brand-magenta) 76%, var(--surface-row-hover));
+  }
+
+  .hm-cell.level-4 {
+    background-color: var(--brand-magenta);
+  }
+
+  .hm-cell.is-selected {
+    outline: 2px solid var(--text-primary);
+    outline-offset: 1px;
+  }
+
+  .heatmap-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  .heatmap-hint {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+  }
+
+  .clear-day-btn {
+    border: 1px solid var(--divider);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised-sm);
+    color: var(--text-accent);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    padding: var(--space-1) var(--space-3);
+    border-radius: var(--radius-control);
+    cursor: pointer;
   }
 
   .history-header {

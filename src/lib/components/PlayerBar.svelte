@@ -60,13 +60,18 @@
     onOpenMiniPlayer,
   }: Props = $props();
 
-  const durationMs = $derived(track?.durationMs ?? 180000);
+  const durationMs = $derived(
+    (track && track.id === playerStore.currentTrack?.id ? playerStore.durationMs : null) ??
+      track?.durationMs ??
+      0,
+  );
   const progressRatio = $derived(
     durationMs > 0 ? Math.max(0, Math.min(1, positionMs / durationMs)) : 0,
   );
   const artworkSrc = $derived(coverSrc(track?.artworkPath));
+  const isOnlineTrack = $derived(Boolean(track && track.id <= 0));
   const currentTimeText = $derived(formatDuration(positionMs));
-  const totalDurationText = $derived(formatDuration(durationMs));
+  const totalDurationText = $derived(durationMs > 0 ? formatDuration(durationMs) : '--:--');
 
   let previousVolume = $state(80);
   let isSleepMenuOpen = $state(false);
@@ -179,7 +184,7 @@
     >
       <div class="cover-art-inner">
         {#if artworkSrc}
-          <img class="cover-art-img" src={artworkSrc} alt="" draggable="false" />
+          <img class="cover-art-img" src={artworkSrc} alt="" draggable="false" decoding="async" />
         {:else if track?.artist === 'MauCX'}
           <StarIndicator active={isPlaying} size={22} />
         {:else}
@@ -213,7 +218,7 @@
       </div>
     </div>
 
-    {#if track}
+    {#if track && !isOnlineTrack}
       <button
         type="button"
         class="fav-toggle-btn"
@@ -356,42 +361,44 @@
           </button>
         {/if}
 
-        <div class="audio-quick-wrap">
-          <button
-            type="button"
-            class="sleep-toggle-btn quick-audio-btn"
-            class:is-active={isAudioPathOpen}
-            onclick={toggleAudioPathPopover}
-            aria-expanded={isAudioPathOpen}
-            title="Ruta de audio"
-            aria-label="Ruta de audio"
-          >
-            <Icon name="disc" size={14} />
-          </button>
-          <AudioPathPanel open={isAudioPathOpen} onClose={() => (isAudioPathOpen = false)} />
-        </div>
+        {#if !isOnlineTrack}
+          <div class="audio-quick-wrap">
+            <button
+              type="button"
+              class="sleep-toggle-btn quick-audio-btn"
+              class:is-active={isAudioPathOpen}
+              onclick={toggleAudioPathPopover}
+              aria-expanded={isAudioPathOpen}
+              title="Ruta de audio"
+              aria-label="Ruta de audio"
+            >
+              <Icon name="disc" size={14} />
+            </button>
+            <AudioPathPanel open={isAudioPathOpen} onClose={() => (isAudioPathOpen = false)} />
+          </div>
 
-        <!-- WP50: marcadores de la pista actual -->
-        <div class="audio-quick-wrap">
-          <button
-            type="button"
-            class="sleep-toggle-btn quick-audio-btn"
-            class:is-active={isBookmarksOpen}
-            onclick={toggleBookmarksPopover}
-            aria-expanded={isBookmarksOpen}
-            title="Marcadores"
-            aria-label="Marcadores de la pista"
-          >
-            <Icon name="tag" size={14} />
-          </button>
-          <BookmarksPopover
-            open={isBookmarksOpen}
-            {track}
-            {positionMs}
-            onSeek={(targetMs) => onSeek?.(targetMs)}
-            onClose={() => (isBookmarksOpen = false)}
-          />
-        </div>
+          <!-- WP50: marcadores de la pista actual (solo pistas locales en SQLite) -->
+          <div class="audio-quick-wrap">
+            <button
+              type="button"
+              class="sleep-toggle-btn quick-audio-btn"
+              class:is-active={isBookmarksOpen}
+              onclick={toggleBookmarksPopover}
+              aria-expanded={isBookmarksOpen}
+              title="Marcadores"
+              aria-label="Marcadores de la pista"
+            >
+              <Icon name="tag" size={14} />
+            </button>
+            <BookmarksPopover
+              open={isBookmarksOpen}
+              {track}
+              {positionMs}
+              onSeek={(targetMs) => onSeek?.(targetMs)}
+              onClose={() => (isBookmarksOpen = false)}
+            />
+          </div>
+        {/if}
       </div>
     </div>
 
@@ -518,8 +525,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    width: 270px;
-    flex-shrink: 0;
+    flex: 0 1 250px;
+    min-width: 180px;
   }
 
   .cover-art-container {
@@ -685,8 +692,9 @@
 
   /* Center column */
   .playerbar-center {
-    flex: 1;
-    max-width: 660px;
+    flex: 1 1 320px;
+    min-width: 0;
+    max-width: 620px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -697,9 +705,11 @@
   .transport-controls-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
+    gap: var(--space-3);
     width: 100%;
-    max-width: 440px;
+    max-width: 480px;
+    flex-wrap: nowrap;
   }
 
   .transport-main-btns {
@@ -917,12 +927,12 @@
     text-align: center;
   }
 
-  /* Right column */
+  /* Right column: ancho automático para que jamás invada la barra de progreso central */
   .playerbar-right {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    width: 270px;
+    width: auto;
     justify-content: flex-end;
     flex-shrink: 0;
   }

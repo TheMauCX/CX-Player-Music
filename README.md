@@ -38,7 +38,31 @@ Cambia toda la apariencia sin tocar tu biblioteca: **Neumórfico**, **Retro JP**
 
 ---
 
-## ✨ Novedades de la versión 1.4
+## ✨ Novedades de la versión 1.5
+
+**☁️ Explorar Online (híbrido InnerTube + yt-dlp)**
+
+- Busca música en directo con **YouTube Music InnerTube** (búsqueda rápida, sugerencias de autocompletado en vivo e historial reciente en desplegable) sin interferir con tu biblioteca local.
+- Reproduce en tiempo real con **StreamBuffer** dedicado, cola de reproducción online integrada en el cajón de cola y soporte para **portadas animadas y videoclips 720p** sincronizados.
+- Descarga pistas y playlists completas de YouTube (M4A/AAC) con opción de crear automáticamente la playlist en tu biblioteca.
+
+**🌌 Modo inmersivo dinámico**
+
+- Fondo animado **frosted glass** que reacciona a los colores de la portada y a la energía de la canción (siempre oscuro cinematográfico).
+- Letras sincronizadas palabra por palabra con desenfoque progresivo y selección de proveedor (**Better Lyrics**, **LyricsPlus**, **LRCLIB**, **lrc.red**), además de opción para ocultar/mostrar letras desde el menú.
+- Alineación unificada de la barra superior entre los modos **Disco**, **Letras** e **Inmersivo**.
+
+**🎨 Rediseño de interfaz y personalización**
+
+- Nueva vista de **Inicio** predeterminada al abrir la app (al abrir un archivo de audio externo va directo a **Ahora suena**).
+- Nuevo grupo colapsable **Catálogo** (Álbumes, Artistas, Géneros y Años) en el menú lateral con respuesta fluida a clic y hover.
+- Editor de **columnas visibles** en Ajustes → Biblioteca, redimensionamiento de columnas y ordenamiento persistente por fecha de modificación.
+- **Visualizadores renovados** (Wired, Retro TV, Trippy, Dimension Glitch) y **animaciones fluidas de interfaz** aceleradas por GPU (desactivables en Ajustes).
+- Utilidades compactas de **Enlaces**, **Bucle A–B** y **Sleep Timer** en popovers ligeros y menú contextual responsivo con scroll y eliminación directa de archivos del PC con confirmación.
+
+---
+
+## 🗂️ Novedades de la versión 1.4
 
 **🏷️ Metadatos en línea** (opcional, solo cuando tú lo pides)
 

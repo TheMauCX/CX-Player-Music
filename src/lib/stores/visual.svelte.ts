@@ -164,10 +164,12 @@ export class VisualStore {
     this.lyricsMessageTrackId = trackId;
     try {
       const lyrics = await trackGetLyrics(trackId, true);
-      if (playerStore.currentTrackId === trackId) playerStore.lyrics = lyrics;
+      if (playerStore.currentTrackId === trackId || playerStore.currentTrack?.id === trackId) {
+        playerStore.lyrics = lyrics;
+      }
       if (lyrics.source === 'none' && !hasLyrics(lyrics)) {
         this.lyricsFetchState = 'notFound';
-        this.lyricsMessage = 'LRCLIB no tiene letras para esta pista.';
+        this.lyricsMessage = 'No se encontraron letras sincronizadas para esta pista.';
       } else {
         this.lyricsFetchState = 'idle';
       }
@@ -187,7 +189,9 @@ export class VisualStore {
     if (!path) return null;
     try {
       const lyrics = await lyricsImport(trackId, path);
-      if (playerStore.currentTrackId === trackId) playerStore.lyrics = lyrics;
+      if (playerStore.currentTrackId === trackId || playerStore.currentTrack?.id === trackId) {
+        playerStore.lyrics = lyrics;
+      }
       this.lyricsFetchState = 'idle';
       return lyrics;
     } catch (err) {

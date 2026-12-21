@@ -17,8 +17,9 @@ use crate::events;
 use crate::library::loudness;
 use crate::library::watcher::LibraryWatcher;
 use crate::state::{
-    AppState, DuplicateGroup, GenreSummary, HistoryQueryParams, HistoryQueryResult, LoudnessPhase,
-    Settings, StatsRangeParams, StatsSummary, TopArtist, TopTrack, YearSummary,
+    AppState, DailyActivityResult, DuplicateGroup, GenreSummary, HistoryQueryParams,
+    HistoryQueryResult, LibraryCounts, LibraryStorageSummary, LoudnessPhase, Settings,
+    StatsRangeParams, StatsSummary, TopArtist, TopTrack, TracksQueryParams, YearSummary,
 };
 
 // ---------------------------------------------------------------------------
@@ -103,6 +104,21 @@ pub fn library_list_genres(state: tauri::State<'_, AppState>) -> AppResult<Vec<G
 #[tauri::command]
 pub fn library_list_years(state: tauri::State<'_, AppState>) -> AppResult<Vec<YearSummary>> {
     state.db.read(repo_tracks::list_years)
+}
+
+#[tauri::command]
+pub fn library_counts(state: tauri::State<'_, AppState>) -> AppResult<LibraryCounts> {
+    state.db.read(repo_tracks::library_counts)
+}
+
+#[tauri::command]
+pub fn tracks_query_ids(
+    state: tauri::State<'_, AppState>,
+    params: TracksQueryParams,
+) -> AppResult<Vec<i64>> {
+    state
+        .db
+        .read(|conn| repo_tracks::tracks_query_ids(conn, &params))
 }
 
 #[tauri::command]
@@ -319,6 +335,23 @@ pub fn stats_summary(
     state
         .db
         .read(|conn| repo_stats::stats_summary(conn, &range))
+}
+
+#[tauri::command]
+pub fn stats_daily_activity(
+    state: tauri::State<'_, AppState>,
+    days: Option<i64>,
+) -> AppResult<DailyActivityResult> {
+    state
+        .db
+        .read(|conn| repo_stats::stats_daily_activity(conn, days.unwrap_or(365)))
+}
+
+#[tauri::command]
+pub fn library_storage_summary(
+    state: tauri::State<'_, AppState>,
+) -> AppResult<LibraryStorageSummary> {
+    state.db.read(repo_stats::library_storage_summary)
 }
 
 #[cfg(test)]

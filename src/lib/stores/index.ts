@@ -5,3 +5,4 @@ export * from './playlists.svelte';
 export * from './settings.svelte';
 export * from './visual.svelte';
 export * from './downloads.svelte';
+export * from './explore.svelte';

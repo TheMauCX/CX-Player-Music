@@ -95,14 +95,18 @@
     };
   });
 
-  // Auto-scroll centrado al verso activo
+  // Auto-scroll centrado al verso activo SOLO dentro del contenedor de letras (sin mover la ventana)
   $effect(() => {
     if (!isEditing && !isSyncing && scrollContainerEl && activeLineIndex >= 0) {
       const activeEl = scrollContainerEl.querySelector<HTMLElement>('[data-active="true"]');
-      activeEl?.scrollIntoView({
-        behavior: reducedMotion ? 'auto' : 'smooth',
-        block: 'center',
-      });
+      if (activeEl) {
+        const targetTop =
+          activeEl.offsetTop - scrollContainerEl.clientHeight / 2 + activeEl.offsetHeight / 2;
+        scrollContainerEl.scrollTo({
+          top: Math.max(0, targetTop),
+          behavior: reducedMotion ? 'auto' : 'smooth',
+        });
+      }
     }
   });
 

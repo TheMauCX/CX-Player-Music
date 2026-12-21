@@ -39,6 +39,7 @@
 <script lang="ts">
   import { DEFAULT_SETTINGS, pickFolderDialog } from '../../ipc';
   import { settingsStore } from '../../stores';
+  import { LIBRARY_COLUMN_OPTIONS, tableColumnsStore } from '../../stores/table-columns.svelte';
   import NeuPanel from '../NeuPanel.svelte';
   import NeuToggle from '../NeuToggle.svelte';
   import NeuButton from '../NeuButton.svelte';
@@ -370,6 +371,36 @@
       />
     </div>
 
+    <!-- Columnas visibles en listas locales (Canciones, Carpetas, Playlists) -->
+    <div class="setting-block setting-row-searchable">
+      <div class="columns-header-row">
+        <div class="setting-text">
+          <span class="setting-name">Columnas visibles en listas</span>
+          <span class="setting-hint">
+            Elige qué columnas mostrar en Canciones, Carpetas, Favoritos y Playlists.
+          </span>
+        </div>
+        <NeuButton variant="ghost" size="sm" onclick={() => tableColumnsStore.reset()}>
+          Restablecer
+        </NeuButton>
+      </div>
+      <div class="columns-toggle-grid" role="group" aria-label="Columnas visibles en listas">
+        {#each LIBRARY_COLUMN_OPTIONS as col (col.key)}
+          {@const active = tableColumnsStore.visible[col.key]}
+          <button
+            type="button"
+            class="col-toggle-pill"
+            class:is-active={active}
+            aria-pressed={active}
+            onclick={() => tableColumnsStore.toggle(col.key)}
+          >
+            <Icon name={active ? 'check' : 'plus'} size={12} />
+            <span>{col.label}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
+
     <!-- Duplicados y perdidas -->
     <div class="setting-row">
       <div class="setting-text">
@@ -557,6 +588,64 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+  }
+
+  .columns-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  .columns-toggle-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+  }
+
+  .col-toggle-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: var(--radius-control);
+    border: var(--control-border);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised-sm);
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
+  }
+
+  .col-toggle-pill:hover {
+    color: var(--text-primary);
+    transform: translateY(-1px);
+  }
+
+  .col-toggle-pill.is-active {
+    color: var(--brand-magenta-soft);
+    background-color: var(--brand-magenta-subtle);
+    font-weight: var(--fw-bold);
+  }
+
+  :global([data-style='bw']) .col-toggle-pill {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-sm);
+  }
+
+  :global([data-style='bw']) .col-toggle-pill.is-active {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
   }
 
   .chip {

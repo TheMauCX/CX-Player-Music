@@ -4,6 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CX Player</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background-color: #1f1c24;
+        color: #ece8f0;
+      }
+    </style>
+    <script>
+      try {
+        var c = localStorage.getItem('cx-boot-surface');
+        if (c) {
+          document.documentElement.style.backgroundColor = c;
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="app"></div>

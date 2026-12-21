@@ -13,6 +13,13 @@ import VisualizerCanvas, {
   shouldEnableVisualizer,
   VIZ_BAND_COUNT,
 } from './lib/components/VisualizerCanvas.svelte';
+import VisualizerView from './views/VisualizerView.svelte';
+import {
+  createStageVizState,
+  readStagePalette,
+  STAGE_MODES,
+  updateKickPhysics,
+} from './lib/visualizer/stage-renderers';
 import {
   getActiveVizConsumersCount,
   getMockVizEnabled,
@@ -147,5 +154,49 @@ describe('WP14: Visualizador espectral FFT 64 bandas y control de consumo', () =
     expect(vizSource).toContain('onclick={ontoggle}');
     expect(vizSource).toContain('cursor: pointer;');
     expect(vizSource).toContain('box-shadow: var(--glow-active);');
+  });
+
+  it('VisualizerView exposes the active visualizers (Wired, Retro TV, Trip, Dimension Glitch, Halo, Ondas, Barras) without Zen/Liquid/Aurora/Nebula', () => {
+    const ids = STAGE_MODES.map((m) => m.id);
+    expect(ids).toEqual(['wired', 'retro-tv', 'trip', 'dimension-glitch', 'halo', 'waves', 'bars']);
+    expect(ids).not.toContain('zen');
+    expect(ids).not.toContain('liquid');
+    expect(ids).not.toContain('aurora');
+    expect(ids).not.toContain('nebula');
+
+    const rendered = render(VisualizerView, { props: { isPlaying: true } });
+    expect(rendered.body).toContain('Wired');
+    expect(rendered.body).toContain('Retro TV');
+    expect(rendered.body).toContain('Trip');
+    expect(rendered.body).toContain('Dimension Glitch');
+    expect(rendered.body).not.toContain('Zen');
+    expect(rendered.body).not.toContain('Líquido');
+    expect(rendered.body).not.toContain('Aurora');
+    expect(rendered.body).not.toContain('Nebula');
+  });
+
+  it('updateKickPhysics produces a smooth kick bounce and decelerates smoothly on pause', () => {
+    const state = createStageVizState();
+    const quiet = new Float32Array(VIZ_BAND_COUNT);
+    const kick = new Float32Array(VIZ_BAND_COUNT);
+    for (let i = 0; i < 6; i += 1) kick[i] = 0.85;
+
+    const initial = updateKickPhysics(state, quiet, true);
+    expect(initial).toBe(0);
+
+    const onKick = updateKickPhysics(state, kick, true);
+    expect(onKick).toBeGreaterThan(0.1);
+    expect(onKick).toBeLessThanOrEqual(1.15);
+
+    let decayed = onKick;
+    for (let f = 0; f < 40; f += 1) {
+      decayed = updateKickPhysics(state, quiet, false);
+    }
+    expect(decayed).toBeLessThan(onKick * 0.25);
+    expect(state.activityFade).toBeLessThan(0.05);
+
+    const palette = readStagePalette();
+    expect(palette.crtCyan.length).toBeGreaterThan(0);
+    expect(palette.wiredLine.length).toBeGreaterThan(0);
   });
 });

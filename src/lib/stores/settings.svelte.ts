@@ -22,6 +22,7 @@ import type {
   DownloadSettings,
   DspConfig,
   EqState,
+  OnlineStreamEngine,
   Settings,
   ThemeMode,
   UiStyle,
@@ -91,6 +92,14 @@ export class SettingsStore {
     return this.settings.miniPlayerAlwaysOnTop ?? true;
   }
 
+  get minimizeToMiniPlayer(): boolean {
+    return this.settings.minimizeToMiniPlayer ?? true;
+  }
+
+  get openFileFocusNowPlaying(): boolean {
+    return this.settings.openFileFocusNowPlaying ?? true;
+  }
+
   get current(): Settings {
     return this.settings;
   }
@@ -133,6 +142,18 @@ export class SettingsStore {
 
   get downloads(): DownloadSettings {
     return normalizeDownloadSettings(this.settings.downloads ?? DEFAULT_DOWNLOAD_SETTINGS);
+  }
+
+  get animatedCovers(): boolean {
+    return this.settings.animatedCovers ?? true;
+  }
+
+  get onlineEnabled(): boolean {
+    return this.settings.onlineEnabled ?? true;
+  }
+
+  get onlineStreamEngine(): OnlineStreamEngine {
+    return this.settings.onlineStreamEngine ?? 'innertube';
   }
 
   async init(): Promise<void> {
@@ -200,6 +221,14 @@ export class SettingsStore {
 
   async setMiniPlayerAlwaysOnTop(miniPlayerAlwaysOnTop: boolean): Promise<void> {
     await this.update({ miniPlayerAlwaysOnTop });
+  }
+
+  async setMinimizeToMiniPlayer(minimizeToMiniPlayer: boolean): Promise<void> {
+    await this.update({ minimizeToMiniPlayer });
+  }
+
+  async setOpenFileFocusNowPlaying(openFileFocusNowPlaying: boolean): Promise<void> {
+    await this.update({ openFileFocusNowPlaying });
   }
 
   async setAutoCheckUpdates(enabled: boolean): Promise<void> {
@@ -271,6 +300,17 @@ export class SettingsStore {
       if (scale !== this.appliedScale) {
         this.appliedScale = scale;
         void applyUiScale(scale);
+      }
+      try {
+        const surface = getComputedStyle(document.documentElement)
+          .getPropertyValue('--surface')
+          .trim();
+        if (surface) {
+          localStorage.setItem('cx-boot-surface', surface);
+          document.documentElement.style.backgroundColor = surface;
+        }
+      } catch {
+        // Sin localStorage o sin estilos computados en entorno de pruebas.
       }
     }
   }

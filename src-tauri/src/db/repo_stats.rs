@@ -6,8 +6,9 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{AppError, AppResult};
 use crate::state::{
-    HistoryEntry, HistoryQueryParams, HistoryQueryResult, OnThisDayGroup, StatsRangeParams,
-    StatsSummary, TopArtist, TopGenre, TopTrack, WrappedReport,
+    CodecBreakdown, DailyActivityPoint, DailyActivityResult, HistoryEntry, HistoryQueryParams,
+    HistoryQueryResult, LibraryStorageSummary, OnThisDayGroup, StatsRangeParams, StatsSummary,
+    TopArtist, TopGenre, TopTrack, WrappedReport,
 };
 
 /// Límite máximo de `HistoryQueryParams.limit`.
@@ -522,6 +523,144 @@ fn longest_streak(sorted_unique_days: &[i64]) -> i64 {
         previous = Some(day);
     }
     best
+}
+
+/// Actividad diaria (últimos `days` días en hora local) para heatmaps y rachas.
+pub fn stats_daily_activity(conn: &Connection, days: i64) -> AppResult<DailyActivityResult> {
+    let clamped = days.clamp(1, 730);
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let from_secs = now_secs.saturating_sub(clamped * 86_400);
+
+    let mut stmt = conn.prepare(
+        r#"
+        SELECT
+            date(played_at, 'unixepoch', 'localtime') AS day_str,
+            CAST(julianday(date(played_at, 'unixepoch', 'localtime')) AS INTEGER) AS julian_day,
+            COUNT(*) AS plays,
+            COALESCE(SUM(listened_ms), 0) AS listened_ms
+        FROM play_event
+        WHERE skipped = 0 AND played_at >= ?1
+        GROUP BY day_str
+        ORDER BY day_str ASC;
+        "#,
+    )?;
+    let rows = stmt.query_map([from_secs], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+        ))
+    })?;
+
+    let mut points = Vec::new();
+    let mut julian_days = Vec::new();
+    for row in rows {
+        let (day, julian, plays, listened_ms) = row?;
+        points.push(DailyActivityPoint {
+            day,
+            plays,
+            listened_ms,
+        });
+        julian_days.push(julian);
+    }
+
+    let today_julian: i64 = conn.query_row(
+        "SELECT CAST(julianday(date('now', 'localtime')) AS INTEGER);",
+        [],
+        |r| r.get(0),
+    )?;
+    let longest_streak_days = longest_streak(&julian_days);
+    let mut current_streak_days = 0i64;
+    if let Some(&last_day) = julian_days.last() {
+        if last_day == today_julian || last_day == today_julian - 1 {
+            current_streak_days = 1;
+            let mut cursor = last_day;
+            for &prev in julian_days.iter().rev().skip(1) {
+                if prev == cursor - 1 {
+                    current_streak_days += 1;
+                    cursor = prev;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    let active_days = points.len() as i64;
+    Ok(DailyActivityResult {
+        days: points,
+        current_streak_days,
+        longest_streak_days,
+        active_days,
+    })
+}
+
+/// Resumen de almacenamiento, duración y distribución de códecs de la biblioteca activa.
+pub fn library_storage_summary(conn: &Connection) -> AppResult<LibraryStorageSummary> {
+    let mut stmt = conn.prepare(
+        r#"
+        SELECT
+            UPPER(COALESCE(NULLIF(TRIM(codec), ''), 'OTHER')) AS codec_name,
+            COUNT(*) AS cnt,
+            COALESCE(SUM(size), 0) AS total_bytes,
+            COALESCE(SUM(COALESCE(duration_ms, 0)), 0) AS total_dur
+        FROM track
+        WHERE missing = 0
+        GROUP BY codec_name
+        ORDER BY cnt DESC, codec_name ASC;
+        "#,
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+        ))
+    })?;
+
+    let mut codecs = Vec::new();
+    let mut total_tracks = 0i64;
+    let mut total_bytes = 0i64;
+    let mut total_duration_ms = 0i64;
+    let mut lossless_tracks = 0i64;
+
+    for row in rows {
+        let (codec, count, bytes, dur) = row?;
+        total_tracks += count;
+        total_bytes += bytes;
+        total_duration_ms += dur;
+        if matches!(
+            codec.as_str(),
+            "FLAC" | "WAV" | "ALAC" | "AIFF" | "AIF" | "PCM" | "APE" | "WV" | "DSD"
+        ) {
+            lossless_tracks += count;
+        }
+        codecs.push(CodecBreakdown {
+            codec,
+            count,
+            bytes,
+        });
+    }
+
+    let lossless_pct = if total_tracks > 0 {
+        ((lossless_tracks as f64 / total_tracks as f64) * 1000.0).round() / 10.0
+    } else {
+        0.0
+    };
+
+    Ok(LibraryStorageSummary {
+        total_tracks,
+        total_duration_ms,
+        total_bytes,
+        lossless_tracks,
+        lossless_pct,
+        codecs,
+    })
 }
 
 /// "En este día": pistas escuchadas el mismo día y mes (hora local) que `date` en años

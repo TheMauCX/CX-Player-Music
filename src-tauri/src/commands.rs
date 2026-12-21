@@ -15,6 +15,7 @@ pub mod integrations;
 pub mod library_v3;
 pub mod lyrics_visual;
 pub mod metadata;
+pub mod online;
 pub mod subsonic;
 
 use crate::audio::AudioCommand;
@@ -195,6 +196,8 @@ pub fn play_track_internal<R: tauri::Runtime>(
 
     // WP44 (§2.11): cierra la escucha de la pista anterior antes de cambiar de pista.
     audio_v3::finish_listen(app, state);
+    // Cancela cualquier stream online o descarga de completado antes de pasar a pista local.
+    crate::online::resolver::cancel_active_online_stream();
 
     *state.current_track_id.lock().unwrap() = Some(track_id);
     *state.duration_ms.lock().unwrap() = track.duration_ms;
@@ -222,7 +225,9 @@ pub fn play_track_internal<R: tauri::Runtime>(
     audio_v3::begin_listen(state, track_id, track.duration_ms);
     crate::hooks::on_now_playing(app, track_id);
 
-    if track.duration_ms.unwrap_or(0) >= 1_200_000 && track.resume_pos_ms.unwrap_or(0) > 5_000 {
+    let start_pos_ms = if track.duration_ms.unwrap_or(0) >= 1_200_000
+        && track.resume_pos_ms.unwrap_or(0) > 5_000
+    {
         let resume_pos = track.resume_pos_ms.unwrap() as u64;
         *state.last_position_ms.lock().unwrap() = resume_pos;
         let _ = state
@@ -230,7 +235,10 @@ pub fn play_track_internal<R: tauri::Runtime>(
             .lock()
             .unwrap()
             .send(AudioCommand::Seek(Duration::from_millis(resume_pos)));
-    }
+        resume_pos
+    } else {
+        0
+    };
 
     refresh_next_preload(state);
 
@@ -241,6 +249,12 @@ pub fn play_track_internal<R: tauri::Runtime>(
         volume: *state.volume.lock().unwrap(),
     };
     let _ = events::emit_player_state(app, &state_event);
+    let _ = events::emit_player_position(
+        app,
+        &PlayerPositionEvent {
+            position_ms: start_pos_ms,
+        },
+    );
 
     trigger_drive_preread(Arc::clone(&state.db), Arc::clone(&state.queue));
     save_session_snapshot(state);
@@ -636,12 +650,149 @@ pub fn track_set_favorite(
     Ok(())
 }
 
+/// Elimina permanentemente del disco una pista local y la quita de la biblioteca, playlists y cola.
+#[tauri::command]
+pub fn track_delete_file<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    id: i64,
+) -> AppResult<bool> {
+    let detail = state
+        .db
+        .read(|conn| repo_tracks::get_track_detail(conn, id))?;
+    if detail.root_kind != RootKind::Local {
+        return Err(AppError::InvalidInput(
+            "Solo se pueden borrar del PC archivos de carpetas locales.".into(),
+        ));
+    }
+
+    let was_playing_this = state
+        .current_track_id
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|cur| cur == id);
+    if was_playing_this {
+        audio_v3::finish_listen(&app, &state);
+        if let Ok(audio) = state.audio_engine.lock() {
+            let _ = audio.send(AudioCommand::SetNext(None));
+            let _ = audio.send(AudioCommand::Stop);
+        }
+        if let Ok(mut cur) = state.current_track_id.lock() {
+            *cur = None;
+        }
+        if let Ok(mut st) = state.status.lock() {
+            *st = PlayerStatus::Stopped;
+        }
+        if let Ok(mut pos) = state.last_position_ms.lock() {
+            *pos = 0;
+        }
+        let evt = PlayerStateEvent {
+            status: PlayerStatus::Stopped,
+            track_id: None,
+            duration_ms: None,
+            volume: state.volume.lock().map(|g| *g).unwrap_or(1.0),
+        };
+        let _ = events::emit_player_state(&app, &evt);
+        let _ = events::emit_player_position(&app, &PlayerPositionEvent { position_ms: 0 });
+        // Breve pausa para que el motor libere el descriptor del archivo en Windows antes de borrarlo.
+        std::thread::sleep(Duration::from_millis(40));
+    }
+
+    let path = PathBuf::from(&detail.path);
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(AppError::Io(format!(
+                "No se pudo eliminar el archivo del disco: {err}"
+            )));
+        }
+    }
+
+    state
+        .db
+        .write(|conn| repo_tracks::remove_tracks(conn, &[id]))?;
+
+    if let Ok(mut q) = state.queue.lock() {
+        let mut idx = q.state().track_ids.len();
+        while idx > 0 {
+            idx -= 1;
+            if q.state().track_ids[idx] == id {
+                q.remove(idx);
+            }
+        }
+        let q_state = q.state().clone();
+        drop(q);
+        let _ = events::emit_queue_changed(&app, &q_state);
+    }
+
+    maybe_trigger_auto_backup(&state.db);
+    save_session_snapshot(&state);
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn track_get_lyrics(
     state: tauri::State<'_, AppState>,
     id: i64,
     fetch_online: Option<bool>,
 ) -> AppResult<LyricsData> {
+    // Pistas online en streaming (`id < 0`): comparten caché y cascada con el modo inmersivo.
+    if id < 0 {
+        let empty = LyricsData {
+            track_id: id,
+            synced_lrc: None,
+            plain_text: None,
+            source: LyricsSource::None,
+        };
+        let Some(meta) = crate::online::resolver::active_online_metadata() else {
+            return Ok(empty);
+        };
+        if let Some(cached) = crate::online::resolver::get_cached_online_lyrics(&meta.video_id) {
+            return Ok(crate::library::lyrics::lyrics_data_from_rich(&cached));
+        }
+        if fetch_online != Some(true) {
+            return Ok(empty);
+        }
+        let duration_s = meta
+            .duration_ms
+            .filter(|ms| *ms > 0)
+            .map(|ms| (ms as u64).div_ceil(1_000));
+        let clean_album = meta.album.as_deref().filter(|a| {
+            let l = a.to_ascii_lowercase();
+            !l.contains("visualizaciones")
+                && !l.contains("reproducciones")
+                && !l.contains("views")
+                && !l.contains("vistas")
+        });
+        for (idx, cand_title) in
+            crate::library::lyrics::normalize_lyrics_title_variants(&meta.title)
+                .iter()
+                .enumerate()
+        {
+            let cand_album = if idx == 0 { clean_album } else { None };
+            if let Some(found) = crate::library::lyrics::fetch_rich_lyrics_cascade(
+                &meta.artist,
+                cand_title,
+                cand_album,
+                duration_s,
+            )
+            .await
+            {
+                let rich = crate::library::lyrics::rich_lyrics_from_extended_lrc(
+                    id,
+                    &found.provider,
+                    found.synced_lrc.as_deref(),
+                    found.plain_text.as_deref(),
+                );
+                crate::online::resolver::put_cached_online_lyrics(meta.video_id, rich.clone());
+                return Ok(crate::library::lyrics::lyrics_data_from_rich(&rich));
+            }
+        }
+        return Ok(empty);
+    }
+
     let detail = state
         .db
         .read(|conn| repo_tracks::get_track_detail(conn, id))?;
@@ -670,9 +821,50 @@ pub async fn track_get_lyrics(
         });
     }
 
-    // v3: LRCLIB solo con petición explícita (`fetchOnline`: el frontend la envía si el usuario
-    // pulsa "Buscar en LRCLIB" o `Settings.lyricsAutoFetch` está activo) y solo si no hay letras.
+    // v3/v6: búsqueda online explícita: prioriza cascada palabra-por-palabra (Better Lyrics →
+    // LyricsPlus → LRCLIB → lrc.red) con normalización de títulos y respaldo en LRCLIB.
     if fetch_online == Some(true) && lyrics.source == LyricsSource::None {
+        let artist = detail
+            .artist
+            .as_deref()
+            .or(detail.album_artist.as_deref())
+            .unwrap_or_default();
+        let title = detail.title.as_deref().unwrap_or_default();
+        let duration_s = detail
+            .duration_ms
+            .filter(|ms| *ms > 0)
+            .map(|ms| (ms as u64).div_ceil(1_000));
+        for (idx, cand_title) in crate::library::lyrics::normalize_lyrics_title_variants(title)
+            .iter()
+            .enumerate()
+        {
+            let cand_album = if idx == 0 {
+                detail.album.as_deref()
+            } else {
+                None
+            };
+            if let Some(found) = crate::library::lyrics::fetch_rich_lyrics_cascade(
+                artist, cand_title, cand_album, duration_s,
+            )
+            .await
+            {
+                let _ = state.db.write(|conn| {
+                    repo_tracks::save_track_lyrics(
+                        conn,
+                        id,
+                        found.synced_lrc.as_deref(),
+                        found.plain_text.as_deref(),
+                    )
+                });
+                maybe_trigger_auto_backup(&state.db);
+                return Ok(LyricsData {
+                    track_id: id,
+                    synced_lrc: found.synced_lrc,
+                    plain_text: found.plain_text,
+                    source: LyricsSource::Lrclib,
+                });
+            }
+        }
         if let Some(found) = lyrics_visual::fetch_lrclib_for_track(&state.db, &detail).await? {
             return Ok(found);
         }
@@ -739,6 +931,7 @@ pub fn player_play_tracks<R: tauri::Runtime>(
     if track_ids.is_empty() {
         return Ok(());
     }
+    crate::online::resolver::cancel_active_online_stream();
     state
         .queue
         .lock()
@@ -792,6 +985,17 @@ pub fn player_toggle<R: tauri::Runtime>(
             let _ = events::emit_player_state(&app, &evt);
         }
         PlayerStatus::Stopped | PlayerStatus::Loading => {
+            let current_id = *state.current_track_id.lock().unwrap();
+            if current_id.is_none() && crate::online::resolver::has_active_online_stream() {
+                if current_status == PlayerStatus::Stopped {
+                    if let Some(path) = crate::online::resolver::last_completed_online_file() {
+                        let audio = state.audio_engine.lock().unwrap();
+                        let _ = audio.send(AudioCommand::SetNext(None));
+                        audio.send(AudioCommand::Play(path))?;
+                    }
+                }
+                return Ok(());
+            }
             let active_id = {
                 let q = state.queue.lock().unwrap();
                 q.current_track_id()
@@ -841,6 +1045,32 @@ pub fn player_prev<R: tauri::Runtime>(
     state: tauri::State<'_, AppState>,
 ) -> AppResult<()> {
     let pos_ms = *state.last_position_ms.lock().unwrap();
+    let is_online = state.current_track_id.lock().unwrap().is_none()
+        && crate::online::resolver::has_active_online_stream();
+    if is_online {
+        match crate::online::resolver::handle_online_seek(0) {
+            crate::online::resolver::OnlineSeekAction::PromoteAndSeek(full_path) => {
+                *state.last_position_ms.lock().unwrap() = 0;
+                let audio = state.audio_engine.lock().unwrap();
+                let _ = audio.send(AudioCommand::SetNext(None));
+                audio.send(AudioCommand::PlayAt(full_path, Duration::from_millis(0)))?;
+            }
+            crate::online::resolver::OnlineSeekAction::Deferred => {
+                return Ok(());
+            }
+            crate::online::resolver::OnlineSeekAction::NormalSeek => {
+                *state.last_position_ms.lock().unwrap() = 0;
+                state
+                    .audio_engine
+                    .lock()
+                    .unwrap()
+                    .send(AudioCommand::Seek(Duration::from_millis(0)))?;
+            }
+        }
+        let pos_evt = PlayerPositionEvent { position_ms: 0 };
+        let _ = events::emit_player_position(&app, &pos_evt);
+        return Ok(());
+    }
     let action = state.queue.lock().unwrap().prev_manual(pos_ms);
     let q_state = state.queue.lock().unwrap().state().clone();
     let _ = events::emit_queue_changed(&app, &q_state);
@@ -870,6 +1100,7 @@ pub fn player_stop<R: tauri::Runtime>(
     state: tauri::State<'_, AppState>,
 ) -> AppResult<()> {
     audio_v3::finish_listen(&app, &state);
+    crate::online::resolver::cancel_active_online_stream();
     state
         .audio_engine
         .lock()
@@ -892,6 +1123,27 @@ pub fn player_stop<R: tauri::Runtime>(
 
 #[tauri::command]
 pub fn player_seek(state: tauri::State<'_, AppState>, position_ms: u64) -> AppResult<()> {
+    let is_online = state.current_track_id.lock().unwrap().is_none()
+        && crate::online::resolver::has_active_online_stream();
+    if is_online {
+        match crate::online::resolver::handle_online_seek(position_ms) {
+            crate::online::resolver::OnlineSeekAction::PromoteAndSeek(full_path) => {
+                *state.last_position_ms.lock().unwrap() = position_ms;
+                let audio = state.audio_engine.lock().unwrap();
+                let _ = audio.send(AudioCommand::SetNext(None));
+                return audio.send(AudioCommand::PlayAt(
+                    full_path,
+                    Duration::from_millis(position_ms),
+                ));
+            }
+            crate::online::resolver::OnlineSeekAction::Deferred => {
+                // La descarga en segundo plano aún está completándose; el salto se aplicará
+                // automáticamente en cuanto termine sin congelar ni emitir error al `StreamPcmSource`.
+                return Ok(());
+            }
+            crate::online::resolver::OnlineSeekAction::NormalSeek => {}
+        }
+    }
     *state.last_position_ms.lock().unwrap() = position_ms;
     state
         .audio_engine
@@ -1494,7 +1746,6 @@ pub fn apply_mini_mode_with_notify<R: tauri::Runtime>(
             if emit_event {
                 let _ = events::emit_enter_mini_mode(app);
             }
-            crate::os::light_tray::set_webview_background(&window, false);
             let _ = window.show();
         }
         MiniModeAction::Exit => {
@@ -1528,7 +1779,6 @@ pub fn apply_mini_mode_with_notify<R: tauri::Runtime>(
             if emit_event {
                 let _ = events::emit_exit_mini_mode(app);
             }
-            crate::os::light_tray::set_webview_background(&window, false);
             let _ = window.show();
             let _ = window.set_focus();
         }

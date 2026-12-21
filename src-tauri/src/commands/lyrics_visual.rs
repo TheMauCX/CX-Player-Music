@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rusqlite::OptionalExtension;
+use tauri::Manager;
 
 use crate::commands::maybe_trigger_auto_backup;
 use crate::db::{repo_tracks, Db};
@@ -18,7 +19,9 @@ use crate::library::cover_fetch::{self, CoverEndpoints};
 use crate::library::covers::process_cover_image;
 use crate::library::lyrics::{self, LRCLIB_GET_URL};
 use crate::library::moodbar::{self, MOODBAR_LEN};
-use crate::state::{AppState, LyricsData, LyricsSource, TrackDetail};
+use crate::state::{
+    AnimatedCoverResult, AppState, LyricsData, LyricsSource, RichLyricsData, TrackDetail,
+};
 
 // ---------------------------------------------------------------------------
 // Letras
@@ -48,6 +51,376 @@ pub fn import_lyrics_for_track(db: &Db, id: i64, source: &Path) -> AppResult<Lyr
         plain_text: plain,
         source: LyricsSource::Local,
     })
+}
+
+/// Resuelve letras enriquecidas (palabra por palabra si existen) usando caché local/incrustada
+/// y, si `fetch_online == Some(true)`, cascada multi-proveedor (Better Lyrics, LyricsPlus,
+/// LRCLIB, lrc.red) guardando el resultado en SQLite.
+async fn fetch_lyrics_with_optional_provider(
+    provider: Option<&str>,
+    artist: &str,
+    title: &str,
+    album: Option<&str>,
+    duration_s: Option<u64>,
+) -> Option<lyrics::MultiProviderLyrics> {
+    let explicit = provider
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("auto"));
+    let title_variants = lyrics::normalize_lyrics_title_variants(title);
+    for (idx, candidate_title) in title_variants.iter().enumerate() {
+        let candidate_album = if idx == 0 { album } else { None };
+        let res = match explicit {
+            Some(p) => {
+                lyrics::fetch_rich_lyrics_from_provider(
+                    p,
+                    artist,
+                    candidate_title,
+                    candidate_album,
+                    duration_s,
+                )
+                .await
+            }
+            None => {
+                lyrics::fetch_rich_lyrics_cascade(
+                    artist,
+                    candidate_title,
+                    candidate_album,
+                    duration_s,
+                )
+                .await
+            }
+        };
+        if res.is_some() {
+            return res;
+        }
+        if idx == 0 && album.is_some() {
+            let no_album = match explicit {
+                Some(p) => {
+                    lyrics::fetch_rich_lyrics_from_provider(
+                        p,
+                        artist,
+                        candidate_title,
+                        None,
+                        duration_s,
+                    )
+                    .await
+                }
+                None => {
+                    lyrics::fetch_rich_lyrics_cascade(artist, candidate_title, None, duration_s)
+                        .await
+                }
+            };
+            if no_album.is_some() {
+                return no_album;
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn lyrics_fetch_rich(
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    fetch_online: Option<bool>,
+    provider: Option<String>,
+) -> AppResult<RichLyricsData> {
+    let explicit_provider = provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("auto"));
+
+    // Pistas online en streaming (`id < 0`): resuelven letras en memoria sin tocar SQLite.
+    if id < 0 {
+        let empty = RichLyricsData {
+            track_id: id,
+            provider: "none".to_string(),
+            word_synced: false,
+            lines: Vec::new(),
+            plain_text: None,
+        };
+        let Some(meta) = crate::online::resolver::active_online_metadata() else {
+            return Ok(empty);
+        };
+        if explicit_provider.is_none() {
+            if let Some(cached) = crate::online::resolver::get_cached_online_lyrics(&meta.video_id)
+            {
+                return Ok(cached);
+            }
+        }
+        if fetch_online != Some(true) && explicit_provider.is_none() {
+            return Ok(empty);
+        }
+        let duration_s = meta
+            .duration_ms
+            .filter(|ms| *ms > 0)
+            .map(|ms| (ms as u64).div_ceil(1_000));
+        let clean_album = meta.album.as_deref().filter(|a| {
+            let l = a.to_ascii_lowercase();
+            !l.contains("visualizaciones")
+                && !l.contains("reproducciones")
+                && !l.contains("views")
+                && !l.contains("vistas")
+        });
+        let Some(found) = fetch_lyrics_with_optional_provider(
+            explicit_provider,
+            &meta.artist,
+            &meta.title,
+            clean_album,
+            duration_s,
+        )
+        .await
+        else {
+            return Ok(empty);
+        };
+        let rich = lyrics::rich_lyrics_from_extended_lrc(
+            id,
+            &found.provider,
+            found.synced_lrc.as_deref(),
+            found.plain_text.as_deref(),
+        );
+        crate::online::resolver::put_cached_online_lyrics(meta.video_id, rich.clone());
+        return Ok(rich);
+    }
+
+    let (detail, cached_lrc, cached_txt) = state.db.read(|conn| {
+        let detail = repo_tracks::get_track_detail(conn, id)?;
+        let (lrc, txt) = repo_tracks::get_track_lyrics_db(conn, id)?;
+        Ok((detail, lrc, txt))
+    })?;
+
+    let local = lyrics::resolve_track_lyrics(id, Path::new(&detail.path), cached_lrc, cached_txt);
+    let local_provider = match local.source {
+        LyricsSource::Local => "local",
+        LyricsSource::Embedded => "embedded",
+        LyricsSource::Lrclib => "lrclib",
+        LyricsSource::None => "none",
+    };
+    let local_rich = lyrics::rich_lyrics_from_extended_lrc(
+        id,
+        local_provider,
+        local.synced_lrc.as_deref(),
+        local.plain_text.as_deref(),
+    );
+
+    if explicit_provider.is_none() && (local_rich.word_synced || fetch_online != Some(true)) {
+        return Ok(local_rich);
+    }
+
+    let artist = detail
+        .artist
+        .as_deref()
+        .or(detail.album_artist.as_deref())
+        .unwrap_or_default();
+    let title = detail.title.as_deref().unwrap_or_default();
+    let duration_s = detail
+        .duration_ms
+        .filter(|ms| *ms > 0)
+        .map(|ms| (ms as u64).div_ceil(1_000));
+
+    let Some(found) = fetch_lyrics_with_optional_provider(
+        explicit_provider,
+        artist,
+        title,
+        detail.album.as_deref(),
+        duration_s,
+    )
+    .await
+    else {
+        return Ok(local_rich);
+    };
+
+    state.db.write(|conn| {
+        repo_tracks::save_track_lyrics(
+            conn,
+            id,
+            found.synced_lrc.as_deref(),
+            found.plain_text.as_deref(),
+        )
+    })?;
+    maybe_trigger_auto_backup(&state.db);
+
+    Ok(lyrics::rich_lyrics_from_extended_lrc(
+        id,
+        &found.provider,
+        found.synced_lrc.as_deref(),
+        found.plain_text.as_deref(),
+    ))
+}
+
+/// Resuelve portada animada local (`cover.mp4`/`cover.webm`) o en caché LRU online (v6).
+#[tauri::command]
+pub async fn artwork_get_animated(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    id: i64,
+    fetch_online: Option<bool>,
+) -> AppResult<AnimatedCoverResult> {
+    let settings = state.db.read(repo_tracks::get_settings)?;
+    let tools_dir = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| state.cache_dir.clone())
+        .join("tools");
+
+    // Pistas online en streaming (`id < 0`): resuelve el videoclip del `video_id` activo.
+    if id < 0 {
+        if fetch_online != Some(true) || !settings.online_enabled {
+            return Ok(AnimatedCoverResult {
+                track_id: id,
+                source: "none".into(),
+                video_path: None,
+                mime: None,
+            });
+        }
+        if let Some(meta) = crate::online::resolver::active_online_metadata() {
+            // 1. Streaming instantáneo 720p H.264 vía VISIONOS + proxy Range (<0.5 s, sin esperar descarga).
+            if let Some(vstream) =
+                crate::online::innertube::resolve_video_stream_720p(&meta.video_id).await
+            {
+                return Ok(AnimatedCoverResult {
+                    track_id: id,
+                    source: "online".into(),
+                    video_path: Some(crate::library::animated_cover::register_remote_video(
+                        vstream.url,
+                        vstream.user_agent,
+                        vstream.content_length,
+                    )),
+                    mime: Some("video/mp4".into()),
+                });
+            }
+            // 2. Respaldo en caché LRU vía yt-dlp si el video no ofreció H.264 directo.
+            if let Some(path) = crate::online::resolver::download_video_clip_via_ytdlp(
+                &state.cache_dir,
+                &tools_dir,
+                &meta.video_id,
+            )
+            .await
+            {
+                return Ok(AnimatedCoverResult {
+                    track_id: id,
+                    source: "online".into(),
+                    video_path: Some(crate::library::animated_cover::register_video_file(&path)),
+                    mime: Some("video/mp4".into()),
+                });
+            }
+        }
+        return Ok(AnimatedCoverResult {
+            track_id: id,
+            source: "none".into(),
+            video_path: None,
+            mime: None,
+        });
+    }
+
+    let detail = state
+        .db
+        .read(|conn| repo_tracks::get_track_detail(conn, id))?;
+
+    if !settings.animated_covers && fetch_online != Some(true) {
+        return Ok(AnimatedCoverResult {
+            track_id: id,
+            source: "none".into(),
+            video_path: None,
+            mime: None,
+        });
+    }
+
+    let allow_online = fetch_online.unwrap_or(false) && settings.online_enabled;
+    let artist = detail.artist.as_deref().or(detail.album_artist.as_deref());
+    let album_or_title = detail.album.as_deref().or(detail.title.as_deref());
+
+    // Cuando el usuario solicita explícitamente el modo Videoclip (`fetch_online == Some(true)`),
+    // priorizamos el videoclip hermano local (`<pista>.mp4`) y luego el videoclip 720p de YouTube
+    // emparejado por duración antes de caer en bucles cortos de portada animada de álbum.
+    if fetch_online == Some(true) {
+        if let Some((sidecar, mime)) =
+            crate::library::animated_cover::find_local_sidecar_video(Path::new(&detail.path))
+        {
+            return Ok(AnimatedCoverResult {
+                track_id: id,
+                source: "local".into(),
+                video_path: Some(crate::library::animated_cover::register_video_file(
+                    &sidecar,
+                )),
+                mime: Some(mime.into()),
+            });
+        }
+
+        if allow_online {
+            let title = detail.title.as_deref().unwrap_or_default().trim();
+            let artist_q = artist.unwrap_or_default().trim();
+            let query = format!("{artist_q} {title}").trim().to_string();
+            if !query.is_empty() {
+                if let Ok(search_res) = crate::online::innertube::search(&query, Some("all")).await
+                {
+                    let mut candidates = search_res.songs;
+                    if let Some(target_ms) = detail.duration_ms.filter(|d| *d > 0) {
+                        candidates.sort_by_key(|c| {
+                            c.duration_ms
+                                .map(|d| (d - target_ms).abs())
+                                .unwrap_or(i64::MAX / 2)
+                        });
+                    }
+                    for cand in candidates.iter().take(3) {
+                        if let Some(vstream) =
+                            crate::online::innertube::resolve_video_stream_720p(&cand.video_id)
+                                .await
+                        {
+                            return Ok(AnimatedCoverResult {
+                                track_id: id,
+                                source: "online".into(),
+                                video_path: Some(
+                                    crate::library::animated_cover::register_remote_video(
+                                        vstream.url,
+                                        vstream.user_agent,
+                                        vstream.content_length,
+                                    ),
+                                ),
+                                mime: Some("video/mp4".into()),
+                            });
+                        }
+                    }
+                    if let Some(first) = candidates.first() {
+                        if let Some(path) = crate::online::resolver::download_video_clip_via_ytdlp(
+                            &state.cache_dir,
+                            &tools_dir,
+                            &first.video_id,
+                        )
+                        .await
+                        {
+                            return Ok(AnimatedCoverResult {
+                                track_id: id,
+                                source: "online".into(),
+                                video_path: Some(
+                                    crate::library::animated_cover::register_video_file(&path),
+                                ),
+                                mime: Some("video/mp4".into()),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut resolved = crate::library::animated_cover::resolve_animated_cover(
+        id,
+        Path::new(&detail.path),
+        &state.cache_dir,
+        artist,
+        album_or_title,
+        false,
+    )
+    .await?;
+
+    if let Some(ref p) = resolved.video_path {
+        resolved.video_path = Some(crate::library::animated_cover::register_video_file(
+            Path::new(p),
+        ));
+    }
+
+    Ok(resolved)
 }
 
 /// Consulta LRCLIB para `detail` y, si hay resultado, lo guarda en la pista con

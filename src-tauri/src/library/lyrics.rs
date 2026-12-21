@@ -7,7 +7,7 @@ use lofty::prelude::*;
 use lofty::tag::ItemKey;
 
 use crate::error::{AppError, AppResult};
-use crate::state::{LyricsData, LyricsSource};
+use crate::state::{LyricWord, LyricsData, LyricsSource, RichLyricLine, RichLyricsData};
 
 fn non_empty_string(opt: Option<String>) -> Option<String> {
     opt.filter(|s| !s.trim().is_empty())
@@ -385,7 +385,8 @@ fn parse_clock_time(raw: &str) -> Option<u64> {
     Some(((whole as f64 + seconds) * 1000.0).round() as u64)
 }
 
-/// Tiempo TTML: reloj (`HH:MM:SS.fff`) o desplazamiento (`12.5s`, `1500ms`, `2m`, `1h`).
+/// Tiempo TTML: reloj (`HH:MM:SS.fff` / `MM:SS.fff`), sufijo (`12.5s`, `1500ms`, `2m`, `1h`)
+/// o segundos decimales sin sufijo (`14.983`, formato estándar de Apple Music / Better Lyrics < 1 min).
 fn parse_ttml_time(raw: &str) -> Option<u64> {
     let t = raw.trim();
     if t.is_empty() {
@@ -400,8 +401,11 @@ fn parse_ttml_time(raw: &str) -> Option<u64> {
         (n, 1_000.0)
     } else if let Some(n) = t.strip_suffix('m') {
         (n, 60_000.0)
+    } else if let Some(n) = t.strip_suffix('h') {
+        (n, 3_600_000.0)
     } else {
-        (t.strip_suffix('h')?, 3_600_000.0)
+        // Segundos puros sin sufijo (ej. "14.983" en TTML de Apple Music / Better Lyrics)
+        (t, 1_000.0)
     };
     let value: f64 = num.trim().parse().ok()?;
     if !value.is_finite() || value < 0.0 {
@@ -876,6 +880,447 @@ pub async fn fetch_lrclib(
     }))
 }
 
+// ---------------------------------------------------------------------------
+// Cascada multi-proveedor de letras palabra por palabra (v6)
+// ---------------------------------------------------------------------------
+
+pub const BETTER_LYRICS_URL: &str = "https://lyrics-api.boidu.dev/getLyrics";
+pub const LYRICSPLUS_URL: &str = "https://lyricsplus.binimum.org/v2/lyrics/get";
+pub const LRCRED_URL: &str = "https://lrc.red/api/lyrics";
+
+/// Genera variantes normalizadas del título para mejorar coincidencias en proveedores online
+/// (p. ej. YouTube Music en español traduce "(feat. Ado)" a "(con Ado)").
+pub fn normalize_lyrics_title_variants(title: &str) -> Vec<String> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut variants = vec![trimmed.to_string()];
+
+    // Normaliza "(con ...)" / "(ft. ...)" / "(feat ...)" -> "(feat. ...)"
+    let lower = trimmed.to_ascii_lowercase();
+    for marker in ["(con ", "[con ", "(ft. ", "(ft ", "(feat "] {
+        if let Some(idx) = lower.find(marker) {
+            let open = &trimmed[idx..idx + 1];
+            let replaced = format!(
+                "{}{}feat. {}",
+                &trimmed[..idx],
+                open,
+                &trimmed[idx + marker.len()..]
+            );
+            if !variants.iter().any(|v| v.eq_ignore_ascii_case(&replaced)) {
+                variants.push(replaced);
+            }
+        }
+    }
+
+    // Variante sin paréntesis finales ("Take Me to the Beach (con Ado)" -> "Take Me to the Beach")
+    if let Some(p_idx) = trimmed.find(['(', '[']) {
+        let base = trimmed[..p_idx].trim();
+        if base.len() >= 2 && !variants.iter().any(|v| v.eq_ignore_ascii_case(base)) {
+            variants.push(base.to_string());
+        }
+    }
+    variants
+}
+
+/// Convierte [`RichLyricsData`] de vuelta a [`LyricsData`] (LRC extendido + texto plano)
+/// para compartir letras online con la vista clásica `Letras (.lrc)`.
+pub fn lyrics_data_from_rich(rich: &RichLyricsData) -> LyricsData {
+    let synced_lrc = if rich.lines.is_empty() {
+        None
+    } else {
+        let ext: Vec<ExtendedLrcLine> = rich
+            .lines
+            .iter()
+            .map(|l| ExtendedLrcLine {
+                time_ms: l.start_ms,
+                text: l.text.clone(),
+                words: l
+                    .words
+                    .iter()
+                    .map(|w| LrcWord {
+                        time_ms: w.start_ms,
+                        text: w.text.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let serialized = serialize_extended_lrc(&ext);
+        non_empty_string(Some(serialized))
+    };
+    let source = if synced_lrc.is_some() || rich.plain_text.is_some() {
+        LyricsSource::Lrclib
+    } else {
+        LyricsSource::None
+    };
+    LyricsData {
+        track_id: rich.track_id,
+        synced_lrc,
+        plain_text: rich.plain_text.clone(),
+        source,
+    }
+}
+
+/// Convierte LRC / LRC extendido a [`RichLyricsData`] con intervalos de línea y palabra.
+pub fn rich_lyrics_from_extended_lrc(
+    track_id: i64,
+    provider: &str,
+    synced_lrc: Option<&str>,
+    plain_text: Option<&str>,
+) -> RichLyricsData {
+    let parsed = synced_lrc.map(parse_extended_lrc).unwrap_or_default();
+    let mut word_synced = false;
+    let mut lines: Vec<RichLyricLine> = Vec::with_capacity(parsed.len());
+
+    for (idx, line) in parsed.iter().enumerate() {
+        let next_line_ms = parsed.get(idx + 1).map(|n| n.time_ms);
+        let words: Vec<LyricWord> = if line.words.is_empty() {
+            Vec::new()
+        } else {
+            word_synced = true;
+            line.words
+                .iter()
+                .enumerate()
+                .map(|(w_idx, w)| {
+                    let end_ms = line
+                        .words
+                        .get(w_idx + 1)
+                        .map(|nw| nw.time_ms)
+                        .or(next_line_ms);
+                    LyricWord {
+                        start_ms: w.time_ms,
+                        end_ms,
+                        text: w.text.clone(),
+                    }
+                })
+                .collect()
+        };
+        lines.push(RichLyricLine {
+            start_ms: line.time_ms,
+            end_ms: next_line_ms,
+            text: line.text.clone(),
+            words,
+        });
+    }
+
+    let plain = plain_text
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            synced_lrc
+                .map(plain_text_from_lrc)
+                .filter(|s| !s.trim().is_empty())
+        });
+
+    RichLyricsData {
+        track_id,
+        provider: provider.to_string(),
+        word_synced,
+        lines,
+        plain_text: plain,
+    }
+}
+
+/// Convierte una respuesta JSON de LyricsPlus (`lyrics[].syllabus[]`) a LRC extendido.
+pub fn lyricsplus_json_to_lrc(body: &[u8]) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let arr = val.get("lyrics")?.as_array()?;
+    let mut out: Vec<ExtendedLrcLine> = Vec::with_capacity(arr.len());
+
+    for item in arr {
+        let line_ms = item.get("time").and_then(|v| v.as_u64())?;
+        let text = item
+            .get("text")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+
+        let mut words: Vec<LrcWord> = Vec::new();
+        if let Some(syl) = item.get("syllabus").and_then(|v| v.as_array()) {
+            for s in syl {
+                let Some(t) = s.get("time").and_then(|v| v.as_u64()) else {
+                    continue;
+                };
+                let wtxt = s.get("text").and_then(|v| v.as_str()).unwrap_or_default();
+                if !wtxt.is_empty() {
+                    words.push(LrcWord {
+                        time_ms: t,
+                        text: wtxt.to_string(),
+                    });
+                }
+            }
+        }
+
+        let final_text = if !text.is_empty() {
+            text
+        } else {
+            words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        if final_text.is_empty() && words.is_empty() {
+            continue;
+        }
+        out.push(ExtendedLrcLine {
+            time_ms: line_ms,
+            text: final_text,
+            words,
+        });
+    }
+
+    if out.is_empty() {
+        return None;
+    }
+    out.sort_by_key(|l| l.time_ms);
+    Some(serialize_extended_lrc(&out))
+}
+
+async fn fetch_better_lyrics(
+    client: &reqwest::Client,
+    artist: &str,
+    title: &str,
+    album: Option<&str>,
+    duration_s: Option<u64>,
+) -> Option<(String, Option<String>)> {
+    let mut url = reqwest::Url::parse(BETTER_LYRICS_URL).ok()?;
+    {
+        let mut q = url.query_pairs_mut();
+        q.append_pair("s", title);
+        q.append_pair("a", artist);
+        if let Some(al) = album.map(str::trim).filter(|s| !s.is_empty()) {
+            q.append_pair("al", al);
+        }
+        if let Some(d) = duration_s.filter(|d| *d > 0) {
+            q.append_pair("d", &d.to_string());
+        }
+    }
+    let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.len() as u64 > MAX_LYRICS_FILE_BYTES {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let ttml = val.get("ttml").and_then(|v| v.as_str())?;
+    let lrc = ttml_to_lrc(ttml).ok()?;
+    if parse_extended_lrc(&lrc).is_empty() {
+        return None;
+    }
+    let plain = non_empty_string(Some(plain_text_from_lrc(&lrc)));
+    Some((lrc, plain))
+}
+
+async fn fetch_lyricsplus(
+    client: &reqwest::Client,
+    artist: &str,
+    title: &str,
+    album: Option<&str>,
+    duration_s: Option<u64>,
+) -> Option<(String, Option<String>)> {
+    let mut url = reqwest::Url::parse(LYRICSPLUS_URL).ok()?;
+    {
+        let mut q = url.query_pairs_mut();
+        q.append_pair("title", title);
+        q.append_pair("artist", artist);
+        if let Some(al) = album.map(str::trim).filter(|s| !s.is_empty()) {
+            q.append_pair("album", al);
+        }
+        if let Some(d) = duration_s.filter(|d| *d > 0) {
+            q.append_pair("duration", &d.to_string());
+        }
+    }
+    let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.len() as u64 > MAX_LYRICS_FILE_BYTES {
+        return None;
+    }
+    let lrc = lyricsplus_json_to_lrc(&bytes)?;
+    let plain = non_empty_string(Some(plain_text_from_lrc(&lrc)));
+    Some((lrc, plain))
+}
+
+async fn fetch_lrcred(
+    client: &reqwest::Client,
+    artist: &str,
+    title: &str,
+) -> Option<(String, Option<String>)> {
+    let mut url = reqwest::Url::parse(LRCRED_URL).ok()?;
+    {
+        let mut q = url.query_pairs_mut();
+        q.append_pair("title", title);
+        q.append_pair("artist", artist);
+    }
+    let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.len() as u64 > MAX_LYRICS_FILE_BYTES {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if let Some(ttml) = val.get("ttml").and_then(|v| v.as_str()) {
+        if let Ok(lrc) = ttml_to_lrc(ttml) {
+            if !parse_extended_lrc(&lrc).is_empty() {
+                let plain = non_empty_string(Some(plain_text_from_lrc(&lrc)));
+                return Some((lrc, plain));
+            }
+        }
+    }
+    let synced = val
+        .get("syncedLyrics")
+        .or_else(|| val.get("lrc"))
+        .and_then(|v| v.as_str())
+        .filter(|s| looks_like_synced_lrc(s))?;
+    let plain = non_empty_string(Some(plain_text_from_lrc(synced)));
+    Some((synced.to_string(), plain))
+}
+
+/// Resultado de la cascada multi-proveedor de letras.
+#[derive(Debug, Clone)]
+pub struct MultiProviderLyrics {
+    pub provider: String,
+    pub synced_lrc: Option<String>,
+    pub plain_text: Option<String>,
+}
+
+/// Consulta en cascada proveedores abiertos priorizando sincronización palabra por palabra:
+/// Better Lyrics → LyricsPlus → LRCLIB → lrc.red.
+pub async fn fetch_rich_lyrics_cascade(
+    artist: &str,
+    title: &str,
+    album: Option<&str>,
+    duration_s: Option<u64>,
+) -> Option<MultiProviderLyrics> {
+    let artist = artist.trim();
+    let title = title.trim();
+    if artist.is_empty() || title.is_empty() {
+        return None;
+    }
+    let client = super::cover_fetch::build_http_client(std::time::Duration::from_secs(7)).ok()?;
+    let mut fallback: Option<MultiProviderLyrics> = None;
+
+    // 1. Better Lyrics (TTML palabra por palabra)
+    if let Some((lrc, plain)) = fetch_better_lyrics(&client, artist, title, album, duration_s).await
+    {
+        let has_words = parse_extended_lrc(&lrc).iter().any(|l| !l.words.is_empty());
+        let found = MultiProviderLyrics {
+            provider: "better-lyrics".into(),
+            synced_lrc: Some(lrc),
+            plain_text: plain,
+        };
+        if has_words {
+            return Some(found);
+        }
+        fallback = Some(found);
+    }
+
+    // 2. LyricsPlus (JSON syllabus palabra por palabra)
+    if let Some((lrc, plain)) = fetch_lyricsplus(&client, artist, title, album, duration_s).await {
+        let has_words = parse_extended_lrc(&lrc).iter().any(|l| !l.words.is_empty());
+        let found = MultiProviderLyrics {
+            provider: "lyricsplus".into(),
+            synced_lrc: Some(lrc),
+            plain_text: plain,
+        };
+        if has_words {
+            return Some(found);
+        }
+        if fallback.is_none() {
+            fallback = Some(found);
+        }
+    }
+
+    // 3. LRCLIB (LRC sincronizado fiable)
+    if let Ok(Some(lrclib)) = fetch_lrclib(LRCLIB_GET_URL, artist, title, album, duration_s).await {
+        if lrclib.synced_lrc.is_some() {
+            return Some(MultiProviderLyrics {
+                provider: "lrclib".into(),
+                synced_lrc: lrclib.synced_lrc,
+                plain_text: lrclib.plain_text,
+            });
+        }
+        if fallback.is_none() && lrclib.plain_text.is_some() {
+            fallback = Some(MultiProviderLyrics {
+                provider: "lrclib".into(),
+                synced_lrc: None,
+                plain_text: lrclib.plain_text,
+            });
+        }
+    }
+
+    // 4. lrc.red (respaldo palabra por palabra / LRC)
+    if let Some((lrc, plain)) = fetch_lrcred(&client, artist, title).await {
+        return Some(MultiProviderLyrics {
+            provider: "lrcred".into(),
+            synced_lrc: Some(lrc),
+            plain_text: plain,
+        });
+    }
+
+    fallback
+}
+
+/// Consulta un proveedor concreto de letras (`better-lyrics`, `lyricsplus`, `lrclib`, `lrcred`).
+pub async fn fetch_rich_lyrics_from_provider(
+    provider: &str,
+    artist: &str,
+    title: &str,
+    album: Option<&str>,
+    duration_s: Option<u64>,
+) -> Option<MultiProviderLyrics> {
+    let artist = artist.trim();
+    let title = title.trim();
+    if artist.is_empty() || title.is_empty() {
+        return None;
+    }
+    let client = super::cover_fetch::build_http_client(std::time::Duration::from_secs(7)).ok()?;
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "better-lyrics" => fetch_better_lyrics(&client, artist, title, album, duration_s)
+            .await
+            .map(|(lrc, plain)| MultiProviderLyrics {
+                provider: "better-lyrics".into(),
+                synced_lrc: Some(lrc),
+                plain_text: plain,
+            }),
+        "lyricsplus" => fetch_lyricsplus(&client, artist, title, album, duration_s)
+            .await
+            .map(|(lrc, plain)| MultiProviderLyrics {
+                provider: "lyricsplus".into(),
+                synced_lrc: Some(lrc),
+                plain_text: plain,
+            }),
+        "lrclib" => fetch_lrclib(LRCLIB_GET_URL, artist, title, album, duration_s)
+            .await
+            .ok()
+            .flatten()
+            .map(|lrclib| MultiProviderLyrics {
+                provider: "lrclib".into(),
+                synced_lrc: lrclib.synced_lrc,
+                plain_text: lrclib.plain_text,
+            }),
+        "lrcred" => fetch_lrcred(&client, artist, title)
+            .await
+            .map(|(lrc, plain)| MultiProviderLyrics {
+                provider: "lrcred".into(),
+                synced_lrc: Some(lrc),
+                plain_text: plain,
+            }),
+        _ => fetch_rich_lyrics_cascade(artist, title, album, duration_s).await,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1173,5 +1618,25 @@ mod tests {
         let err = import_lyrics_file(&big).expect_err("limit");
         assert_eq!(err.code().as_str(), "INVALID_INPUT");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_ttml_bare_seconds_under_one_minute_and_title_variants() {
+        let ttml = r#"<tt><body><div>
+            <p begin="14.983" end="17.621"><span begin="14.983" end="15.562">Things</span> <span begin="15.600" end="17.621">fall</span></p>
+            <p begin="1:05.200" end="1:08.000"><span begin="1:05.200" end="1:06.100">Chorus</span> <span begin="1:06.150" end="1:08.000">line</span></p>
+        </div></body></tt>"#;
+        let lrc = ttml_to_lrc(ttml).expect("ttml parses bare seconds");
+        let parsed = parse_extended_lrc(&lrc);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].time_ms, 14_980);
+        assert_eq!(parsed[0].words.len(), 2);
+        assert_eq!(parsed[1].time_ms, 65_200);
+
+        let variants = normalize_lyrics_title_variants("Take Me to the Beach (con Ado)");
+        assert!(variants
+            .iter()
+            .any(|v| v == "Take Me to the Beach (feat. Ado)"));
+        assert!(variants.iter().any(|v| v == "Take Me to the Beach"));
     }
 }

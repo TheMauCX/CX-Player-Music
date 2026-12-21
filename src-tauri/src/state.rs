@@ -364,6 +364,49 @@ pub struct TracksQueryResult {
     pub items: Vec<TrackRow>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryCounts {
+    pub total: i64,
+    pub favorites: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyActivityPoint {
+    pub day: String,
+    pub plays: i64,
+    pub listened_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyActivityResult {
+    pub days: Vec<DailyActivityPoint>,
+    pub current_streak_days: i64,
+    pub longest_streak_days: i64,
+    pub active_days: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodecBreakdown {
+    pub codec: String,
+    pub count: i64,
+    pub bytes: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryStorageSummary {
+    pub total_tracks: i64,
+    pub total_duration_ms: i64,
+    pub total_bytes: i64,
+    pub lossless_tracks: i64,
+    pub lossless_pct: f64,
+    pub codecs: Vec<CodecBreakdown>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumSummary {
@@ -735,6 +778,10 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub mini_player_always_on_top: bool,
     #[serde(default = "default_true")]
+    pub minimize_to_mini_player: bool,
+    #[serde(default = "default_true")]
+    pub open_file_focus_now_playing: bool,
+    #[serde(default = "default_true")]
     pub auto_check_updates: bool,
     #[serde(default)]
     pub catalog_url: Option<String>,
@@ -803,6 +850,13 @@ pub struct Settings {
     // --- v4 (Fase 8): descargas con yt-dlp (desactivado por defecto) ---
     #[serde(default)]
     pub downloads: DownloadSettings,
+    // --- v6 (Híbrido Mochy): portadas animadas y Explorar Online ---
+    #[serde(default = "default_true")]
+    pub animated_covers: bool,
+    #[serde(default = "default_true")]
+    pub online_enabled: bool,
+    #[serde(default)]
+    pub online_stream_engine: OnlineStreamEngine,
 }
 
 impl Default for Settings {
@@ -822,6 +876,8 @@ impl Default for Settings {
             auto_backup_drive: false,
             backup_path: None,
             mini_player_always_on_top: true,
+            minimize_to_mini_player: true,
+            open_file_focus_now_playing: true,
             auto_check_updates: true,
             catalog_url: None,
             catalog_auto_sync: true,
@@ -853,6 +909,9 @@ impl Default for Settings {
             scrobble_lastfm: false,
             subsonic_server: SubsonicServerConfig::default(),
             downloads: DownloadSettings::default(),
+            animated_covers: true,
+            online_enabled: true,
+            online_stream_engine: OnlineStreamEngine::default(),
         }
     }
 }
@@ -1692,4 +1751,104 @@ impl Default for AppState {
         let cache_dir = std::env::temp_dir().join("cx_default_cache");
         Self::new(db, Arc::new(Mutex::new(audio_engine)), queue, cache_dir)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Híbrido Mochy (v6, `docs/contracts/ipc.md` §2.17)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnlineStreamEngine {
+    Ytdlp,
+    #[default]
+    Innertube,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricWord {
+    pub start_ms: u64,
+    pub end_ms: Option<u64>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichLyricLine {
+    pub start_ms: u64,
+    pub end_ms: Option<u64>,
+    pub text: String,
+    pub words: Vec<LyricWord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichLyricsData {
+    pub track_id: i64,
+    pub provider: String,
+    pub word_synced: bool,
+    pub lines: Vec<RichLyricLine>,
+    pub plain_text: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnimatedCoverResult {
+    pub track_id: i64,
+    pub source: String,
+    pub video_path: Option<String>,
+    pub mime: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineTrack {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub thumbnail_url: Option<String>,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineAlbum {
+    pub browse_id: String,
+    pub title: String,
+    pub artist: String,
+    pub year: Option<i32>,
+    pub thumbnail_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineArtist {
+    pub browse_id: String,
+    pub name: String,
+    pub subscribers: Option<String>,
+    pub thumbnail_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSearchResult {
+    pub query: String,
+    pub songs: Vec<OnlineTrack>,
+    pub albums: Vec<OnlineAlbum>,
+    pub artists: Vec<OnlineArtist>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineStreamPlayResult {
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub thumbnail_url: Option<String>,
+    pub engine: OnlineStreamEngine,
 }

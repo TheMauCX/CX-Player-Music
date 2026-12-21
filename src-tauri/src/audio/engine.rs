@@ -27,17 +27,20 @@ use super::backend::{
 use super::dsp::{eq_queue, validate_dsp, DspControls, DspLink, EqCoefficients, SILENCE_THRESHOLD};
 use super::rodio_backend::RodioBackend;
 use super::source::TapSink;
+use super::stream_buffer::StreamBuffer;
 
 /// Frecuencia de `Position` mientras se reproduce (4 Hz, contrato `player://position`).
 pub const POSITION_INTERVAL: Duration = Duration::from_millis(250);
 /// Periodo de servicio mientras hay audio activo (detección de fin de pista).
 const ACTIVE_TICK: Duration = Duration::from_millis(50);
-/// Espera máxima en reposo.
+/// Espera en reposo cuando el audio está pausado/detenido con tareas breves.
 const IDLE_TICK: Duration = Duration::from_millis(500);
+/// Retraso en `Stopped` antes de liberar el stream de salida (`OutputStream` WASAPI).
+const IDLE_STREAM_TIMEOUT: Duration = Duration::from_secs(5);
 /// Capacidad del ring buffer del tap (muestras intercaladas, ~185 ms a 44.1 kHz estéreo).
 pub const TAP_CAPACITY: usize = 16_384;
 /// Periodo de comprobación de dispositivos de salida (hilo de control, nunca el *callback*).
-pub const DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(1);
+pub const DEVICE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Órdenes aceptadas por el hilo de audio.
 // SetEq lleva un juego de coeficientes de tamaño fijo (Copy) a propósito: así llega al hilo
@@ -46,6 +49,13 @@ pub const DEVICE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, PartialEq)]
 pub enum AudioCommand {
     Play(PathBuf),
+    /// Carga `path` y salta a `Duration` antes de emitir `Playing` / `Position` (sin parpadeo a 0).
+    PlayAt(PathBuf, Duration),
+    PlayStream {
+        buffer: Arc<StreamBuffer>,
+        ext_hint: Option<String>,
+        duration_ms: Option<u64>,
+    },
     SetNext(Option<PathBuf>),
     Pause,
     Resume,
@@ -198,10 +208,11 @@ impl AudioEngine {
                     thread_tap_enabled,
                     thread_audio_path,
                 );
+                let use_os_events = engine_loop.backend.uses_os_device_events();
                 engine_loop.device_monitor = engine_loop
                     .backend
                     .device_probe()
-                    .and_then(DeviceMonitor::spawn);
+                    .and_then(|probe| DeviceMonitor::spawn(probe, use_os_events));
                 engine_loop.publish_audio_path();
                 engine_loop.run(&cmd_rx);
             })
@@ -305,33 +316,95 @@ fn format_channels(channels: u16) -> String {
     }
 }
 
-/// Hilo `cx-audio-devices`: ejecuta la sonda de dispositivos cada [`DEVICE_POLL_INTERVAL`]
-/// y entrega la instantánea al hilo de control por un canal que este lee con `try_recv`.
+/// Mensajes de despertar del hilo `cx-audio-devices`.
+pub(super) enum DeviceWake {
+    Changed,
+    Stop,
+}
+
+/// Tiempo de agrupamiento ante ráfagas de notificaciones COM de dispositivos (USB/Bluetooth).
+const DEVICE_EVENT_DEBOUNCE: Duration = Duration::from_millis(100);
+
+/// Hilo `cx-audio-devices`: escucha eventos nativos de dispositivos (`IMMNotificationClient` en
+/// Windows) o sondea cada [`DEVICE_POLL_INTERVAL`] como respaldo / en tests, y entrega la
+/// instantánea al hilo de control por un canal que este lee con `try_recv`.
 ///
 /// La enumeración (WASAPI) puede tardar cientos de ms: así nunca bloquea `Seek`, `Play`
 /// ni los eventos de posición. Al soltarlo se detiene y se espera al hilo.
 struct DeviceMonitor {
     snapshots: Receiver<DeviceSnapshot>,
-    stop: Option<Sender<()>>,
+    stop: Option<Sender<DeviceWake>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl DeviceMonitor {
-    fn spawn(probe: DeviceProbe) -> Option<Self> {
+    fn spawn(probe: DeviceProbe, use_os_events: bool) -> Option<Self> {
         let (snap_tx, snap_rx) = mpsc::sync_channel::<DeviceSnapshot>(1);
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let (wake_tx, wake_rx) = mpsc::channel::<DeviceWake>();
+        let stop_tx = wake_tx.clone();
+        let pending = Arc::new(AtomicBool::new(false));
+        let mut last_snapshot: Option<DeviceSnapshot> = None;
         let thread = thread::Builder::new()
             .name("cx-audio-devices".into())
-            .spawn(move || loop {
-                if let Some(snapshot) = probe() {
-                    // Si el hilo de control aún no leyó la anterior, esta se descarta (llega otra en ~1 s).
-                    if let Err(TrySendError::Disconnected(_)) = snap_tx.try_send(snapshot) {
-                        break;
+            .spawn(move || {
+                #[cfg(target_os = "windows")]
+                let _notifier = if use_os_events {
+                    super::rodio_backend::register_os_device_notifier(wake_tx, Arc::clone(&pending))
+                } else {
+                    None
+                };
+                #[cfg(not(target_os = "windows"))]
+                let _ = (use_os_events, wake_tx);
+
+                #[cfg(target_os = "windows")]
+                let event_driven = _notifier.is_some();
+                #[cfg(not(target_os = "windows"))]
+                let event_driven = false;
+
+                loop {
+                    if let Some(snapshot) = probe() {
+                        if last_snapshot.as_ref() != Some(&snapshot) {
+                            // Solo enviamos al canal si cambió la lista de dispositivos o el predeterminado.
+                            match snap_tx.try_send(snapshot.clone()) {
+                                Ok(()) => last_snapshot = Some(snapshot),
+                                Err(TrySendError::Full(_)) => {}
+                                Err(TrySendError::Disconnected(_)) => break,
+                            }
+                        }
                     }
-                }
-                match stop_rx.recv_timeout(DEVICE_POLL_INTERVAL) {
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+                    if event_driven {
+                        match wake_rx.recv() {
+                            Ok(DeviceWake::Changed) => {
+                                // Agrupa ráfagas de cambios (p. ej. al conectar DAC USB) antes de enumerar.
+                                match wake_rx.recv_timeout(DEVICE_EVENT_DEBOUNCE) {
+                                    Ok(DeviceWake::Stop) | Err(RecvTimeoutError::Disconnected) => {
+                                        break;
+                                    }
+                                    _ => {}
+                                }
+                                pending.store(false, Ordering::Release);
+                                let mut should_stop = false;
+                                while let Ok(msg) = wake_rx.try_recv() {
+                                    if matches!(msg, DeviceWake::Stop) {
+                                        should_stop = true;
+                                        break;
+                                    }
+                                }
+                                if should_stop {
+                                    break;
+                                }
+                            }
+                            Ok(DeviceWake::Stop) | Err(_) => break,
+                        }
+                    } else {
+                        match wake_rx.recv_timeout(DEVICE_POLL_INTERVAL) {
+                            Err(RecvTimeoutError::Timeout) => {}
+                            Ok(DeviceWake::Changed) => {
+                                pending.store(false, Ordering::Release);
+                            }
+                            Ok(DeviceWake::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
                 }
             })
             .ok()?;
@@ -355,7 +428,7 @@ impl DeviceMonitor {
 impl Drop for DeviceMonitor {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
+            let _ = stop.send(DeviceWake::Stop);
         }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -451,6 +524,7 @@ struct EngineLoop<B: AudioBackend> {
     ab_loop: AbLoop,
     sleep_deadline: Option<Instant>,
     pending_pause: Option<Instant>,
+    idle_suspend_at: Option<Instant>,
     next_position: Instant,
     // DSP
     dsp: Arc<DspControls>,
@@ -501,6 +575,7 @@ impl<B: AudioBackend> EngineLoop<B> {
             ab_loop: AbLoop::default(),
             sleep_deadline: None,
             pending_pause: None,
+            idle_suspend_at: Some(Instant::now() + IDLE_STREAM_TIMEOUT),
             next_position: Instant::now(),
             dsp: DspControls::new(),
             eq: EqCoefficients::default(),
@@ -520,30 +595,57 @@ impl<B: AudioBackend> EngineLoop<B> {
 
     fn run(mut self, commands: &Receiver<AudioCommand>) {
         loop {
-            match commands.recv_timeout(self.next_timeout()) {
-                Ok(AudioCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
+            let received = match self.next_timeout() {
+                Some(timeout) => match commands.recv_timeout(timeout) {
+                    Ok(cmd) => Ok(cmd),
+                    Err(RecvTimeoutError::Timeout) => Err(false),
+                    Err(RecvTimeoutError::Disconnected) => Err(true),
+                },
+                None => match commands.recv() {
+                    Ok(cmd) => Ok(cmd),
+                    Err(_) => Err(true),
+                },
+            };
+            match received {
+                Ok(AudioCommand::Shutdown) | Err(true) => {
                     self.backend.stop();
                     break;
                 }
                 Ok(command) => self.handle(command),
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(false) => {}
             }
             self.tick();
         }
     }
 
-    fn next_timeout(&self) -> Duration {
+    fn next_timeout(&self) -> Option<Duration> {
         let now = Instant::now();
         let mut timeout = if self.status == PlayerStatus::Playing {
-            ACTIVE_TICK.min(self.next_position.saturating_duration_since(now))
+            Some(ACTIVE_TICK.min(self.next_position.saturating_duration_since(now)))
+        } else if self.pending_pause.is_some()
+            || self.fading.is_some()
+            || self.eq_pending
+            || (self.device_monitor.is_some() && self.last_default.is_none())
+        {
+            Some(IDLE_TICK)
+        } else if self.device_monitor.is_some() || self.trim_worker.is_some() {
+            Some(DEVICE_POLL_INTERVAL)
         } else {
-            IDLE_TICK
+            None
         };
         if let Some(deadline) = self.pending_pause {
-            timeout = timeout.min(deadline.saturating_duration_since(now));
+            let rem = deadline.saturating_duration_since(now);
+            timeout = Some(timeout.map_or(rem, |t| t.min(rem)));
         }
         if let Some(deadline) = self.sleep_deadline {
-            timeout = timeout.min(deadline.saturating_duration_since(now));
+            let rem = deadline.saturating_duration_since(now);
+            timeout = Some(timeout.map_or(rem, |t| t.min(rem)));
+        }
+        if self.status == PlayerStatus::Stopped {
+            if let Some(deadline) = self.idle_suspend_at {
+                let rem = deadline.saturating_duration_since(now);
+                timeout = Some(timeout.map_or(rem, |t| t.min(rem)));
+            }
         }
         timeout
     }
@@ -585,6 +687,12 @@ impl<B: AudioBackend> EngineLoop<B> {
     fn handle(&mut self, command: AudioCommand) {
         match command {
             AudioCommand::Play(path) => self.play(path),
+            AudioCommand::PlayAt(path, start_pos) => self.play_with_start(path, Some(start_pos)),
+            AudioCommand::PlayStream {
+                buffer,
+                ext_hint,
+                duration_ms,
+            } => self.play_stream(buffer, ext_hint, duration_ms),
             AudioCommand::SetNext(path) => self.set_next(path),
             AudioCommand::Pause => self.pause(),
             AudioCommand::Resume => self.resume(),
@@ -676,8 +784,15 @@ impl<B: AudioBackend> EngineLoop<B> {
     }
 
     fn play(&mut self, path: PathBuf) {
+        self.play_with_start(path, None);
+    }
+
+    fn play_with_start(&mut self, path: PathBuf, start_pos: Option<Duration>) {
+        self.poll_devices();
+        self.idle_suspend_at = None;
         // `crossfadeOnManualSkip`: al cambiar de pista sonando, la actual se funde con la nueva.
-        let crossfade_ms = if self.dsp_config.crossfade_on_manual_skip
+        let crossfade_ms = if start_pos.is_none()
+            && self.dsp_config.crossfade_on_manual_skip
             && self.status == PlayerStatus::Playing
             && self.pending_pause.is_none()
         {
@@ -705,6 +820,15 @@ impl<B: AudioBackend> EngineLoop<B> {
                     .and_then(|info| info.duration)
                     .and_then(|d| i64::try_from(d.as_millis()).ok());
                 self.controls = Some(controls);
+                if let Some(pos) = start_pos.filter(|p| !p.is_zero()) {
+                    let target = match self.duration_ms.and_then(|ms| u64::try_from(ms).ok()) {
+                        Some(ms) => pos.min(Duration::from_millis(ms)),
+                        None => pos,
+                    };
+                    if let Err(error) = self.backend.seek(target) {
+                        self.emit_error(&error);
+                    }
+                }
                 self.apply_trim();
                 self.set_status(PlayerStatus::Playing);
                 self.emit_position();
@@ -714,6 +838,68 @@ impl<B: AudioBackend> EngineLoop<B> {
                 self.backend.stop();
                 self.emit_error(&error);
                 self.set_status(PlayerStatus::Stopped);
+                self.idle_suspend_at = Some(Instant::now() + IDLE_STREAM_TIMEOUT);
+                self.publish_audio_path();
+            }
+        }
+    }
+
+    fn play_stream(
+        &mut self,
+        buffer: Arc<StreamBuffer>,
+        ext_hint: Option<String>,
+        duration_ms: Option<u64>,
+    ) {
+        self.poll_devices();
+        self.idle_suspend_at = None;
+        self.backend.stop();
+        self.fading = None;
+        self.controls = None;
+        self.track_info = None;
+        self.eq_tx = None;
+        self.current_path = None;
+        self.pending_pause = None;
+        self.duration_ms = duration_ms.and_then(|d| i64::try_from(d).ok());
+        self.set_status(PlayerStatus::Loading);
+
+        let controls = PlaybackControls::new();
+        controls.set_replay_gain_db(self.replay_gain_enabled, None, self.replay_gain_preamp_db);
+        let (producer, consumer) = HeapRb::<f32>::new(TAP_CAPACITY).split();
+        let tap = TapSink::new(producer, Arc::clone(&self.tap_enabled));
+        let (eq_tx, eq_rx) = eq_queue();
+        let dsp = DspLink::new(eq_rx, self.eq, Arc::clone(&self.dsp));
+
+        match self.backend.load_stream(
+            buffer,
+            ext_hint.as_deref(),
+            duration_ms.map(Duration::from_millis),
+            Arc::clone(&controls),
+            tap,
+            dsp,
+        ) {
+            Ok(info) => {
+                self.track_info = Some(info);
+                self.eq_tx = Some(eq_tx);
+                self.eq_pending = false;
+                let _ = self.taps.send(TapStream {
+                    consumer,
+                    sample_rate: info.sample_rate,
+                    channels: info.channels,
+                });
+                self.duration_ms = info
+                    .duration
+                    .and_then(|d| i64::try_from(d.as_millis()).ok())
+                    .or(self.duration_ms);
+                self.controls = Some(controls);
+                self.set_status(PlayerStatus::Playing);
+                self.emit_position();
+                self.publish_audio_path();
+            }
+            Err(error) => {
+                self.backend.stop();
+                self.emit_error(&error);
+                self.set_status(PlayerStatus::Stopped);
+                self.idle_suspend_at = Some(Instant::now() + IDLE_STREAM_TIMEOUT);
                 self.publish_audio_path();
             }
         }
@@ -743,6 +929,7 @@ impl<B: AudioBackend> EngineLoop<B> {
 
     fn transition_to_next(&mut self, path: PathBuf, crossfade_ms: u32) {
         self.pending_pause = None;
+        self.idle_suspend_at = None;
         let crossfade_ms = self.begin_fade_out(crossfade_ms);
         match self.load_track_with(&path, crossfade_ms) {
             Ok(controls) => {
@@ -789,6 +976,7 @@ impl<B: AudioBackend> EngineLoop<B> {
         if self.status != PlayerStatus::Paused {
             return;
         }
+        self.idle_suspend_at = None;
         if self.pending_pause.take().is_none() {
             self.backend.play();
         }
@@ -901,6 +1089,11 @@ impl<B: AudioBackend> EngineLoop<B> {
                 }
             }
         }
+        if self.status == PlayerStatus::Stopped {
+            self.idle_suspend_at = Some(Instant::now() + IDLE_STREAM_TIMEOUT);
+        } else {
+            self.idle_suspend_at = None;
+        }
         self.publish_audio_path();
         true
     }
@@ -994,6 +1187,7 @@ impl<B: AudioBackend> EngineLoop<B> {
         self.next_path = None;
         self.pending_pause = None;
         self.duration_ms = None;
+        self.idle_suspend_at = Some(Instant::now() + IDLE_STREAM_TIMEOUT);
         if self.status != PlayerStatus::Stopped {
             self.set_status(PlayerStatus::Stopped);
         }
@@ -1018,9 +1212,28 @@ impl<B: AudioBackend> EngineLoop<B> {
             }
         }
 
+        // Si el usuario eligió un dispositivo concreto y este vuelve a aparecer tras desconectarse,
+        // reabrimos automáticamente la salida en la posición actual.
+        if self.device_lost {
+            if let Some(req) = self.requested_device.clone() {
+                if snapshot.available.iter().any(|d| d == &req)
+                    && self.set_device(Some(req.clone()))
+                {
+                    self.device_lost = false;
+                    self.emit(EngineEvent::DeviceChanged { device: Some(req) });
+                    return;
+                }
+            }
+        }
+
         let previous = self.last_default.replace(snapshot.default.clone());
         let default_changed = matches!(&previous, Some(prev) if *prev != snapshot.default);
-        if !default_changed || !self.follow_default || self.requested_device.is_some() {
+        let recover_default =
+            self.device_lost && self.follow_default && self.requested_device.is_none();
+        if (!default_changed && !recover_default)
+            || !self.follow_default
+            || self.requested_device.is_some()
+        {
             return;
         }
         let Some(new_default) = snapshot.default else {
@@ -1206,8 +1419,12 @@ impl<B: AudioBackend> EngineLoop<B> {
 
     fn tick(&mut self) {
         self.backend.service();
-        self.flush_eq();
-        self.poll_trim();
+        if self.eq_pending {
+            self.flush_eq();
+        }
+        if self.trim_worker.is_some() {
+            self.poll_trim();
+        }
         if self
             .fading
             .as_ref()
@@ -1230,6 +1447,15 @@ impl<B: AudioBackend> EngineLoop<B> {
             if Instant::now() >= deadline {
                 self.sleep_deadline = None;
                 self.pause();
+            }
+        }
+
+        if self.status == PlayerStatus::Stopped {
+            if let Some(deadline) = self.idle_suspend_at {
+                if Instant::now() >= deadline {
+                    self.idle_suspend_at = None;
+                    self.backend.suspend_idle();
+                }
             }
         }
 

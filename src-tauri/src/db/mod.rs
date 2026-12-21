@@ -123,6 +123,8 @@ fn configure_connection(conn: &Connection, is_writer: bool) -> AppResult<()> {
             PRAGMA foreign_keys = ON;
             PRAGMA synchronous = NORMAL;
             PRAGMA busy_timeout = 5000;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -8000;
             "#,
         )?;
     } else {
@@ -131,6 +133,8 @@ fn configure_connection(conn: &Connection, is_writer: bool) -> AppResult<()> {
             PRAGMA foreign_keys = ON;
             PRAGMA synchronous = NORMAL;
             PRAGMA busy_timeout = 5000;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -8000;
             "#,
         )?;
     }

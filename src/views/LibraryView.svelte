@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { LibraryScanEvent, Playlist, SortDir, SortKey, TrackRow } from '../lib/ipc/types';
+  import { trackDeleteFile } from '../lib/ipc';
   import { formatDuration } from '../lib/mock/data';
   import { formatFileDate, type DateFilterState } from '../lib/date-filter';
   import DateFilterBar from '../lib/components/DateFilterBar.svelte';
@@ -7,6 +8,7 @@
   import StarIndicator from '../lib/components/StarIndicator.svelte';
   import StarRating from '../lib/components/StarRating.svelte';
   import { libraryStore } from '../lib/stores';
+  import { tableColumnsStore } from '../lib/stores/table-columns.svelte';
   import NeuButton from '../lib/components/NeuButton.svelte';
   import NeuIconButton from '../lib/components/NeuIconButton.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -39,6 +41,7 @@
     onToggleFavorite?: (trackId: number) => void;
     onSort?: (key: SortKey) => void;
     onGoToSettings?: () => void;
+    onOpenFiles?: () => Promise<void>;
     onAddLocalFolder?: () => Promise<void>;
     onAddDriveFolder?: () => Promise<void>;
     onAddToQueue?: (trackId: number, mode: 'next' | 'end') => void;
@@ -84,6 +87,7 @@
     onToggleFavorite,
     onSort,
     onGoToSettings,
+    onOpenFiles,
     onAddLocalFolder,
     onAddDriveFolder,
     onAddToQueue,
@@ -103,6 +107,105 @@
   }: Props = $props();
 
   const hasV3Filters = $derived(Boolean(onMinRatingChange || onMissingOnlyChange));
+  const visCols = $derived(tableColumnsStore.visible);
+
+  // Columnas redimensionables (persistidas en localStorage)
+  type ResizableCol =
+    | 'title'
+    | 'artist'
+    | 'album'
+    | 'year'
+    | 'playCount'
+    | 'rating'
+    | 'durationMs'
+    | 'mtime'
+    | 'ctime';
+
+  const COL_WIDTHS_STORAGE_KEY = 'cx-library-col-widths';
+  const COL_MIN_WIDTHS: Record<ResizableCol, number> = {
+    title: 140,
+    artist: 90,
+    album: 90,
+    year: 46,
+    playCount: 48,
+    rating: 72,
+    durationMs: 60,
+    mtime: 84,
+    ctime: 84,
+  };
+
+  function loadSavedColWidths(): Partial<Record<ResizableCol, number>> {
+    try {
+      const raw = localStorage.getItem(COL_WIDTHS_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const out: Partial<Record<ResizableCol, number>> = {};
+      for (const key of Object.keys(COL_MIN_WIDTHS) as ResizableCol[]) {
+        const val = parsed[key];
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          out[key] = Math.max(COL_MIN_WIDTHS[key], Math.min(800, Math.round(val)));
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  function saveColWidths(next: Partial<Record<ResizableCol, number>>) {
+    try {
+      localStorage.setItem(COL_WIDTHS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignora si localStorage no está disponible
+    }
+  }
+
+  let colWidths = $state<Partial<Record<ResizableCol, number>>>(loadSavedColWidths());
+  let resizingCol = $state<ResizableCol | null>(null);
+
+  function colStyle(col: ResizableCol): string | undefined {
+    const w = colWidths[col];
+    if (typeof w !== 'number') return undefined;
+    return `width: ${w}px; min-width: ${COL_MIN_WIDTHS[col]}px; flex: 0 0 ${w}px;`;
+  }
+
+  function startColResize(e: PointerEvent, col: ResizableCol) {
+    e.preventDefault();
+    e.stopPropagation();
+    const handle = e.currentTarget as HTMLElement | null;
+    const cell = handle?.parentElement;
+    if (!cell) return;
+    const startX = e.clientX;
+    const startWidth = cell.getBoundingClientRect().width;
+    resizingCol = col;
+
+    const onMove = (ev: PointerEvent) => {
+      const nextWidth = Math.max(
+        COL_MIN_WIDTHS[col],
+        Math.min(800, Math.round(startWidth + (ev.clientX - startX))),
+      );
+      colWidths = { ...colWidths, [col]: nextWidth };
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      resizingCol = null;
+      saveColWidths(colWidths);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function resetColWidth(e: MouseEvent, col: ResizableCol) {
+    e.preventDefault();
+    e.stopPropagation();
+    const next = { ...colWidths };
+    delete next[col];
+    colWidths = next;
+    saveColWidths(next);
+  }
 
   /** Valoración vigente de una pista (la editada en esta sesión tiene prioridad). */
   function ratingOf(track: TrackRow): number | null {
@@ -162,6 +265,35 @@
   let contextMenuX = $state(0);
   let contextMenuY = $state(0);
   let contextMenuTrack = $state<TrackRow | null>(null);
+  let deleteConfirmTrack = $state<TrackRow | null>(null);
+  let deletingFile = $state(false);
+  let deleteError = $state<string | null>(null);
+
+  async function confirmDeleteFile() {
+    if (!deleteConfirmTrack || deletingFile) return;
+    deletingFile = true;
+    deleteError = null;
+    try {
+      await trackDeleteFile(deleteConfirmTrack.id);
+      const deletedId = deleteConfirmTrack.id;
+      deleteConfirmTrack = null;
+      if (selectedTrackIds.has(deletedId)) {
+        const nextSel = new Set(selectedTrackIds);
+        nextSel.delete(deletedId);
+        selectedTrackIds = nextSel;
+      }
+      onBatchSaved?.();
+    } catch (err) {
+      deleteError =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : 'No se pudo eliminar el archivo del disco.';
+    } finally {
+      deletingFile = false;
+    }
+  }
 
   // Modal de Onboarding para añadir carpetas
   let showOnboardingModal = $state(false);
@@ -410,6 +542,18 @@
     </div>
 
     <div class="header-actions">
+      {#if onOpenFiles}
+        <NeuButton
+          variant="default"
+          size="sm"
+          onclick={() => void onOpenFiles()}
+          ariaLabel="Abrir archivos de audio"
+        >
+          <Icon name="play" size={14} />
+          <span>Abrir archivos…</span>
+        </NeuButton>
+      {/if}
+
       <!-- Botón para abrir Onboarding / Selección de carpetas -->
       <NeuButton
         variant="default"
@@ -559,133 +703,259 @@
       </div>
     </div>
   {:else}
-    <!-- Cabecera de columnas ordenables (§WP09: title, artist, album, durationMs, addedAt, year, playCount) -->
-    <div class="columns-header" role="row">
+    <!-- Cabecera de columnas ordenables y redimensionables (§WP09: title, artist, album, durationMs, addedAt, year, playCount, mtime, ctime) -->
+    <div class="columns-header" class:is-resizing={resizingCol !== null} role="row">
       <div class="col-num">#</div>
 
       <!-- Título -->
-      <button
-        type="button"
-        class="col-btn col-title"
-        onclick={() => onSort?.('title')}
-        aria-label="Ordenar por título"
-      >
-        <span>Título</span>
-        {#if sortKey === 'title'}
-          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
-        {/if}
-      </button>
+      <div class="col-slot col-title" style={colStyle('title')}>
+        <button
+          type="button"
+          class="col-btn"
+          onclick={() => onSort?.('title')}
+          aria-label="Ordenar por título"
+        >
+          <span>Título</span>
+          {#if sortKey === 'title'}
+            <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+          {/if}
+        </button>
+        <span
+          class="col-resizer"
+          class:is-active={resizingCol === 'title'}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Redimensionar columna Título"
+          title="Arrastra para redimensionar · Doble clic para restablecer"
+          onpointerdown={(e) => startColResize(e, 'title')}
+          ondblclick={(e) => resetColWidth(e, 'title')}
+        ></span>
+      </div>
 
       <!-- Artista -->
-      <button
-        type="button"
-        class="col-btn col-artist"
-        onclick={() => onSort?.('artist')}
-        aria-label="Ordenar por artista"
-      >
-        <span>Artista</span>
-        {#if sortKey === 'artist'}
-          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
-        {/if}
-      </button>
+      {#if visCols.artist}
+        <div class="col-slot col-artist" style={colStyle('artist')}>
+          <button
+            type="button"
+            class="col-btn"
+            onclick={() => onSort?.('artist')}
+            aria-label="Ordenar por artista"
+          >
+            <span>Artista</span>
+            {#if sortKey === 'artist'}
+              <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+            {/if}
+          </button>
+          <span
+            class="col-resizer"
+            class:is-active={resizingCol === 'artist'}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar columna Artista"
+            title="Arrastra para redimensionar · Doble clic para restablecer"
+            onpointerdown={(e) => startColResize(e, 'artist')}
+            ondblclick={(e) => resetColWidth(e, 'artist')}
+          ></span>
+        </div>
+      {/if}
 
       <!-- Álbum -->
-      <button
-        type="button"
-        class="col-btn col-album"
-        onclick={() => onSort?.('album')}
-        aria-label="Ordenar por álbum"
-      >
-        <span>Álbum</span>
-        {#if sortKey === 'album'}
-          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
-        {/if}
-      </button>
+      {#if visCols.album}
+        <div class="col-slot col-album" style={colStyle('album')}>
+          <button
+            type="button"
+            class="col-btn"
+            onclick={() => onSort?.('album')}
+            aria-label="Ordenar por álbum"
+          >
+            <span>Álbum</span>
+            {#if sortKey === 'album'}
+              <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+            {/if}
+          </button>
+          <span
+            class="col-resizer"
+            class:is-active={resizingCol === 'album'}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar columna Álbum"
+            title="Arrastra para redimensionar · Doble clic para restablecer"
+            onpointerdown={(e) => startColResize(e, 'album')}
+            ondblclick={(e) => resetColWidth(e, 'album')}
+          ></span>
+        </div>
+      {/if}
 
       <!-- Año -->
-      <button
-        type="button"
-        class="col-btn col-year"
-        onclick={() => onSort?.('year')}
-        aria-label="Ordenar por año"
-      >
-        <span>Año</span>
-        {#if sortKey === 'year'}
-          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
-        {/if}
-      </button>
+      {#if visCols.year}
+        <div class="col-slot col-year" style={colStyle('year')}>
+          <button
+            type="button"
+            class="col-btn col-btn-right"
+            onclick={() => onSort?.('year')}
+            aria-label="Ordenar por año"
+          >
+            <span>Año</span>
+            {#if sortKey === 'year'}
+              <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+            {/if}
+          </button>
+          <span
+            class="col-resizer"
+            class:is-active={resizingCol === 'year'}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar columna Año"
+            title="Arrastra para redimensionar · Doble clic para restablecer"
+            onpointerdown={(e) => startColResize(e, 'year')}
+            ondblclick={(e) => resetColWidth(e, 'year')}
+          ></span>
+        </div>
+      {/if}
 
       <!-- Reproducciones -->
-      <button
-        type="button"
-        class="col-btn col-plays"
-        onclick={() => onSort?.('playCount')}
-        aria-label="Ordenar por reproducciones"
-      >
-        <span>Repr.</span>
-        {#if sortKey === 'playCount'}
-          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
-        {/if}
-      </button>
+      {#if visCols.playCount}
+        <div class="col-slot col-plays" style={colStyle('playCount')}>
+          <button
+            type="button"
+            class="col-btn col-btn-right"
+            onclick={() => onSort?.('playCount')}
+            aria-label="Ordenar por reproducciones"
+          >
+            <span>Repr.</span>
+            {#if sortKey === 'playCount'}
+              <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+            {/if}
+          </button>
+          <span
+            class="col-resizer"
+            class:is-active={resizingCol === 'playCount'}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar columna Reproducciones"
+            title="Arrastra para redimensionar · Doble clic para restablecer"
+            onpointerdown={(e) => startColResize(e, 'playCount')}
+            ondblclick={(e) => resetColWidth(e, 'playCount')}
+          ></span>
+        </div>
+      {/if}
 
       <!-- Valoración (v3) -->
-      <button
-        type="button"
-        class="col-btn col-rating"
-        onclick={() => onSort?.('rating')}
-        aria-label="Ordenar por valoración"
-      >
-        <span>Valor.</span>
-        {#if sortKey === 'rating'}
-          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
-        {/if}
-      </button>
+      {#if visCols.rating}
+        <div class="col-slot col-rating" style={colStyle('rating')}>
+          <button
+            type="button"
+            class="col-btn col-btn-center"
+            onclick={() => onSort?.('rating')}
+            aria-label="Ordenar por valoración"
+          >
+            <span>Valor.</span>
+            {#if sortKey === 'rating'}
+              <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+            {/if}
+          </button>
+          <span
+            class="col-resizer"
+            class:is-active={resizingCol === 'rating'}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar columna Valoración"
+            title="Arrastra para redimensionar · Doble clic para restablecer"
+            onpointerdown={(e) => startColResize(e, 'rating')}
+            ondblclick={(e) => resetColWidth(e, 'rating')}
+          ></span>
+        </div>
+      {/if}
 
       <!-- Duración -->
-      <button
-        type="button"
-        class="col-btn col-duration"
-        onclick={() => onSort?.('durationMs')}
-        aria-label="Ordenar por duración"
-      >
-        <span>Duración</span>
-        {#if sortKey === 'durationMs'}
-          <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
-        {/if}
-      </button>
+      {#if visCols.durationMs}
+        <div class="col-slot col-duration" style={colStyle('durationMs')}>
+          <button
+            type="button"
+            class="col-btn col-btn-right"
+            onclick={() => onSort?.('durationMs')}
+            aria-label="Ordenar por duración"
+          >
+            <span>Duración</span>
+            {#if sortKey === 'durationMs'}
+              <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+            {/if}
+          </button>
+          <span
+            class="col-resizer"
+            class:is-active={resizingCol === 'durationMs'}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar columna Duración"
+            title="Arrastra para redimensionar · Doble clic para restablecer"
+            onpointerdown={(e) => startColResize(e, 'durationMs')}
+            ondblclick={(e) => resetColWidth(e, 'durationMs')}
+          ></span>
+        </div>
+      {/if}
 
       {#if showDateTools}
         <!-- Fecha de modificación -->
-        <button
-          type="button"
-          class="col-btn col-date"
-          onclick={() => onSort?.('mtime')}
-          aria-label="Ordenar por fecha de modificación"
-        >
-          <span>Modificado</span>
-          {#if sortKey === 'mtime'}
-            <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
-          {/if}
-        </button>
+        {#if visCols.mtime}
+          <div class="col-slot col-date" style={colStyle('mtime')}>
+            <button
+              type="button"
+              class="col-btn col-btn-right"
+              onclick={() => onSort?.('mtime')}
+              aria-label="Ordenar por fecha de modificación"
+            >
+              <span>Modificado</span>
+              {#if sortKey === 'mtime'}
+                <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+              {/if}
+            </button>
+            <span
+              class="col-resizer"
+              class:is-active={resizingCol === 'mtime'}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Redimensionar columna Modificado"
+              title="Arrastra para redimensionar · Doble clic para restablecer"
+              onpointerdown={(e) => startColResize(e, 'mtime')}
+              ondblclick={(e) => resetColWidth(e, 'mtime')}
+            ></span>
+          </div>
+        {/if}
 
         <!-- Fecha de creación -->
-        <button
-          type="button"
-          class="col-btn col-date"
-          onclick={() => onSort?.('ctime')}
-          aria-label="Ordenar por fecha de creación"
-        >
-          <span>Creado</span>
-          {#if sortKey === 'ctime'}
-            <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
-          {/if}
-        </button>
+        {#if visCols.ctime}
+          <div class="col-slot col-date" style={colStyle('ctime')}>
+            <button
+              type="button"
+              class="col-btn col-btn-right"
+              onclick={() => onSort?.('ctime')}
+              aria-label="Ordenar por fecha de creación"
+            >
+              <span>Creado</span>
+              {#if sortKey === 'ctime'}
+                <Icon name={sortDir === 'asc' ? 'arrow-up' : 'arrow-down'} size={12} />
+              {/if}
+            </button>
+            <span
+              class="col-resizer"
+              class:is-active={resizingCol === 'ctime'}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Redimensionar columna Creado"
+              title="Arrastra para redimensionar · Doble clic para restablecer"
+              onpointerdown={(e) => startColResize(e, 'ctime')}
+              ondblclick={(e) => resetColWidth(e, 'ctime')}
+            ></span>
+          </div>
+        {/if}
       {/if}
 
       <!-- Favorito -->
-      <div class="col-fav" aria-label="Favorito">
-        <Icon name="heart" size={13} />
-      </div>
+      {#if visCols.favorite}
+        <div class="col-fav" aria-label="Favorito">
+          <Icon name="heart" size={13} />
+        </div>
+      {/if}
 
       <!-- Menú de opciones (⋯) -->
       <div class="col-actions" class:is-playlist={Boolean(playlistId)} aria-label="Acciones"></div>
@@ -744,8 +1014,10 @@
             </div>
 
             <!-- Título + Badges (MauCX, No disponible) -->
-            <div class="cell-title">
-              <span class="track-name" class:is-highlight={isActive}>{item.title}</span>
+            <div class="cell-title" style={colStyle('title')}>
+              <span class="track-name" class:is-highlight={isActive} title={item.title}
+                >{item.title}</span
+              >
               {#if item.artist === 'MauCX'}
                 <span class="maucx-tag">MauCX</span>
               {/if}
@@ -758,64 +1030,92 @@
             </div>
 
             <!-- Artista -->
-            <div class="cell-artist">
-              <span class="artist-name">{item.artist || '—'}</span>
-            </div>
-
-            <!-- Álbum -->
-            <div class="cell-album">
-              <span class="album-name">{item.album || '—'}</span>
-            </div>
-
-            <!-- Año -->
-            <div class="cell-year mono-tabular">
-              {item.year ?? '—'}
-            </div>
-
-            <!-- Reproducciones -->
-            <div class="cell-plays mono-tabular">
-              {item.playCount > 0 ? item.playCount.toLocaleString('es-ES') : '—'}
-            </div>
-
-            <!-- Valoración (v3): estrellas compactas editables -->
-            <div class="cell-rating">
-              <StarRating
-                compact
-                value={ratingOf(item)}
-                label="Valoración de {item.title ?? 'la pista'}"
-                onChange={(v) => handleSetRating(item, v)}
-              />
-            </div>
-
-            <!-- Duración -->
-            <div class="cell-duration mono-tabular">
-              {formatDuration(item.durationMs)}
-            </div>
-
-            {#if showDateTools}
-              <div class="cell-date mono-tabular" title="Fecha de modificación">
-                {formatFileDate(item.mtime)}
-              </div>
-              <div class="cell-date mono-tabular" title="Fecha de creación">
-                {formatFileDate(item.ctime ?? item.mtime)}
+            {#if visCols.artist}
+              <div class="cell-artist" style={colStyle('artist')}>
+                <span class="artist-name" title={item.artist || undefined}
+                  >{item.artist || '—'}</span
+                >
               </div>
             {/if}
 
+            <!-- Álbum -->
+            {#if visCols.album}
+              <div class="cell-album" style={colStyle('album')}>
+                <span class="album-name" title={item.album || undefined}>{item.album || '—'}</span>
+              </div>
+            {/if}
+
+            <!-- Año -->
+            {#if visCols.year}
+              <div class="cell-year mono-tabular" style={colStyle('year')}>
+                {item.year ?? '—'}
+              </div>
+            {/if}
+
+            <!-- Reproducciones -->
+            {#if visCols.playCount}
+              <div class="cell-plays mono-tabular" style={colStyle('playCount')}>
+                {item.playCount > 0 ? item.playCount.toLocaleString('es-ES') : '—'}
+              </div>
+            {/if}
+
+            <!-- Valoración (v3): estrellas compactas editables -->
+            {#if visCols.rating}
+              <div class="cell-rating" style={colStyle('rating')}>
+                <StarRating
+                  compact
+                  value={ratingOf(item)}
+                  label="Valoración de {item.title ?? 'la pista'}"
+                  onChange={(v) => handleSetRating(item, v)}
+                />
+              </div>
+            {/if}
+
+            <!-- Duración -->
+            {#if visCols.durationMs}
+              <div class="cell-duration mono-tabular" style={colStyle('durationMs')}>
+                {formatDuration(item.durationMs)}
+              </div>
+            {/if}
+
+            {#if showDateTools}
+              {#if visCols.mtime}
+                <div
+                  class="cell-date mono-tabular"
+                  style={colStyle('mtime')}
+                  title="Fecha de modificación"
+                >
+                  {formatFileDate(item.mtime)}
+                </div>
+              {/if}
+              {#if visCols.ctime}
+                <div
+                  class="cell-date mono-tabular"
+                  style={colStyle('ctime')}
+                  title="Fecha de creación"
+                >
+                  {formatFileDate(item.ctime ?? item.mtime)}
+                </div>
+              {/if}
+            {/if}
+
             <!-- Botón Favorito -->
-            <div class="cell-fav">
-              <button
-                type="button"
-                class="fav-btn"
-                class:is-active={item.favorite}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  onToggleFavorite?.(item.id);
-                }}
-                aria-label={item.favorite ? 'Quitar favorito' : 'Añadir favorito'}
-              >
-                <Icon name={item.favorite ? 'heart-fill' : 'heart'} size={14} />
-              </button>
-            </div>
+            {#if visCols.favorite}
+              <div class="cell-fav">
+                <button
+                  type="button"
+                  class="fav-btn"
+                  class:is-active={item.favorite}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    onToggleFavorite?.(item.id);
+                  }}
+                  aria-label={item.favorite ? 'Quitar favorito' : 'Añadir favorito'}
+                >
+                  <Icon name={item.favorite ? 'heart-fill' : 'heart'} size={14} />
+                </button>
+              </div>
+            {/if}
 
             <!-- Botón contextual de 3 puntos (⋯) y controles de playlist -->
             <div class="cell-actions" class:is-playlist={Boolean(playlistId)}>
@@ -986,8 +1286,70 @@
   onAddToPlaylist={handleAddToPlaylist}
   onEditTrack={(t) => onEditTrack?.(t.id)}
   onLookupMetadata={(t) => (metadataTracks = [t])}
+  onDeleteFile={(t) => {
+    deleteError = null;
+    deleteConfirmTrack = t;
+  }}
   onClose={closeContextMenu}
 />
+
+{#if deleteConfirmTrack}
+  <div
+    class="delete-confirm-backdrop"
+    role="presentation"
+    onclick={() => {
+      if (!deletingFile) deleteConfirmTrack = null;
+    }}
+  >
+    <div
+      class="delete-confirm-modal"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="delete-confirm-title"
+      tabindex="-1"
+      onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => {
+        if (e.key === 'Escape' && !deletingFile) deleteConfirmTrack = null;
+      }}
+    >
+      <div class="delete-confirm-head">
+        <span class="delete-confirm-icon">
+          <Icon name="trash" size={18} />
+        </span>
+        <h3 id="delete-confirm-title">¿Eliminar archivo del PC?</h3>
+      </div>
+      <p class="delete-confirm-body">
+        Se borrará permanentemente del disco y se quitará de tu biblioteca y playlists:
+      </p>
+      <div class="delete-confirm-target">
+        <strong>{deleteConfirmTrack.title || 'Sin título'}</strong>
+        <span>{deleteConfirmTrack.artist || 'Artista desconocido'}</span>
+      </div>
+      {#if deleteError}
+        <p class="delete-confirm-error">{deleteError}</p>
+      {/if}
+      <div class="delete-confirm-actions">
+        <NeuButton
+          variant="default"
+          size="sm"
+          disabled={deletingFile}
+          onclick={() => (deleteConfirmTrack = null)}
+        >
+          <span>Cancelar</span>
+        </NeuButton>
+        <button
+          type="button"
+          class="delete-danger-btn"
+          disabled={deletingFile}
+          onclick={() => void confirmDeleteFile()}
+        >
+          <Icon name="trash" size={14} />
+          <span>{deletingFile ? 'Eliminando…' : 'Eliminar del PC'}</span>
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 <!-- Modal de Onboarding / Añadir carpeta -->
 <OnboardingModal
@@ -1105,6 +1467,20 @@
     letter-spacing: 0.05em;
     user-select: none;
     box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  .columns-header.is-resizing {
+    cursor: col-resize;
+  }
+
+  .col-slot {
+    position: relative;
+    display: flex;
+    align-items: center;
+    height: 100%;
+    min-width: 0;
+    box-sizing: border-box;
   }
 
   .col-btn {
@@ -1121,13 +1497,64 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    padding: 0;
+    padding: 0 var(--space-2) 0 0;
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
     text-align: left;
     transition: color var(--dur-fast) var(--ease-out);
   }
 
+  .col-btn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .col-btn-right {
+    justify-content: flex-end;
+    text-align: right;
+  }
+
+  .col-btn-center {
+    justify-content: center;
+    text-align: center;
+  }
+
   .col-btn:hover {
     color: var(--text-primary);
+  }
+
+  .col-resizer {
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    right: 0;
+    width: 8px;
+    cursor: col-resize;
+    touch-action: none;
+    z-index: 2;
+  }
+
+  .col-resizer::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 3px;
+    width: 2px;
+    border-radius: 1px;
+    background-color: transparent;
+    transition: background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .col-slot:hover .col-resizer::after {
+    background-color: var(--divider);
+  }
+
+  .col-resizer:hover::after,
+  .col-resizer.is-active::after {
+    background-color: var(--brand-magenta-soft);
   }
 
   .col-num {
@@ -2513,5 +2940,126 @@
   :global([data-style='bw']) .batch-playlist-option:hover .batch-pl-count,
   :global([data-style='bw']) .batch-playlist-option:focus-visible .batch-pl-count {
     color: var(--text-on-contrast);
+  }
+
+  .delete-confirm-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    background-color: var(--surface-overlay);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-4);
+  }
+
+  .delete-confirm-modal {
+    width: 100%;
+    max-width: 420px;
+    background-color: var(--surface);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--neu-raised);
+    border: var(--border-retro);
+    padding: var(--space-5);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .delete-confirm-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .delete-confirm-head h3 {
+    margin: 0;
+    font-size: var(--fs-md);
+    font-weight: var(--fw-bold);
+    color: var(--text-primary);
+  }
+
+  .delete-confirm-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-round);
+    background-color: color-mix(in srgb, var(--status-danger) 16%, transparent);
+    color: var(--status-danger);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .delete-confirm-body {
+    margin: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+    line-height: 1.45;
+  }
+
+  .delete-confirm-target {
+    padding: var(--space-3);
+    border-radius: var(--radius-control);
+    background-color: var(--surface-elevated);
+    box-shadow: var(--neu-inset);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .delete-confirm-target strong {
+    font-size: var(--fs-sm);
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .delete-confirm-target span {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .delete-confirm-error {
+    margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--status-danger);
+  }
+
+  .delete-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+  }
+
+  .delete-danger-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-control);
+    border: 1px solid var(--status-danger);
+    background-color: color-mix(in srgb, var(--status-danger) 18%, var(--surface));
+    color: var(--status-danger);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .delete-danger-btn:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--status-danger) 28%, var(--surface));
+  }
+
+  .delete-danger-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 </style>

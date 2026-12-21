@@ -16,21 +16,26 @@ import {
   getMockTopTracks,
   getMockYears,
   MOCK_TRACKS,
+  queryMockTracks,
 } from '../mock/data';
 import { isTauri, mockBus } from './client';
 import {
   IPC_EVENTS,
   type ArtistSummary,
+  type DailyActivityResult,
   type DuplicateGroup,
   type GenreSummary,
   type HistoryQueryParams,
   type HistoryQueryResult,
+  type LibraryCounts,
+  type LibraryStorageSummary,
   type LibraryWatchEvent,
   type LoudnessProgressEvent,
   type StatsRangeParams,
   type StatsSummary,
   type TopArtist,
   type TopTrack,
+  type TracksQueryParams,
   type YearSummary,
 } from './types';
 
@@ -100,6 +105,31 @@ export async function libraryListArtistsV3(includeFeatured = false): Promise<Art
     return getMockArtists(includeFeatured);
   }
   return invoke<ArtistSummary[]>('library_list_artists', { includeFeatured });
+}
+
+/** Devuelve el total de pistas y cuántas son favoritas en una sola consulta. */
+export async function libraryCounts(): Promise<LibraryCounts> {
+  if (!isTauri()) {
+    let favorites = 0;
+    for (const t of MOCK_TRACKS) {
+      if (t.favorite) favorites++;
+    }
+    return { total: MOCK_TRACKS.length, favorites };
+  }
+  return invoke<LibraryCounts>('library_counts');
+}
+
+/** Devuelve únicamente los IDs ordenados que cumplen `params` (`limit <= 0` = todos). */
+export async function tracksQueryIds(params: TracksQueryParams): Promise<number[]> {
+  if (!isTauri()) {
+    const res = queryMockTracks({
+      ...params,
+      offset: Math.max(0, params.offset),
+      limit: params.limit > 0 ? params.limit : MOCK_TRACKS.length,
+    });
+    return res.items.map((t) => t.id);
+  }
+  return invoke<number[]>('tracks_query_ids', { params });
 }
 
 // ---------------------------------------------------------------------------
@@ -181,6 +211,28 @@ export async function statsSummary(params: StatsRangeParams = {}): Promise<Stats
     return getMockStatsSummary(params);
   }
   return invoke<StatsSummary>('stats_summary', { ...params });
+}
+
+export async function statsDailyActivity(days = 365): Promise<DailyActivityResult> {
+  if (!isTauri()) {
+    return { days: [], currentStreakDays: 0, longestStreakDays: 0, activeDays: 0 };
+  }
+  return invoke<DailyActivityResult>('stats_daily_activity', { days });
+}
+
+export async function libraryStorageSummary(): Promise<LibraryStorageSummary> {
+  if (!isTauri()) {
+    const totalDurationMs = MOCK_TRACKS.reduce((acc, t) => acc + (t.durationMs ?? 0), 0);
+    return {
+      totalTracks: MOCK_TRACKS.length,
+      totalDurationMs,
+      totalBytes: MOCK_TRACKS.length * 8_000_000,
+      losslessTracks: 0,
+      losslessPct: 0,
+      codecs: [{ codec: 'MP3', count: MOCK_TRACKS.length, bytes: MOCK_TRACKS.length * 8_000_000 }],
+    };
+  }
+  return invoke<LibraryStorageSummary>('library_storage_summary');
 }
 
 // ---------------------------------------------------------------------------

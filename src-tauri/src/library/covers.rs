@@ -122,8 +122,8 @@ pub fn process_cover_image(raw_bytes: &[u8], cache_dir: &Path) -> AppResult<Proc
     let img = image::load_from_memory(raw_bytes)
         .map_err(|e| AppError::Tag(format!("Failed to decode cover image: {e}")))?;
 
-    // Generar miniatura preservando relación de aspecto (máximo 256x256)
-    let thumb = img.thumbnail(256, 256);
+    // Generar portada nítida preservando relación de aspecto (máximo 1000x1000 para modo inmersivo)
+    let thumb = img.thumbnail(1000, 1000);
     let dominant_color = calculate_dominant_color(&thumb);
 
     // Asegurar directorio de caché

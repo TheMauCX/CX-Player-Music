@@ -1,0 +1,2442 @@
+<!doctype html>
+<html lang="es" data-style="neumorphic" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CX Player — Prototipo Interactivo de Layout (Fase 0)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Jersey+25&family=JetBrains+Mono:wght@400;500;700&family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      /* =====================================================================
+         TOKENS OFICIALES DE CX PLAYER (src/lib/styles/tokens.css)
+         ===================================================================== */
+      :root,
+      [data-theme='dark'] {
+        --brand-magenta: #c42bdd;
+        --brand-magenta-glow: rgba(196, 43, 221, 0.45);
+        --brand-magenta-subtle: rgba(196, 43, 221, 0.14);
+        --brand-magenta-ink: #8e1ba3;
+        --brand-magenta-soft: #d86beb;
+        --brand-void: #0e0614;
+
+        --surface: #1f1c24;
+        --surface-elevated: #24202a;
+        --surface-contrast: #ece8f0;
+        --text-on-contrast: #1f1c24;
+        --surface-row-hover: #27232d;
+        --surface-row-active: #2b2533;
+        --surface-overlay: rgba(19, 17, 22, 0.78);
+        --shadow-light: #2b2731;
+        --shadow-dark: #131116;
+        --shadow-hard: #131116;
+        --text-primary: #ece8f0;
+        --text-secondary: #a7a1b0;
+        --text-muted: #76707f;
+        --text-accent: var(--brand-magenta-soft);
+        --divider: rgba(236, 232, 240, 0.08);
+        --border-contrast: rgba(236, 232, 240, 0.24);
+        --status-ok: #5dd39e;
+        --status-warning: #f0b45a;
+        --status-danger: #f06a7a;
+
+        --neu-distance: 6px;
+        --neu-blur: 14px;
+        --neu-raised:
+          -6px -6px 14px var(--shadow-light), 6px 6px 14px var(--shadow-dark);
+        --neu-raised-sm: -3px -3px 7px var(--shadow-light), 3px 3px 7px var(--shadow-dark);
+        --neu-inset: inset -4px -4px 9px var(--shadow-light), inset 4px 4px 9px var(--shadow-dark);
+        --neu-flat: none;
+        --glow-active: 0 0 0 1px var(--brand-magenta), 0 0 16px var(--brand-magenta-glow);
+        --control-border: 1px solid var(--divider);
+
+        --radius-sm: 8px;
+        --radius-control: 12px;
+        --radius-panel: 20px;
+        --radius-round: 50%;
+
+        --font-sans: 'Manrope', system-ui, -apple-system, 'Segoe UI', sans-serif;
+        --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
+        --font-display: var(--font-sans);
+
+        --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+        --dur-fast: 140ms;
+        --dur-normal: 220ms;
+      }
+
+      [data-theme='light'] {
+        --surface: #e3e2e7;
+        --surface-elevated: #ecebf0;
+        --surface-contrast: #1c1a21;
+        --text-on-contrast: #f5f5f5;
+        --surface-row-hover: #dad9df;
+        --surface-row-active: #d5d2dd;
+        --surface-overlay: rgba(28, 26, 33, 0.42);
+        --shadow-light: #ffffff;
+        --shadow-dark: #b8b6c0;
+        --text-primary: #1c1a21;
+        --text-secondary: #5d5966;
+        --text-muted: #787482;
+        --text-accent: var(--brand-magenta-ink);
+        --divider: rgba(28, 26, 33, 0.09);
+        --status-ok: #1b8a5a;
+      }
+
+      /* Retro JP — Oscuro */
+      [data-style='retro-jp'],
+      [data-style='retro-jp'][data-theme='dark'] {
+        --font-display: 'Jersey 25', var(--font-sans);
+        --surface: #0d0d0f;
+        --surface-elevated: #171415;
+        --surface-contrast: #f7ece6;
+        --text-on-contrast: #0d0d0f;
+        --surface-row-hover: #1c181a;
+        --surface-row-active: #261f1c;
+        --text-primary: #f7ece6;
+        --text-secondary: #caa07d;
+        --text-muted: #a69b8c;
+        --brand-magenta: #e27246;
+        --brand-magenta-glow: rgba(226, 114, 70, 0.42);
+        --brand-magenta-subtle: rgba(226, 114, 70, 0.16);
+        --brand-magenta-ink: #9e3712;
+        --brand-magenta-soft: #f0b85a;
+        --text-accent: var(--brand-magenta-soft);
+        --divider: rgba(202, 160, 125, 0.24);
+        --shadow-hard: #caa07d;
+        --control-border: 1.5px solid var(--divider);
+        --neu-raised: 0 0 0 1.5px var(--divider), 3px 3px 0 0 var(--shadow-hard);
+        --neu-raised-sm: 0 0 0 1.5px var(--divider), 2px 2px 0 0 var(--shadow-hard);
+        --neu-inset: inset 0 0 0 1.5px var(--text-secondary);
+        --radius-sm: 6px;
+        --radius-control: 999px;
+        --radius-panel: 18px;
+      }
+
+      /* Retro JP — Claro */
+      [data-style='retro-jp'][data-theme='light'] {
+        --surface: #f7ece6;
+        --surface-elevated: #ede0d8;
+        --surface-contrast: #0d0d0f;
+        --text-on-contrast: #f7ece6;
+        --surface-row-hover: #e8d8ce;
+        --surface-row-active: #e0cbb9;
+        --text-primary: #0d0d0f;
+        --text-secondary: #534942;
+        --text-muted: #6e645b;
+        --brand-magenta: #c64d21;
+        --brand-magenta-subtle: rgba(198, 77, 33, 0.14);
+        --brand-magenta-soft: #9e3712;
+        --text-accent: #9e3712;
+        --divider: rgba(13, 13, 15, 0.18);
+        --shadow-hard: #0d0d0f;
+      }
+
+      /* B&W — Oscuro */
+      [data-style='bw'],
+      [data-style='bw'][data-theme='dark'] {
+        --surface: #080808;
+        --surface-elevated: #111111;
+        --surface-contrast: #ffffff;
+        --text-on-contrast: #080808;
+        --surface-row-hover: #161616;
+        --surface-row-active: #1f1f1f;
+        --text-primary: #ffffff;
+        --text-secondary: #b8b8b8;
+        --text-muted: #8a8a8a;
+        --brand-magenta: #ffffff;
+        --brand-magenta-glow: rgba(255, 255, 255, 0.34);
+        --brand-magenta-subtle: rgba(255, 255, 255, 0.12);
+        --brand-magenta-soft: #ffffff;
+        --text-accent: #ffffff;
+        --divider: rgba(255, 255, 255, 0.22);
+        --control-border: 1px solid var(--divider);
+        --neu-raised: 0 0 0 1px var(--divider);
+        --neu-raised-sm: 0 0 0 1px var(--divider);
+        --neu-inset: inset 0 0 0 1px var(--text-secondary);
+        --radius-sm: 0px;
+        --radius-control: 2px;
+        --radius-panel: 0px;
+        --font-sans: 'Space Grotesk', system-ui, sans-serif;
+        --font-display: 'Space Grotesk', system-ui, sans-serif;
+      }
+
+      /* B&W — Claro */
+      [data-style='bw'][data-theme='light'] {
+        --surface: #f5f5f5;
+        --surface-elevated: #eaeaea;
+        --surface-contrast: #0a0a0a;
+        --text-on-contrast: #f5f5f5;
+        --surface-row-hover: #e4e4e4;
+        --surface-row-active: #dadada;
+        --text-primary: #0a0a0a;
+        --text-secondary: #474747;
+        --text-muted: #636363;
+        --brand-magenta: #0a0a0a;
+        --brand-magenta-subtle: rgba(10, 10, 10, 0.08);
+        --brand-magenta-soft: #0a0a0a;
+        --text-accent: #0a0a0a;
+        --divider: rgba(10, 10, 10, 0.22);
+      }
+
+      /* =====================================================================
+         BASE & APP SHELL
+         ===================================================================== */
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--surface);
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: 14px;
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      h1,
+      h2,
+      h3 {
+        margin: 0;
+        font-family: var(--font-display);
+      }
+      [data-style='bw'] h1,
+      [data-style='bw'] h2,
+      [data-style='bw'] h3 {
+        text-transform: uppercase;
+        letter-spacing: -0.02em;
+      }
+
+      .app-shell {
+        display: grid;
+        grid-template-rows: 1fr 84px;
+        height: 100vh;
+        width: 100vw;
+        padding: 12px;
+        gap: 12px;
+        background: var(--surface);
+      }
+
+      .workspace {
+        display: grid;
+        grid-template-columns: 236px 1fr;
+        gap: 14px;
+        min-height: 0;
+        transition: grid-template-columns var(--dur-normal) var(--ease-out);
+      }
+      .workspace.sidebar-collapsed {
+        grid-template-columns: 68px 1fr;
+      }
+
+      /* SIDEBAR */
+      .sidebar {
+        background: var(--surface);
+        border-radius: var(--radius-panel);
+        box-shadow: var(--neu-raised);
+        padding: 14px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .brand-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 10px 12px;
+        border-bottom: 1px solid var(--divider);
+        margin-bottom: 4px;
+      }
+      .brand-mark {
+        width: 30px;
+        height: 30px;
+        border-radius: var(--radius-sm);
+        background: linear-gradient(135deg, var(--brand-magenta), var(--brand-magenta-ink));
+        color: #fff;
+        font-weight: 800;
+        font-size: 13px;
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        box-shadow: var(--neu-raised-sm);
+      }
+      [data-style='bw'] .brand-mark {
+        background: var(--surface-contrast);
+        color: var(--text-on-contrast);
+      }
+      .brand-name {
+        font-weight: 800;
+        font-size: 15px;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+      }
+      .brand-tag {
+        margin-left: auto;
+        font-family: var(--font-mono);
+        font-size: 10px;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: var(--brand-magenta-subtle);
+        color: var(--text-accent);
+      }
+
+      .nav-scroll {
+        flex: 1;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding-right: 2px;
+      }
+
+      .nav-item {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        width: 100%;
+        padding: 9px 11px;
+        border: 1px solid transparent;
+        border-radius: var(--radius-control);
+        background: transparent;
+        color: var(--text-secondary);
+        font-family: var(--font-sans);
+        font-size: 13.5px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+        transition:
+          background var(--dur-fast) var(--ease-out),
+          color var(--dur-fast) var(--ease-out);
+        white-space: nowrap;
+      }
+      .nav-item:hover {
+        background: var(--surface-row-hover);
+        color: var(--text-primary);
+      }
+      .nav-item.active {
+        background: var(--surface);
+        color: var(--text-accent);
+        box-shadow: var(--neu-inset);
+        border-color: var(--divider);
+      }
+      .nav-icon {
+        width: 18px;
+        height: 18px;
+        display: inline-grid;
+        place-items: center;
+        flex-shrink: 0;
+        font-size: 15px;
+      }
+      .nav-badge {
+        margin-left: auto;
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--text-muted);
+      }
+
+      .nav-section-label {
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        padding: 12px 11px 4px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .sidebar-footer {
+        border-top: 1px solid var(--divider);
+        padding-top: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .workspace.sidebar-collapsed .brand-name,
+      .workspace.sidebar-collapsed .brand-tag,
+      .workspace.sidebar-collapsed .nav-label,
+      .workspace.sidebar-collapsed .nav-badge,
+      .workspace.sidebar-collapsed .nav-section-label {
+        display: none;
+      }
+      .workspace.sidebar-collapsed .nav-item {
+        justify-content: center;
+        padding: 10px 0;
+      }
+      .workspace.sidebar-collapsed .brand-row {
+        justify-content: center;
+        padding: 6px 0 12px;
+      }
+
+      /* MAIN COLUMN */
+      .main-col {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        min-width: 0;
+        gap: 12px;
+      }
+
+      /* TOPBAR */
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 4px 2px;
+        flex-shrink: 0;
+      }
+
+      .icon-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: var(--radius-control);
+        border: var(--control-border);
+        background: var(--surface);
+        box-shadow: var(--neu-raised-sm);
+        color: var(--text-secondary);
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        font-size: 14px;
+        transition: color var(--dur-fast);
+      }
+      .icon-btn:hover {
+        color: var(--text-primary);
+      }
+      .icon-btn:active {
+        box-shadow: var(--neu-inset);
+      }
+      .icon-btn:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+
+      .search-pill {
+        flex: 1;
+        max-width: 440px;
+        height: 36px;
+        border-radius: var(--radius-control);
+        background: var(--surface);
+        box-shadow: var(--neu-inset);
+        border: 1px solid var(--divider);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 12px;
+        color: var(--text-muted);
+        cursor: pointer;
+      }
+      .search-pill input {
+        flex: 1;
+        background: transparent;
+        border: none;
+        outline: none;
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: 13px;
+      }
+      .kbd {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        padding: 2px 6px;
+        border-radius: 6px;
+        background: var(--surface-row-hover);
+        color: var(--text-muted);
+      }
+
+      /* MOCKUP THEME SWITCHER IN TOPBAR */
+      .theme-toolbar {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 8px;
+        border-radius: var(--radius-control);
+        background: var(--surface);
+        box-shadow: var(--neu-raised-sm);
+        border: 1px solid var(--divider);
+      }
+      .theme-toolbar-label {
+        font-size: 11px;
+        color: var(--text-muted);
+        font-weight: 600;
+        margin-right: 2px;
+      }
+      .chip-btn {
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-secondary);
+        font-family: var(--font-sans);
+        font-size: 11.5px;
+        font-weight: 600;
+        padding: 5px 10px;
+        border-radius: var(--radius-control);
+        cursor: pointer;
+      }
+      .chip-btn:hover {
+        color: var(--text-primary);
+        background: var(--surface-row-hover);
+      }
+      .chip-btn.active {
+        background: var(--brand-magenta);
+        color: #fff;
+      }
+      [data-style='bw'] .chip-btn.active {
+        background: var(--surface-contrast);
+        color: var(--text-on-contrast);
+      }
+
+      /* STAGE (SCROLLABLE VIEW CONTAINER) */
+      .stage {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 4px 10px 24px 4px;
+      }
+      .stage.full-bleed {
+        padding: 0;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* SHARED UI PRIMITIVES */
+      .panel {
+        background: var(--surface);
+        border-radius: var(--radius-panel);
+        box-shadow: var(--neu-raised);
+        border: 1px solid var(--divider);
+        padding: 20px;
+      }
+      .panel-inset {
+        background: var(--surface);
+        border-radius: var(--radius-control);
+        box-shadow: var(--neu-inset);
+        border: 1px solid var(--divider);
+        padding: 14px 18px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        height: 36px;
+        padding: 0 16px;
+        border-radius: var(--radius-control);
+        border: var(--control-border);
+        background: var(--surface);
+        box-shadow: var(--neu-raised-sm);
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform var(--dur-fast) var(--ease-out);
+      }
+      .btn:hover {
+        transform: translateY(-1px);
+      }
+      .btn:active {
+        transform: translateY(0);
+        box-shadow: var(--neu-inset);
+      }
+      .btn-primary {
+        background: var(--brand-magenta);
+        color: #fff;
+        border-color: transparent;
+      }
+      [data-style='bw'] .btn-primary {
+        background: var(--surface-contrast);
+        color: var(--text-on-contrast);
+      }
+
+      .page-title {
+        font-size: 28px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+      .page-sub {
+        color: var(--text-secondary);
+        font-size: 13px;
+        margin-top: 4px;
+      }
+      .eyebrow {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--text-accent);
+      }
+      .mono {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* COVERS (GENERATED PROCEDURAL ART) */
+      .art {
+        border-radius: var(--radius-control);
+        position: relative;
+        overflow: hidden;
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        color: rgba(255, 255, 255, 0.9);
+        font-weight: 800;
+        box-shadow: var(--neu-raised-sm);
+      }
+      .art.round {
+        border-radius: 50%;
+      }
+      .art::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 28% 25%, rgba(255, 255, 255, 0.25), transparent 55%);
+        pointer-events: none;
+      }
+
+      /* =====================================================================
+         1. HOME VIEW
+         ===================================================================== */
+      .home-hero {
+        display: grid;
+        grid-template-columns: 1.05fr 1.15fr;
+        gap: 16px;
+        margin-top: 18px;
+      }
+      .random-album-card {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+      }
+      .random-album-info h2 {
+        font-size: 22px;
+        margin: 6px 0 4px;
+      }
+      .random-album-meta {
+        color: var(--text-secondary);
+        font-size: 13px;
+        margin-bottom: 14px;
+      }
+      .action-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      /* HEATMAP */
+      .heatmap-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      .streak-pill {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--text-accent);
+        background: var(--brand-magenta-subtle);
+        padding: 3px 10px;
+        border-radius: 999px;
+      }
+      .heatmap-grid {
+        display: grid;
+        grid-auto-flow: column;
+        grid-template-rows: repeat(7, 1fr);
+        gap: 3px;
+      }
+      .hm-cell {
+        width: 100%;
+        aspect-ratio: 1;
+        min-width: 10px;
+        border-radius: 3px;
+        background: var(--surface-row-hover);
+        border: none;
+        padding: 0;
+        cursor: pointer;
+        transition: transform 80ms;
+      }
+      .hm-cell:hover {
+        transform: scale(1.25);
+        outline: 1px solid var(--text-primary);
+      }
+      .hm-cell.l1 {
+        background: color-mix(in srgb, var(--brand-magenta) 28%, var(--surface-row-hover));
+      }
+      .hm-cell.l2 {
+        background: color-mix(in srgb, var(--brand-magenta) 52%, var(--surface-row-hover));
+      }
+      .hm-cell.l3 {
+        background: color-mix(in srgb, var(--brand-magenta) 78%, var(--surface-row-hover));
+      }
+      .hm-cell.l4 {
+        background: var(--brand-magenta);
+      }
+      .hm-cell.selected {
+        outline: 2px solid var(--text-primary);
+        outline-offset: 1px;
+      }
+
+      .top-artists-strip {
+        margin-top: 14px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .mini-artist-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 10px 4px 4px;
+        border-radius: 999px;
+        background: var(--surface-row-hover);
+        border: 1px solid var(--divider);
+        color: var(--text-primary);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .mini-artist-pill:hover {
+        border-color: var(--brand-magenta);
+      }
+
+      .metrics-4 {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 14px;
+        margin-top: 16px;
+      }
+      .metric-tile {
+        padding: 16px 18px;
+      }
+      .metric-val {
+        font-size: 22px;
+        font-weight: 800;
+        font-family: var(--font-display);
+      }
+      .metric-lbl {
+        color: var(--text-secondary);
+        font-size: 12px;
+        margin-top: 2px;
+      }
+      .codec-bar {
+        height: 8px;
+        border-radius: 999px;
+        overflow: hidden;
+        display: flex;
+        gap: 2px;
+        background: var(--surface-row-hover);
+        margin: 8px 0 8px;
+      }
+      .codec-seg-1 {
+        background: var(--brand-magenta);
+        width: 68%;
+      }
+      .codec-seg-2 {
+        background: var(--brand-magenta-soft);
+        width: 24%;
+      }
+      .codec-seg-3 {
+        background: var(--text-muted);
+        width: 8%;
+      }
+      .codec-legend {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--text-secondary);
+      }
+
+      .shelf-header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        margin: 22px 0 12px;
+      }
+      .shelf-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+        gap: 14px;
+      }
+      .album-card {
+        background: var(--surface);
+        border-radius: var(--radius-panel);
+        box-shadow: var(--neu-raised-sm);
+        border: 1px solid var(--divider);
+        padding: 12px;
+        cursor: pointer;
+        transition: transform var(--dur-fast) var(--ease-out);
+      }
+      .album-card:hover {
+        transform: translateY(-2px);
+      }
+      .album-card-title {
+        font-weight: 700;
+        font-size: 13.5px;
+        margin-top: 10px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .album-card-sub {
+        color: var(--text-secondary);
+        font-size: 12px;
+        margin-top: 2px;
+      }
+
+      /* =====================================================================
+         2. HISTORY VIEW
+         ===================================================================== */
+      .filter-bar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 16px 0;
+      }
+      .pill {
+        border: 1px solid var(--divider);
+        background: var(--surface);
+        box-shadow: var(--neu-raised-sm);
+        color: var(--text-secondary);
+        font-family: var(--font-sans);
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 6px 13px;
+        border-radius: 999px;
+        cursor: pointer;
+      }
+      .pill.active {
+        background: var(--brand-magenta);
+        color: #fff;
+        border-color: transparent;
+      }
+      [data-style='bw'] .pill.active {
+        background: var(--surface-contrast);
+        color: var(--text-on-contrast);
+      }
+      .day-group-hdr {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        padding: 14px 4px 6px;
+        border-bottom: 1px solid var(--divider);
+        margin-bottom: 4px;
+      }
+      .flat-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 8px 10px;
+        border-radius: var(--radius-sm);
+        box-shadow: var(--neu-flat);
+        cursor: pointer;
+        transition: background var(--dur-fast);
+      }
+      .flat-row:hover {
+        background: var(--surface-row-hover);
+      }
+      .flat-row.playing {
+        background: var(--surface-row-active);
+      }
+      .row-title {
+        font-weight: 600;
+        font-size: 13.5px;
+      }
+      .flat-row.playing .row-title {
+        color: var(--text-accent);
+      }
+      .row-sub {
+        color: var(--text-secondary);
+        font-size: 12px;
+      }
+      .row-right {
+        margin-left: auto;
+        color: var(--text-muted);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      /* =====================================================================
+         3. ALBUM & ARTIST DETAIL PAGES
+         ===================================================================== */
+      .detail-hero {
+        display: flex;
+        align-items: flex-end;
+        gap: 24px;
+        margin-bottom: 18px;
+      }
+      .detail-hero h1 {
+        font-size: 34px;
+        font-weight: 800;
+        line-height: 1.1;
+        margin: 6px 0;
+      }
+      .link-btn {
+        background: none;
+        border: none;
+        padding: 0;
+        color: var(--text-accent);
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .meta-strip {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+      .meta-kv-label {
+        font-family: var(--font-mono);
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--text-muted);
+      }
+      .meta-kv-val {
+        font-size: 13px;
+        font-weight: 600;
+        margin-top: 3px;
+      }
+      .artist-stats-panel {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+        flex-wrap: wrap;
+        margin: 14px 0 20px;
+      }
+      .artist-kpi-group {
+        display: flex;
+        gap: 28px;
+        flex-wrap: wrap;
+      }
+      .mini-bars {
+        display: flex;
+        align-items: flex-end;
+        gap: 5px;
+        height: 54px;
+      }
+      .mini-bar-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+      .mini-bar {
+        width: 11px;
+        border-radius: 3px 3px 1px 1px;
+        background: var(--brand-magenta);
+      }
+      .mini-bar.zero {
+        background: var(--surface-row-hover);
+        height: 4px !important;
+      }
+      .mini-bar-lbl {
+        font-family: var(--font-mono);
+        font-size: 9px;
+        color: var(--text-muted);
+      }
+
+      /* =====================================================================
+         4. RECAP VIEW
+         ===================================================================== */
+      .recap-topbar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 18px;
+      }
+      .recap-hero {
+        position: relative;
+        overflow: hidden;
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 24px;
+        padding: 28px;
+        background:
+          radial-gradient(circle at 18% 22%, var(--brand-magenta-subtle), transparent 55%),
+          var(--surface);
+      }
+      .recap-big-num {
+        font-size: 56px;
+        font-weight: 800;
+        line-height: 1;
+        font-family: var(--font-display);
+        margin: 8px 0 4px;
+      }
+      .recap-delta {
+        color: var(--status-ok);
+        font-size: 12.5px;
+        font-weight: 700;
+        margin-bottom: 18px;
+      }
+      .recap-mini-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .recap-list-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 5px 0;
+      }
+      .recap-rank {
+        width: 18px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      /* =====================================================================
+         5. VISUALIZER VIEW
+         ===================================================================== */
+      .viz-stage {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        border-radius: var(--radius-panel);
+        overflow: hidden;
+        background: var(--brand-void);
+        box-shadow: var(--neu-raised);
+        border: 1px solid var(--divider);
+      }
+      [data-style='bw'][data-theme='light'] .viz-stage,
+      [data-style='retro-jp'][data-theme='light'] .viz-stage {
+        background: var(--surface-elevated);
+      }
+      .viz-canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .viz-controls {
+        position: absolute;
+        top: 16px;
+        left: 16px;
+        right: 16px;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        z-index: 2;
+      }
+      .viz-track-float {
+        position: absolute;
+        left: 18px;
+        bottom: 18px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        border-radius: var(--radius-control);
+        background: var(--surface-overlay);
+        border: 1px solid var(--divider);
+        backdrop-filter: blur(8px);
+      }
+      .viz-check {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        margin-left: 8px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: var(--surface-overlay);
+        border: 1px solid var(--divider);
+        color: var(--text-primary);
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      /* =====================================================================
+         BOTTOM PLAYERBAR (CX PLAYER)
+         ===================================================================== */
+      .playerbar {
+        background: var(--surface);
+        border-radius: var(--radius-panel);
+        box-shadow: var(--neu-raised);
+        border: 1px solid var(--divider);
+        padding: 0 18px;
+        display: grid;
+        grid-template-columns: 260px 1fr 240px;
+        align-items: center;
+        gap: 16px;
+      }
+      .pb-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+      .pb-center {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+      }
+      .pb-controls {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .play-circle {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        border: none;
+        background: var(--brand-magenta);
+        color: #fff;
+        font-size: 15px;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        box-shadow: var(--neu-raised-sm);
+      }
+      [data-style='bw'] .play-circle {
+        background: var(--surface-contrast);
+        color: var(--text-on-contrast);
+      }
+      .pb-seek {
+        width: 100%;
+        max-width: 480px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .pb-track {
+        flex: 1;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--surface-row-hover);
+        box-shadow: var(--neu-inset);
+        overflow: hidden;
+      }
+      .pb-fill {
+        height: 100%;
+        width: 38%;
+        background: var(--brand-magenta);
+        border-radius: 999px;
+      }
+      .pb-right {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+
+      /* COMMAND PALETTE MODAL */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: var(--surface-overlay);
+        display: none;
+        align-items: flex-start;
+        justify-content: center;
+        padding-top: 12vh;
+        z-index: 100;
+      }
+      .modal-backdrop.open {
+        display: flex;
+      }
+      .palette {
+        width: 520px;
+        max-width: 92vw;
+        background: var(--surface);
+        border-radius: var(--radius-panel);
+        box-shadow: var(--neu-raised);
+        border: 1px solid var(--divider);
+        padding: 14px;
+      }
+
+      @media (max-width: 980px) {
+        .home-hero,
+        .recap-hero {
+          grid-template-columns: 1fr;
+        }
+        .metrics-4 {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .playerbar {
+          grid-template-columns: 180px 1fr 160px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <div class="workspace" id="workspace">
+        <!-- SIDEBAR -->
+        <aside class="sidebar">
+          <div class="brand-row">
+            <div class="brand-mark">CX</div>
+            <span class="brand-name">CX Player</span>
+            <span class="brand-tag">FASE 0</span>
+          </div>
+
+          <div class="nav-scroll">
+            <button class="nav-item active" data-view="home">
+              <span class="nav-icon">⌂</span><span class="nav-label">Inicio</span>
+            </button>
+            <button class="nav-item" data-view="album">
+              <span class="nav-icon">◉</span><span class="nav-label">Álbum (vista)</span>
+              <span class="nav-badge">12</span>
+            </button>
+            <button class="nav-item" data-view="artist">
+              <span class="nav-icon">☺</span><span class="nav-label">Artista (vista)</span>
+              <span class="nav-badge">18</span>
+            </button>
+            <button class="nav-item" data-view="history">
+              <span class="nav-icon">◷</span><span class="nav-label">Historial</span>
+              <span class="nav-badge">412</span>
+            </button>
+            <button class="nav-item" data-view="recap">
+              <span class="nav-icon">▤</span><span class="nav-label">Recap</span>
+            </button>
+            <button class="nav-item" data-view="visualizer">
+              <span class="nav-icon">≋</span><span class="nav-label">Visualizador</span>
+            </button>
+
+            <div class="nav-section-label"><span>Biblioteca actual</span></div>
+            <button class="nav-item" data-view="now-playing-note">
+              <span class="nav-icon">♫</span><span class="nav-label">Ahora suena (CX)</span>
+              <span class="nav-badge">Igual</span>
+            </button>
+          </div>
+
+          <div class="sidebar-footer">
+            <button class="nav-item" id="toggleSidebarBtn">
+              <span class="nav-icon">◧</span><span class="nav-label">Colapsar menú</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- MAIN -->
+        <div class="main-col">
+          <header class="topbar">
+            <button class="icon-btn" id="backBtn" title="Atrás" disabled>‹</button>
+            <button class="icon-btn" id="fwdBtn" title="Adelante" disabled>›</button>
+            <div class="search-pill" id="openPaletteBtn">
+              <span>⌕</span>
+              <input
+                type="text"
+                placeholder="Buscar canciones, álbumes, artistas…"
+                readonly
+                style="cursor: pointer"
+              />
+              <span class="kbd">Ctrl+K</span>
+            </div>
+
+            <div class="theme-toolbar" title="Probar con los temas reales de CX Player">
+              <span class="theme-toolbar-label">Estilo:</span>
+              <button class="chip-btn active" data-style-btn="neumorphic">Neumorphic</button>
+              <button class="chip-btn" data-style-btn="retro-jp">Retro JP</button>
+              <button class="chip-btn" data-style-btn="bw">B&amp;W</button>
+              <button class="chip-btn" id="toggleModeBtn" title="Cambiar Oscuro / Claro">
+                ◐ Oscuro
+              </button>
+            </div>
+          </header>
+
+          <main class="stage" id="stage"></main>
+        </div>
+      </div>
+
+      <!-- PLAYERBAR -->
+      <footer class="playerbar">
+        <div class="pb-left">
+          <div
+            class="art"
+            id="pbCover"
+            style="width: 48px; height: 48px; background: linear-gradient(135deg, #c42bdd, #5b21b6)"
+          >
+            NL
+          </div>
+          <div style="min-width: 0">
+            <div
+              id="pbTitle"
+              style="
+                font-weight: 700;
+                font-size: 13.5px;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+              "
+            >
+              Nocturne in Neon
+            </div>
+            <div id="pbArtist" style="color: var(--text-secondary); font-size: 12px">
+              MauCX · Midnight Signals
+            </div>
+          </div>
+        </div>
+
+        <div class="pb-center">
+          <div class="pb-controls">
+            <button class="icon-btn" title="Aleatorio">⇄</button>
+            <button class="icon-btn" id="prevTrackBtn" title="Anterior">⏮</button>
+            <button class="play-circle" id="playPauseBtn" title="Reproducir / Pausar">⏸</button>
+            <button class="icon-btn" id="nextTrackBtn" title="Siguiente">⏭</button>
+            <button class="icon-btn" title="Repetir">↻</button>
+          </div>
+          <div class="pb-seek">
+            <span class="mono" style="font-size: 11px; color: var(--text-muted)" id="pbElapsed"
+              >1:28</span
+            >
+            <div class="pb-track"><div class="pb-fill" id="pbFill"></div></div>
+            <span class="mono" style="font-size: 11px; color: var(--text-muted)" id="pbDur"
+              >3:46</span
+            >
+          </div>
+        </div>
+
+        <div class="pb-right">
+          <button class="btn" style="height: 32px; padding: 0 12px; font-size: 12px" data-jump="visualizer">
+            ≋ Visualizador
+          </button>
+          <button class="icon-btn" title="Cola">☰</button>
+        </div>
+      </footer>
+    </div>
+
+    <!-- COMMAND PALETTE -->
+    <div class="modal-backdrop" id="paletteModal">
+      <div class="palette">
+        <div class="search-pill" style="max-width: 100%; margin-bottom: 10px">
+          <span>⌕</span>
+          <input id="paletteInput" type="text" placeholder="Ir a vista, álbum o artista…" />
+          <span class="kbd">Esc</span>
+        </div>
+        <div id="paletteResults"></div>
+      </div>
+    </div>
+
+    <script>
+      /* =====================================================================
+         DATOS DE DEMOSTRACIÓN PARA EL PROTOTIPO
+         ===================================================================== */
+      const ALBUMS = [
+        {
+          id: 'midnight',
+          title: 'Midnight Signals',
+          artist: 'MauCX',
+          year: 2026,
+          genre: 'Synthwave · Electronic',
+          format: 'FLAC · 48 kHz · 1024 kbps',
+          size: '284 MB',
+          added: '14 oct 2026',
+          plays: 42,
+          firstListen: '14 oct 2026',
+          lastListen: 'Hoy',
+          liked: 4,
+          gradient: 'linear-gradient(135deg, #c42bdd 0%, #4c1d95 60%, #0f172a 100%)',
+          initials: 'MS',
+          tracks: [
+            { no: 1, title: 'Nocturne in Neon', dur: '3:46', fav: true, plays: 18 },
+            { no: 2, title: 'Velvet Voltage', dur: '4:12', fav: true, plays: 11 },
+            { no: 3, title: 'Subway Reflections', dur: '3:28', fav: false, plays: 7 },
+            { no: 4, title: 'Ghost Frequency', dur: '5:04', fav: true, plays: 4 },
+            { no: 5, title: 'Last Train to Shibuya', dur: '4:31', fav: true, plays: 2 },
+          ],
+        },
+        {
+          id: 'northern',
+          title: 'Northern Lights',
+          artist: 'Aurora Vale',
+          year: 2024,
+          genre: 'Ambient · Downtempo',
+          format: 'FLAC · 44.1 kHz · 892 kbps',
+          size: '196 MB',
+          added: '02 sep 2026',
+          plays: 27,
+          firstListen: '02 sep 2026',
+          lastListen: 'Ayer',
+          liked: 2,
+          gradient: 'linear-gradient(135deg, #0ea5e9 0%, #6366f1 55%, #1e1b4b 100%)',
+          initials: 'NL',
+          tracks: [
+            { no: 1, title: 'Polar Drift', dur: '4:10', fav: true, plays: 12 },
+            { no: 2, title: 'Ice Halo', dur: '3:52', fav: false, plays: 8 },
+            { no: 3, title: 'Quiet Horizon', dur: '5:18', fav: true, plays: 5 },
+            { no: 4, title: 'Dawn Over Fjord', dur: '4:44', fav: false, plays: 2 },
+          ],
+        },
+        {
+          id: 'windfall',
+          title: 'Windfall',
+          artist: 'Glass Orchard',
+          year: 2025,
+          genre: 'Indie Folk',
+          format: 'MP3 · 44.1 kHz · 320 kbps',
+          size: '54.2 MB',
+          added: '23 oct 2026',
+          plays: 20,
+          firstListen: '12 jun 2026',
+          lastListen: '19 oct 2026',
+          liked: 2,
+          gradient: 'linear-gradient(135deg, #ec4899 0%, #f59e0b 65%, #7c2d12 100%)',
+          initials: 'WF',
+          tracks: [
+            { no: 1, title: 'Cider', dur: '3:18', fav: false, plays: 6 },
+            { no: 2, title: 'Bough', dur: '2:58', fav: true, plays: 7 },
+            { no: 3, title: 'Orchard Rain', dur: '4:07', fav: true, plays: 5 },
+            { no: 4, title: 'Harvest Moon', dur: '3:42', fav: false, plays: 2 },
+          ],
+        },
+        {
+          id: 'cartography',
+          title: 'Cartography',
+          artist: 'Daydream Atlas',
+          year: 2023,
+          genre: 'Post-Rock',
+          format: 'OPUS · 48 kHz · 192 kbps',
+          size: '41.8 MB',
+          added: '08 nov 2026',
+          plays: 15,
+          firstListen: '09 nov 2026',
+          lastListen: '16 dic 2026',
+          liked: 1,
+          gradient: 'linear-gradient(135deg, #10b981 0%, #0f766e 60%, #134e4a 100%)',
+          initials: 'CA',
+          tracks: [
+            { no: 1, title: 'Meridian', dur: '5:07', fav: true, plays: 9 },
+            { no: 2, title: 'Compass Rose', dur: '4:22', fav: false, plays: 4 },
+            { no: 3, title: 'Sea of Glass', dur: '6:14', fav: false, plays: 2 },
+          ],
+        },
+      ];
+
+      const ARTISTS = {
+        MauCX: {
+          name: 'MauCX',
+          albumsCount: 3,
+          songsCount: 28,
+          hours: '1.9 horas',
+          years: '2024 – 2026',
+          genre: 'Synthwave · Electronic',
+          bio: 'Proyecto de electrónica nocturna y diseño sonoro enfocado en bajos analógicos, texturas neumórficas y melodías cinematográficas. (Nota local editable sin conexión).',
+          plays: 94,
+          listened: '5 h 42 min',
+          rank: '#1',
+          firstListen: '04 ene 2026',
+          monthly: [4, 6, 8, 5, 9, 12, 7, 10, 14, 11, 18, 22],
+          gradient: 'linear-gradient(135deg, #c42bdd, #6d28d9)',
+          initials: 'MX',
+        },
+        'Glass Orchard': {
+          name: 'Glass Orchard',
+          albumsCount: 1,
+          songsCount: 4,
+          hours: '0.2 horas',
+          years: '2025',
+          genre: 'Indie Folk',
+          bio: 'Sin biografía aún. El modo sin conexión está activo; puedes escribir una nota local aquí.',
+          plays: 20,
+          listened: '1 h 08 min',
+          rank: '#3',
+          firstListen: '12 jun 2026',
+          monthly: [0, 0, 0, 0, 0, 2, 5, 3, 1, 8, 7, 4],
+          gradient: 'linear-gradient(135deg, #ec4899, #f59e0b)',
+          initials: 'GO',
+        },
+        'Aurora Vale': {
+          name: 'Aurora Vale',
+          albumsCount: 2,
+          songsCount: 11,
+          hours: '0.8 horas',
+          years: '2022 – 2024',
+          genre: 'Ambient · Downtempo',
+          bio: 'Paisajes sonoros nórdicos grabados con sintetizadores modulares y grabaciones de campo.',
+          plays: 38,
+          listened: '2 h 40 min',
+          rank: '#2',
+          firstListen: '19 feb 2026',
+          monthly: [1, 3, 2, 4, 6, 4, 3, 5, 7, 6, 5, 9],
+          gradient: 'linear-gradient(135deg, #0ea5e9, #6366f1)',
+          initials: 'AV',
+        },
+        'Daydream Atlas': {
+          name: 'Daydream Atlas',
+          albumsCount: 1,
+          songsCount: 3,
+          hours: '0.3 horas',
+          years: '2023',
+          genre: 'Post-Rock',
+          bio: 'Guitarras reverberantes y baterías dinámicas grabadas en directo.',
+          plays: 15,
+          listened: '1 h 12 min',
+          rank: '#4',
+          firstListen: '09 nov 2026',
+          monthly: [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 6, 7],
+          gradient: 'linear-gradient(135deg, #10b981, #0f766e)',
+          initials: 'DA',
+        },
+      };
+
+      const HISTORY_ITEMS = [
+        { day: 'Hoy', dayIdx: 363, time: '11:42', title: 'Nocturne in Neon', artist: 'MauCX', album: 'Midnight Signals', dur: '3:46', grad: ALBUMS[0].gradient, init: 'MS' },
+        { day: 'Hoy', dayIdx: 363, time: '11:36', title: 'Velvet Voltage', artist: 'MauCX', album: 'Midnight Signals', dur: '4:12', grad: ALBUMS[0].gradient, init: 'MS' },
+        { day: 'Hoy', dayIdx: 363, time: '10:51', title: 'Bough', artist: 'Glass Orchard', album: 'Windfall', dur: '2:58', grad: ALBUMS[2].gradient, init: 'WF' },
+        { day: 'Ayer', dayIdx: 362, time: '22:18', title: 'Polar Drift', artist: 'Aurora Vale', album: 'Northern Lights', dur: '4:10', grad: ALBUMS[1].gradient, init: 'NL' },
+        { day: 'Ayer', dayIdx: 362, time: '21:54', title: 'Meridian', artist: 'Daydream Atlas', album: 'Cartography', dur: '5:07', grad: ALBUMS[3].gradient, init: 'CA' },
+        { day: '16 dic', dayIdx: 360, time: '19:10', title: 'Ghost Frequency', artist: 'MauCX', album: 'Midnight Signals', dur: '5:04', grad: ALBUMS[0].gradient, init: 'MS' },
+        { day: '16 dic', dayIdx: 360, time: '18:45', title: 'Orchard Rain', artist: 'Glass Orchard', album: 'Windfall', dur: '4:07', grad: ALBUMS[2].gradient, init: 'WF' },
+      ];
+
+      const RECAP_DATA = {
+        week: {
+          label: 'ESTA SEMANA',
+          periodText: '13 – 19 dic 2026',
+          minutes: 142,
+          delta: '▲ 24% vs semana anterior',
+          plays: 34,
+          songs: 19,
+          artists: 6,
+          days: 6,
+        },
+        month: {
+          label: 'ESTE MES',
+          periodText: 'Diciembre 2026',
+          minutes: 486,
+          delta: '▲ 13% vs mes anterior',
+          plays: 118,
+          songs: 48,
+          artists: 12,
+          days: 17,
+        },
+        year: {
+          label: 'ESTE AÑO',
+          periodText: '2026',
+          minutes: 4210,
+          delta: '▲ 41% vs 2025',
+          plays: 984,
+          songs: 148,
+          artists: 18,
+          days: 214,
+        },
+      };
+
+      /* =====================================================================
+         ESTADO GLOBAL DEL PROTOTIPO
+         ===================================================================== */
+      const state = {
+        view: 'home',
+        historyStack: ['home'],
+        historyPos: 0,
+        randomAlbumIdx: 1,
+        selectedAlbumId: 'midnight',
+        selectedArtistName: 'MauCX',
+        historyFilter: 'all',
+        historySearch: '',
+        selectedHeatmapDay: null,
+        recapPeriod: 'month',
+        vizMode: 'halo',
+        vizReact: true,
+        isPlaying: true,
+        nowPlaying: { title: 'Nocturne in Neon', artist: 'MauCX', album: 'Midnight Signals', dur: '3:46', grad: ALBUMS[0].gradient, init: 'MS' },
+      };
+
+      const stage = document.getElementById('stage');
+      const workspace = document.getElementById('workspace');
+      let vizRaf = null;
+
+      function stopVisualizer() {
+        if (vizRaf !== null) {
+          cancelAnimationFrame(vizRaf);
+          vizRaf = null;
+        }
+      }
+
+      function navigate(view, opts = {}) {
+        stopVisualizer();
+        if (opts.albumId) state.selectedAlbumId = opts.albumId;
+        if (opts.artistName) state.selectedArtistName = opts.artistName;
+        if (!opts.skipHistory) {
+          state.historyStack = state.historyStack.slice(0, state.historyPos + 1);
+          state.historyStack.push(view);
+          state.historyPos = state.historyStack.length - 1;
+        }
+        state.view = view;
+        document.querySelectorAll('.nav-item[data-view]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.view === view);
+        });
+        document.getElementById('backBtn').disabled = state.historyPos <= 0;
+        document.getElementById('fwdBtn').disabled = state.historyPos >= state.historyStack.length - 1;
+        render();
+      }
+
+      function setNowPlaying(track) {
+        state.nowPlaying = track;
+        state.isPlaying = true;
+        document.getElementById('pbTitle').textContent = track.title;
+        document.getElementById('pbArtist').textContent = `${track.artist} · ${track.album}`;
+        document.getElementById('pbDur').textContent = track.dur;
+        const cov = document.getElementById('pbCover');
+        cov.style.background = track.grad;
+        cov.textContent = track.init;
+        document.getElementById('playPauseBtn').textContent = '⏸';
+        if (state.view === 'album' || state.view === 'history' || state.view === 'visualizer') {
+          render();
+        }
+      }
+
+      function buildHeatmapCells(count, clickable) {
+        let html = '';
+        for (let i = 0; i < count; i++) {
+          const seed = Math.sin(i * 12.9898) * 43758.5453;
+          const r = seed - Math.floor(seed);
+          const recentBoost = i > count - 90 ? 0.25 : 0;
+          const v = r + recentBoost;
+          const lvl = v > 0.92 ? 'l4' : v > 0.74 ? 'l3' : v > 0.54 ? 'l2' : v > 0.36 ? 'l1' : '';
+          const plays = lvl === 'l4' ? 14 : lvl === 'l3' ? 9 : lvl === 'l2' ? 5 : lvl === 'l1' ? 2 : 0;
+          const sel = clickable && state.selectedHeatmapDay === i ? ' selected' : '';
+          html += `<button class="hm-cell ${lvl}${sel}" ${clickable ? `data-hm-day="${i}"` : ''} title="Día #${i + 1}: ${plays} reproducciones"></button>`;
+        }
+        return html;
+      }
+
+      /* =====================================================================
+         RENDER DE CADA VISTA
+         ===================================================================== */
+      function render() {
+        stage.classList.toggle('full-bleed', state.view === 'visualizer');
+        if (state.view === 'home') renderHome();
+        else if (state.view === 'history') renderHistory();
+        else if (state.view === 'album') renderAlbum();
+        else if (state.view === 'artist') renderArtist();
+        else if (state.view === 'recap') renderRecap();
+        else if (state.view === 'visualizer') renderVisualizer();
+        else if (state.view === 'now-playing-note') renderNowPlayingNote();
+      }
+
+      function renderHome() {
+        const ra = ALBUMS[state.randomAlbumIdx % ALBUMS.length];
+        stage.innerHTML = `
+          <div>
+            <h1 class="page-title">Inicio</h1>
+            <div class="page-sub">12 álbumes · 148 canciones · 18 artistas · 9.4 horas de música</div>
+          </div>
+
+          <div class="home-hero">
+            <section class="panel random-album-card">
+              <div class="art" style="width:126px;height:126px;font-size:28px;background:${ra.gradient}">${ra.initials}</div>
+              <div class="random-album-info">
+                <div class="eyebrow">ÁLBUM ALEATORIO</div>
+                <h2>${ra.title}</h2>
+                <div class="random-album-meta">
+                  <button class="link-btn" data-open-artist="${ra.artist}">${ra.artist}</button>
+                  · ${ra.year} · ${ra.tracks.length} canciones
+                </div>
+                <div class="action-row">
+                  <button class="btn btn-primary" id="playRandomBtn">▶ Reproducir álbum</button>
+                  <button class="btn" id="rollRandomBtn">↻ Otro</button>
+                  <button class="btn" data-open-album="${ra.id}">Ver álbum</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="heatmap-header">
+                <h3 style="font-size:16px">Actividad de escucha</h3>
+                <span class="streak-pill">6 días seguidos</span>
+              </div>
+              <div class="heatmap-grid">${buildHeatmapCells(182, false)}</div>
+              <div style="margin-top:12px;font-size:11.5px;color:var(--text-muted);font-weight:600">Top artistas este mes</div>
+              <div class="top-artists-strip">
+                ${Object.values(ARTISTS)
+                  .map(
+                    (a) => `
+                  <button class="mini-artist-pill" data-open-artist="${a.name}">
+                    <span class="art round" style="width:24px;height:24px;font-size:10px;background:${a.gradient}">${a.initials}</span>
+                    <span>${a.name}</span>
+                  </button>`,
+                  )
+                  .join('')}
+              </div>
+            </section>
+          </div>
+
+          <div class="metrics-4">
+            <div class="panel metric-tile">
+              <div class="metric-val">9.4 horas</div>
+              <div class="metric-lbl">de música indexada</div>
+            </div>
+            <div class="panel metric-tile">
+              <div class="metric-val">1.82 GB</div>
+              <div class="metric-lbl">en disco</div>
+            </div>
+            <div class="panel metric-tile">
+              <div class="metric-val">68%</div>
+              <div class="metric-lbl">sin pérdida (lossless)</div>
+            </div>
+            <div class="panel metric-tile">
+              <div class="codec-bar">
+                <div class="codec-seg-1"></div>
+                <div class="codec-seg-2"></div>
+                <div class="codec-seg-3"></div>
+              </div>
+              <div class="codec-legend">● FLAC 68% · MP3 24% · OPUS 8%</div>
+            </div>
+          </div>
+
+          <div class="shelf-header">
+            <div>
+              <h2 style="font-size:19px">Añadidos recientemente</h2>
+              <div class="page-sub">Nuevos en tu biblioteca (haz clic para probar la vista de Álbum)</div>
+            </div>
+          </div>
+          <div class="shelf-grid">
+            ${ALBUMS.map(
+              (a) => `
+              <div class="album-card" data-open-album="${a.id}">
+                <div class="art" style="width:100%;aspect-ratio:1;font-size:28px;background:${a.gradient}">${a.initials}</div>
+                <div class="album-card-title">${a.title}</div>
+                <div class="album-card-sub">${a.artist} · ${a.year}</div>
+              </div>`,
+            ).join('')}
+          </div>
+        `;
+
+        document.getElementById('rollRandomBtn').onclick = () => {
+          state.randomAlbumIdx = (state.randomAlbumIdx + 1) % ALBUMS.length;
+          renderHome();
+        };
+        document.getElementById('playRandomBtn').onclick = () => {
+          const t = ra.tracks[0];
+          setNowPlaying({ title: t.title, artist: ra.artist, album: ra.title, dur: t.dur, grad: ra.gradient, init: ra.initials });
+        };
+        bindCommonLinks();
+      }
+
+      function renderHistory() {
+        const filtered = HISTORY_ITEMS.filter((item) => {
+          if (state.selectedHeatmapDay !== null && item.dayIdx !== state.selectedHeatmapDay) return false;
+          if (state.historyFilter === 'today' && item.day !== 'Hoy') return false;
+          if (state.historySearch) {
+            const q = state.historySearch.toLowerCase();
+            return (
+              item.title.toLowerCase().includes(q) ||
+              item.artist.toLowerCase().includes(q) ||
+              item.album.toLowerCase().includes(q)
+            );
+          }
+          return true;
+        });
+
+        const groups = new Map();
+        for (const it of filtered) {
+          if (!groups.has(it.day)) groups.set(it.day, []);
+          groups.get(it.day).push(it);
+        }
+
+        stage.innerHTML = `
+          <h1 class="page-title">Historial</h1>
+          <div class="page-sub">412 reproducciones · 26 h 14 min · 148 canciones · 18 artistas · 114 días activos</div>
+
+          <section class="panel" style="margin-top:16px">
+            <div class="heatmap-header">
+              <h3 style="font-size:15px">Últimos 12 meses</h3>
+              <span class="streak-pill">6 días seguidos · 114 días activos</span>
+            </div>
+            <div class="heatmap-grid">${buildHeatmapCells(364, true)}</div>
+            <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--text-muted)">
+              <span>Haz clic en un día para filtrar qué escuchaste (prueba los últimos cuadros a la derecha).</span>
+              ${
+                state.selectedHeatmapDay !== null
+                  ? `<button class="btn" style="height:26px;font-size:11.5px;padding:0 10px" id="clearDayBtn">Quitar filtro de día</button>`
+                  : ''
+              }
+            </div>
+          </section>
+
+          <div class="filter-bar">
+            <div class="search-pill" style="max-width:240px;height:32px">
+              <span>⌕</span>
+              <input id="histSearchInput" type="text" placeholder="Buscar en historial…" value="${state.historySearch}" />
+            </div>
+            ${[
+              ['all', 'Todo'],
+              ['today', 'Hoy'],
+              ['7d', '7 días'],
+              ['30d', '30 días'],
+              ['month', 'Este mes'],
+              ['year', 'Este año'],
+            ]
+              .map(
+                ([id, lbl]) =>
+                  `<button class="pill ${state.historyFilter === id ? 'active' : ''}" data-hfilter="${id}">${lbl}</button>`,
+              )
+              .join('')}
+          </div>
+
+          ${
+            groups.size === 0
+              ? `<div class="panel" style="text-align:center;color:var(--text-secondary)">No hay reproducciones para este filtro.</div>`
+              : Array.from(groups.entries())
+                  .map(
+                    ([day, items]) => `
+                <div class="day-group-hdr">
+                  <strong style="font-size:15px">${day}</strong>
+                  <span class="mono" style="font-size:12px;color:var(--text-muted)">${items.length} repr.</span>
+                </div>
+                ${items
+                  .map(
+                    (it) => `
+                  <div class="flat-row ${state.nowPlaying.title === it.title ? 'playing' : ''}" data-play-hist="${it.title}">
+                    <span class="mono" style="width:44px;font-size:12px;color:var(--text-muted)">${it.time}</span>
+                    <div class="art" style="width:36px;height:36px;font-size:11px;background:${it.grad}">${it.init}</div>
+                    <div>
+                      <div class="row-title">${it.title}</div>
+                      <div class="row-sub">${it.artist} · ${it.album}</div>
+                    </div>
+                    <div class="row-right">${it.dur}</div>
+                  </div>`,
+                  )
+                  .join('')}
+              `,
+                  )
+                  .join('')
+          }
+        `;
+
+        document.querySelectorAll('[data-hfilter]').forEach((b) => {
+          b.onclick = () => {
+            state.historyFilter = b.dataset.hfilter;
+            renderHistory();
+          };
+        });
+        document.querySelectorAll('[data-hm-day]').forEach((c) => {
+          c.onclick = () => {
+            const d = Number(c.dataset.hmDay);
+            state.selectedHeatmapDay = state.selectedHeatmapDay === d ? null : d;
+            renderHistory();
+          };
+        });
+        const clr = document.getElementById('clearDayBtn');
+        if (clr)
+          clr.onclick = () => {
+            state.selectedHeatmapDay = null;
+            renderHistory();
+          };
+        document.getElementById('histSearchInput').oninput = (e) => {
+          state.historySearch = e.target.value;
+          renderHistory();
+        };
+        document.querySelectorAll('[data-play-hist]').forEach((row) => {
+          row.onclick = () => {
+            const found = HISTORY_ITEMS.find((x) => x.title === row.dataset.playHist);
+            if (found) setNowPlaying(found);
+          };
+        });
+      }
+
+      function renderAlbum() {
+        const album = ALBUMS.find((a) => a.id === state.selectedAlbumId) || ALBUMS[0];
+        stage.innerHTML = `
+          <div class="detail-hero">
+            <div class="art" style="width:196px;height:196px;font-size:48px;background:${album.gradient}">${album.initials}</div>
+            <div>
+              <div class="eyebrow">ÁLBUM</div>
+              <h1>${album.title}</h1>
+              <div class="page-sub" style="margin-bottom:16px">
+                <button class="link-btn" data-open-artist="${album.artist}">${album.artist}</button>
+                · ${album.year} · ${album.tracks.length} canciones
+              </div>
+              <div class="action-row">
+                <button class="btn btn-primary" id="albumPlayBtn">▶ Reproducir</button>
+                <button class="btn">⇄ Aleatorio</button>
+                <button class="btn">+ Añadir a la cola</button>
+                <button class="btn">✎ Editar</button>
+              </div>
+            </div>
+          </div>
+
+          <section class="panel-inset meta-strip">
+            <div><div class="meta-kv-label">Género</div><div class="meta-kv-val">${album.genre}</div></div>
+            <div><div class="meta-kv-label">Formato</div><div class="meta-kv-val mono">${album.format}</div></div>
+            <div><div class="meta-kv-label">Tamaño</div><div class="meta-kv-val mono">${album.size}</div></div>
+            <div><div class="meta-kv-label">Añadido</div><div class="meta-kv-val">${album.added}</div></div>
+            <div><div class="meta-kv-label">Tu escucha</div><div class="meta-kv-val">${album.plays} repr. · ${album.firstListen} → ${album.lastListen}</div></div>
+            <div><div class="meta-kv-label">Favoritas</div><div class="meta-kv-val">${album.liked} canciones</div></div>
+          </section>
+
+          <section class="panel" style="padding:10px 12px">
+            ${album.tracks
+              .map(
+                (t) => `
+              <div class="flat-row ${state.nowPlaying.title === t.title ? 'playing' : ''}" data-play-track="${t.no}">
+                <span class="mono" style="width:28px;text-align:center;color:var(--text-muted)">${
+                  state.nowPlaying.title === t.title ? '▶' : t.no
+                }</span>
+                <div>
+                  <div class="row-title">${t.title}</div>
+                  <div class="row-sub">${album.artist}</div>
+                </div>
+                <div class="row-right">
+                  <span style="color:${t.fav ? 'var(--brand-magenta)' : 'var(--text-muted)'}">${t.fav ? '♥' : '♡'}</span>
+                  <span>${t.plays} repr.</span>
+                  <span>${t.dur}</span>
+                </div>
+              </div>`,
+              )
+              .join('')}
+          </section>
+        `;
+
+        document.getElementById('albumPlayBtn').onclick = () => {
+          const t = album.tracks[0];
+          setNowPlaying({ title: t.title, artist: album.artist, album: album.title, dur: t.dur, grad: album.gradient, init: album.initials });
+        };
+        document.querySelectorAll('[data-play-track]').forEach((row) => {
+          row.onclick = () => {
+            const t = album.tracks.find((x) => x.no === Number(row.dataset.playTrack));
+            if (t)
+              setNowPlaying({ title: t.title, artist: album.artist, album: album.title, dur: t.dur, grad: album.gradient, init: album.initials });
+          };
+        });
+        bindCommonLinks();
+      }
+
+      function renderArtist() {
+        const artist = ARTISTS[state.selectedArtistName] || ARTISTS.MauCX;
+        const artistAlbums = ALBUMS.filter((a) => a.artist === artist.name);
+        const topTracks = artistAlbums.flatMap((al) =>
+          al.tracks.map((t) => ({ ...t, album: al.title, grad: al.gradient, init: al.initials })),
+        );
+        const months = ['E', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+        const maxM = Math.max(1, ...artist.monthly);
+
+        stage.innerHTML = `
+          <div class="detail-hero">
+            <div class="art round" style="width:176px;height:176px;font-size:46px;background:${artist.gradient}">${artist.initials}</div>
+            <div>
+              <div class="eyebrow">ARTISTA</div>
+              <h1>${artist.name}</h1>
+              <div class="page-sub" style="margin-bottom:14px">
+                ${artist.albumsCount} álbumes · ${artist.songsCount} canciones · ${artist.hours} · ${artist.years}<br/>
+                ${artist.genre}
+              </div>
+              <div class="action-row">
+                <button class="btn btn-primary" id="artistPlayBtn">▶ Reproducir todo</button>
+                <button class="btn">⇄ Aleatorio</button>
+                <button class="btn">◎ Radio similar</button>
+              </div>
+            </div>
+          </div>
+
+          <section class="panel" style="padding:16px 20px">
+            <h3 style="font-size:15px;margin-bottom:6px">Acerca de</h3>
+            <p style="margin:0;color:var(--text-secondary);line-height:1.5">${artist.bio}</p>
+          </section>
+
+          <section class="panel artist-stats-panel">
+            <div class="artist-kpi-group">
+              <div><div class="metric-val mono">${artist.plays}</div><div class="metric-lbl">reproducciones</div></div>
+              <div><div class="metric-val mono">${artist.listened}</div><div class="metric-lbl">escuchados</div></div>
+              <div><div class="metric-val mono" style="color:var(--text-accent)">${artist.rank}</div><div class="metric-lbl">entre tus artistas</div></div>
+              <div><div class="metric-val">${artist.firstListen}</div><div class="metric-lbl">primera escucha</div></div>
+            </div>
+            <div class="mini-bars" title="Reproducciones por mes (últimos 12 meses)">
+              ${artist.monthly
+                .map((v, i) => {
+                  const h = Math.max(4, Math.round((v / maxM) * 40));
+                  return `<div class="mini-bar-col"><div class="mini-bar ${v === 0 ? 'zero' : ''}" style="height:${h}px"></div><span class="mini-bar-lbl">${months[i]}</span></div>`;
+                })
+                .join('')}
+            </div>
+          </section>
+
+          <h2 style="font-size:18px;margin-bottom:10px">Más reproducidas</h2>
+          <section class="panel" style="padding:10px 12px;margin-bottom:20px">
+            ${topTracks
+              .slice(0, 5)
+              .map(
+                (t, idx) => `
+              <div class="flat-row" data-play-artist-track="${idx}">
+                <span class="mono" style="width:26px;text-align:center;color:var(--text-muted)">${idx + 1}</span>
+                <div class="art" style="width:34px;height:34px;font-size:11px;background:${t.grad}">${t.init}</div>
+                <div>
+                  <div class="row-title">${t.title}</div>
+                  <div class="row-sub">${t.plays} reproducciones · ${t.album}</div>
+                </div>
+                <div class="row-right">${t.dur}</div>
+              </div>`,
+              )
+              .join('')}
+          </section>
+
+          <h2 style="font-size:18px;margin-bottom:12px">Discografía</h2>
+          <div class="shelf-grid">
+            ${artistAlbums
+              .map(
+                (a) => `
+              <div class="album-card" data-open-album="${a.id}">
+                <div class="art" style="width:100%;aspect-ratio:1;font-size:28px;background:${a.gradient}">${a.initials}</div>
+                <div class="album-card-title">${a.title}</div>
+                <div class="album-card-sub">${a.year} · ${a.tracks.length} canciones</div>
+              </div>`,
+              )
+              .join('')}
+          </div>
+        `;
+
+        document.getElementById('artistPlayBtn').onclick = () => {
+          if (topTracks[0])
+            setNowPlaying({ title: topTracks[0].title, artist: artist.name, album: topTracks[0].album, dur: topTracks[0].dur, grad: topTracks[0].grad, init: topTracks[0].init });
+        };
+        document.querySelectorAll('[data-play-artist-track]').forEach((row) => {
+          row.onclick = () => {
+            const t = topTracks[Number(row.dataset.playArtistTrack)];
+            if (t) setNowPlaying({ title: t.title, artist: artist.name, album: t.album, dur: t.dur, grad: t.grad, init: t.init });
+          };
+        });
+        bindCommonLinks();
+      }
+
+      function renderRecap() {
+        const d = RECAP_DATA[state.recapPeriod];
+        const topArtists = Object.values(ARTISTS).slice(0, 4);
+        const topSongs = [
+          { title: 'Nocturne in Neon', artist: 'MauCX', plays: 18, grad: ALBUMS[0].gradient, init: 'MS' },
+          { title: 'Velvet Voltage', artist: 'MauCX', plays: 11, grad: ALBUMS[0].gradient, init: 'MS' },
+          { title: 'Polar Drift', artist: 'Aurora Vale', plays: 12, grad: ALBUMS[1].gradient, init: 'NL' },
+          { title: 'Meridian', artist: 'Daydream Atlas', plays: 9, grad: ALBUMS[3].gradient, init: 'CA' },
+        ];
+
+        stage.innerHTML = `
+          <div class="recap-topbar">
+            <h1 class="page-title" style="margin-right:8px">Recap</h1>
+            <button class="pill ${state.recapPeriod === 'week' ? 'active' : ''}" data-recap="week">Semana</button>
+            <button class="pill ${state.recapPeriod === 'month' ? 'active' : ''}" data-recap="month">Mes</button>
+            <button class="pill ${state.recapPeriod === 'year' ? 'active' : ''}" data-recap="year">Año</button>
+            <span class="mono" style="margin-left:8px;color:var(--text-secondary);font-size:13px">${d.periodText}</span>
+          </div>
+
+          <section class="panel recap-hero">
+            <div>
+              <div class="eyebrow">${d.label}</div>
+              <div class="recap-big-num">${d.minutes}</div>
+              <div style="color:var(--text-secondary);margin-bottom:8px">minutos de música</div>
+              <div class="recap-delta">${d.delta}</div>
+              <div class="recap-mini-grid">
+                <div><strong class="mono" style="font-size:20px">${d.plays}</strong><div class="metric-lbl">reproducciones</div></div>
+                <div><strong class="mono" style="font-size:20px">${d.songs}</strong><div class="metric-lbl">canciones</div></div>
+                <div><strong class="mono" style="font-size:20px">${d.artists}</strong><div class="metric-lbl">artistas</div></div>
+                <div><strong class="mono" style="font-size:20px">${d.days}</strong><div class="metric-lbl">días escuchando</div></div>
+              </div>
+            </div>
+
+            <div>
+              <div class="eyebrow" style="margin-bottom:10px">Top artistas</div>
+              ${topArtists
+                .map(
+                  (a, i) => `
+                <div class="recap-list-item">
+                  <span class="recap-rank">${i + 1}</span>
+                  <div class="art round" style="width:34px;height:34px;font-size:11px;background:${a.gradient}">${a.initials}</div>
+                  <div>
+                    <div style="font-weight:700;font-size:13px">${a.name}</div>
+                    <div style="font-size:11.5px;color:var(--text-muted)">${a.plays} repr.</div>
+                  </div>
+                </div>`,
+                )
+                .join('')}
+            </div>
+
+            <div>
+              <div class="eyebrow" style="margin-bottom:10px">Top canciones</div>
+              ${topSongs
+                .map(
+                  (s, i) => `
+                <div class="recap-list-item">
+                  <span class="recap-rank">${i + 1}</span>
+                  <div class="art" style="width:34px;height:34px;font-size:11px;background:${s.grad}">${s.init}</div>
+                  <div>
+                    <div style="font-weight:700;font-size:13px">${s.title}</div>
+                    <div style="font-size:11.5px;color:var(--text-muted)">${s.artist} · ${s.plays} repr.</div>
+                  </div>
+                </div>`,
+                )
+                .join('')}
+            </div>
+          </section>
+
+          <div style="margin:14px 0 22px">
+            <button class="btn btn-primary" id="saveRecapPngBtn">⬇ Guardar tarjeta como PNG</button>
+          </div>
+
+          <h2 style="font-size:18px;margin-bottom:12px">Top álbumes del periodo</h2>
+          <div class="shelf-grid">
+            ${ALBUMS.map(
+              (a) => `
+              <div class="album-card" data-open-album="${a.id}">
+                <div class="art" style="width:100%;aspect-ratio:1;font-size:28px;background:${a.gradient}">${a.initials}</div>
+                <div class="album-card-title">${a.title}</div>
+                <div class="album-card-sub">${a.artist} · ${a.plays} repr.</div>
+              </div>`,
+            ).join('')}
+          </div>
+        `;
+
+        document.querySelectorAll('[data-recap]').forEach((b) => {
+          b.onclick = () => {
+            state.recapPeriod = b.dataset.recap;
+            renderRecap();
+          };
+        });
+        document.getElementById('saveRecapPngBtn').onclick = () => exportRecapPng(d, topArtists, topSongs);
+        bindCommonLinks();
+      }
+
+      function exportRecapPng(d, topArtists, topSongs) {
+        const cs = getComputedStyle(document.documentElement);
+        const bg = cs.getPropertyValue('--surface').trim() || '#1f1c24';
+        const fg = cs.getPropertyValue('--text-primary').trim() || '#ece8f0';
+        const muted = cs.getPropertyValue('--text-secondary').trim() || '#a7a1b0';
+        const accent = cs.getPropertyValue('--brand-magenta').trim() || '#c42bdd';
+
+        const c = document.createElement('canvas');
+        c.width = 1000;
+        c.height = 520;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, c.width, c.height);
+
+        const g = ctx.createRadialGradient(200, 140, 20, 200, 140, 420);
+        g.addColorStop(0, accent + '38');
+        g.addColorStop(1, 'transparent');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, c.width, c.height);
+
+        ctx.fillStyle = accent;
+        ctx.font = '700 16px monospace';
+        ctx.fillText(`CX PLAYER RECAP · ${d.label}`, 48, 64);
+
+        ctx.fillStyle = fg;
+        ctx.font = '800 84px sans-serif';
+        ctx.fillText(String(d.minutes), 48, 165);
+        ctx.fillStyle = muted;
+        ctx.font = '500 22px sans-serif';
+        ctx.fillText(`minutos de música (${d.periodText})`, 48, 202);
+
+        ctx.fillStyle = fg;
+        ctx.font = '700 18px sans-serif';
+        ctx.fillText('TOP ARTISTAS', 440, 88);
+        topArtists.forEach((a, i) => {
+          ctx.fillStyle = fg;
+          ctx.font = '600 18px sans-serif';
+          ctx.fillText(`${i + 1}. ${a.name}`, 440, 134 + i * 44);
+        });
+
+        ctx.fillStyle = fg;
+        ctx.font = '700 18px sans-serif';
+        ctx.fillText('TOP CANCIONES', 710, 88);
+        topSongs.forEach((s, i) => {
+          ctx.fillStyle = fg;
+          ctx.font = '600 18px sans-serif';
+          ctx.fillText(`${i + 1}. ${s.title}`, 710, 134 + i * 44);
+        });
+
+        const a = document.createElement('a');
+        a.download = `cx-player-recap-${state.recapPeriod}.png`;
+        a.href = c.toDataURL('image/png');
+        a.click();
+      }
+
+      function renderVisualizer() {
+        const modes = [
+          ['liquid', 'Líquido'],
+          ['aurora', 'Aurora'],
+          ['nebula', 'Nebula'],
+          ['halo', 'Halo'],
+          ['waves', 'Ondas'],
+          ['bars', 'Barras'],
+        ];
+        stage.innerHTML = `
+          <div class="viz-stage">
+            <canvas class="viz-canvas" id="vizCanvas"></canvas>
+            <div class="viz-controls">
+              ${modes
+                .map(
+                  ([id, lbl]) =>
+                    `<button class="pill ${state.vizMode === id ? 'active' : ''}" data-viz-mode="${id}">${lbl}</button>`,
+                )
+                .join('')}
+              <label class="viz-check">
+                <input type="checkbox" id="vizReactChk" ${state.vizReact ? 'checked' : ''} />
+                <span>Reaccionar a la música</span>
+              </label>
+            </div>
+            <div class="viz-track-float">
+              <div class="art" style="width:42px;height:42px;font-size:13px;background:${state.nowPlaying.grad}">${state.nowPlaying.init}</div>
+              <div>
+                <div style="font-weight:700;font-size:14px">${state.nowPlaying.title}</div>
+                <div style="font-size:12px;color:var(--text-secondary)">${state.nowPlaying.artist}</div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        document.querySelectorAll('[data-viz-mode]').forEach((b) => {
+          b.onclick = () => {
+            state.vizMode = b.dataset.vizMode;
+            renderVisualizer();
+          };
+        });
+        document.getElementById('vizReactChk').onchange = (e) => {
+          state.vizReact = e.target.checked;
+        };
+
+        startVisualizerLoop();
+      }
+
+      function startVisualizerLoop() {
+        const canvas = document.getElementById('vizCanvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        let t = 0;
+
+        function draw() {
+          if (state.view !== 'visualizer') return;
+          const rect = canvas.getBoundingClientRect();
+          const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+          const w = Math.max(1, Math.floor(rect.width * dpr));
+          const h = Math.max(1, Math.floor(rect.height * dpr));
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+          }
+
+          const cs = getComputedStyle(document.documentElement);
+          const accent1 = cs.getPropertyValue('--brand-magenta').trim() || '#c42bdd';
+          const accent2 = cs.getPropertyValue('--brand-magenta-soft').trim() || '#d86beb';
+          const textDim = cs.getPropertyValue('--text-muted').trim() || '#76707f';
+
+          const energy = state.isPlaying && state.vizReact ? 1 : 0.18;
+          t += 0.025 * (0.4 + energy * 0.9);
+
+          ctx.clearRect(0, 0, w, h);
+
+          if (state.vizMode === 'halo') {
+            const cx = w / 2;
+            const cy = h / 2;
+            const baseR = Math.min(w, h) * 0.22;
+            for (let ring = 0; ring < 3; ring++) {
+              ctx.beginPath();
+              for (let a = 0; a <= Math.PI * 2 + 0.05; a += 0.06) {
+                const wave =
+                  Math.sin(a * (4 + ring * 2) + t * (1.8 + ring * 0.5)) * 12 * energy +
+                  Math.cos(a * 7 - t * 2.3) * 6 * energy;
+                const r = baseR + ring * 34 + wave;
+                const x = cx + Math.cos(a) * r;
+                const y = cy + Math.sin(a) * r;
+                if (a === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              ctx.closePath();
+              ctx.strokeStyle = ring === 0 ? accent1 : ring === 1 ? accent2 : textDim;
+              ctx.globalAlpha = ring === 0 ? 0.95 : ring === 1 ? 0.45 : 0.2;
+              ctx.lineWidth = ring === 0 ? 4 * dpr : 2 * dpr;
+              ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+          } else if (state.vizMode === 'waves') {
+            for (let l = 0; l < 4; l++) {
+              ctx.beginPath();
+              for (let x = 0; x <= w; x += 10) {
+                const nx = x / w;
+                const y =
+                  h * (0.38 + l * 0.09) +
+                  Math.sin(nx * 6 + t * (1.4 + l * 0.35) + l) * (28 + l * 8) * energy +
+                  Math.cos(nx * 11 - t * 2.1) * 14 * energy;
+                if (x === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              ctx.strokeStyle = l % 2 === 0 ? accent1 : accent2;
+              ctx.globalAlpha = 0.8 - l * 0.14;
+              ctx.lineWidth = (3.2 - l * 0.5) * dpr;
+              ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+          } else if (state.vizMode === 'bars') {
+            const count = 48;
+            const gap = 6 * dpr;
+            const barW = (w - 80 * dpr - gap * count) / count;
+            for (let i = 0; i < count; i++) {
+              const mag =
+                (Math.abs(Math.sin(t * 2.4 + i * 0.32)) * 0.65 +
+                  Math.abs(Math.cos(t * 1.5 - i * 0.17)) * 0.35) *
+                energy;
+              const bh = Math.max(8 * dpr, mag * h * 0.56);
+              const x = 40 * dpr + i * (barW + gap);
+              const y = h * 0.78 - bh;
+              ctx.fillStyle = i % 2 === 0 ? accent1 : accent2;
+              ctx.globalAlpha = 0.85;
+              ctx.fillRect(x, y, Math.max(2, barW), bh);
+            }
+            ctx.globalAlpha = 1;
+          } else {
+            // Aurora / Nebula / Liquid blobs
+            const blobs = state.vizMode === 'nebula' ? 7 : 4;
+            for (let i = 0; i < blobs; i++) {
+              const x = w * (0.25 + 0.5 * Math.sin(t * (0.5 + i * 0.17) + i * 1.9) * 0.5 + 0.25);
+              const y = h * (0.3 + 0.4 * Math.cos(t * (0.45 + i * 0.13) + i * 2.3) * 0.5 + 0.2);
+              const rad = Math.min(w, h) * (0.24 + 0.08 * Math.sin(t + i) * energy);
+              const grd = ctx.createRadialGradient(x, y, 4, x, y, rad);
+              grd.addColorStop(0, i % 2 === 0 ? accent1 : accent2);
+              grd.addColorStop(1, 'transparent');
+              ctx.globalAlpha = state.vizMode === 'liquid' ? 0.45 : 0.32;
+              ctx.fillStyle = grd;
+              ctx.beginPath();
+              ctx.arc(x, y, rad, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+          }
+
+          vizRaf = requestAnimationFrame(draw);
+        }
+        draw();
+      }
+
+      function renderNowPlayingNote() {
+        stage.innerHTML = `
+          <section class="panel" style="max-width:680px;margin:24px auto;text-align:center;padding:36px">
+            <div class="eyebrow">DECISIÓN DE DISEÑO CONFIRMADA</div>
+            <h1 class="page-title" style="margin:10px 0">Nuestro «Ahora suena» se mantiene intacto</h1>
+            <p style="color:var(--text-secondary);line-height:1.6">
+              Tal como indicaste, conservaremos exactamente el diseño actual de <strong>Now Playing</strong> de CX Player
+              (vinilo giratorio, halo reactivo, controles y letras sincronizadas). El nuevo <strong>Visualizador</strong>
+              vive como un apartado independiente en el menú lateral.
+            </p>
+            <div style="margin-top:18px">
+              <button class="btn btn-primary" data-jump="home">Volver a Inicio</button>
+            </div>
+          </section>
+        `;
+        bindCommonLinks();
+      }
+
+      function bindCommonLinks() {
+        document.querySelectorAll('[data-open-album]').forEach((el) => {
+          el.onclick = () => navigate('album', { albumId: el.dataset.openAlbum });
+        });
+        document.querySelectorAll('[data-open-artist]').forEach((el) => {
+          el.onclick = () => navigate('artist', { artistName: el.dataset.openArtist });
+        });
+        document.querySelectorAll('[data-jump]').forEach((el) => {
+          el.onclick = () => navigate(el.dataset.jump);
+        });
+      }
+
+      /* =====================================================================
+         EVENTOS GLOBALES DEL SHELL Y TEMAS
+         ===================================================================== */
+      document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+        btn.onclick = () => navigate(btn.dataset.view);
+      });
+      document.querySelectorAll('[data-jump]').forEach((btn) => {
+        btn.onclick = () => navigate(btn.dataset.jump);
+      });
+      document.getElementById('toggleSidebarBtn').onclick = () => {
+        workspace.classList.toggle('sidebar-collapsed');
+      };
+      document.getElementById('backBtn').onclick = () => {
+        if (state.historyPos > 0) {
+          state.historyPos -= 1;
+          navigate(state.historyStack[state.historyPos], { skipHistory: true });
+        }
+      };
+      document.getElementById('fwdBtn').onclick = () => {
+        if (state.historyPos < state.historyStack.length - 1) {
+          state.historyPos += 1;
+          navigate(state.historyStack[state.historyPos], { skipHistory: true });
+        }
+      };
+
+      // Style / Theme live switcher
+      document.querySelectorAll('[data-style-btn]').forEach((btn) => {
+        btn.onclick = () => {
+          document.documentElement.setAttribute('data-style', btn.dataset.styleBtn);
+          document.querySelectorAll('[data-style-btn]').forEach((b) => b.classList.toggle('active', b === btn));
+        };
+      });
+      document.getElementById('toggleModeBtn').onclick = (e) => {
+        const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+        const next = cur === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        e.currentTarget.textContent = next === 'dark' ? '◐ Oscuro' : '☀ Claro';
+      };
+
+      // Play/pause toggle
+      document.getElementById('playPauseBtn').onclick = (e) => {
+        state.isPlaying = !state.isPlaying;
+        e.currentTarget.textContent = state.isPlaying ? '⏸' : '▶';
+      };
+
+      // Command palette (Ctrl+K)
+      const paletteModal = document.getElementById('paletteModal');
+      const paletteInput = document.getElementById('paletteInput');
+      const paletteResults = document.getElementById('paletteResults');
+      const PALETTE_ITEMS = [
+        { label: 'Vista: Inicio (Home)', run: () => navigate('home') },
+        { label: 'Vista: Historial (Heatmap 12 meses)', run: () => navigate('history') },
+        { label: 'Vista: Recap (Semana / Mes / Año)', run: () => navigate('recap') },
+        { label: 'Vista: Visualizador (6 modos)', run: () => navigate('visualizer') },
+        ...ALBUMS.map((a) => ({ label: `Álbum: ${a.title} — ${a.artist}`, run: () => navigate('album', { albumId: a.id }) })),
+        ...Object.keys(ARTISTS).map((name) => ({ label: `Artista: ${name}`, run: () => navigate('artist', { artistName: name }) })),
+      ];
+      function renderPalette(q = '') {
+        const low = q.toLowerCase();
+        const hits = PALETTE_ITEMS.filter((i) => i.label.toLowerCase().includes(low));
+        paletteResults.innerHTML = hits
+          .map((h, idx) => `<div class="flat-row" data-pal="${idx}">${h.label}</div>`)
+          .join('');
+        paletteResults.querySelectorAll('[data-pal]').forEach((el) => {
+          el.onclick = () => {
+            paletteModal.classList.remove('open');
+            hits[Number(el.dataset.pal)].run();
+          };
+        });
+      }
+      function openPalette() {
+        paletteModal.classList.add('open');
+        paletteInput.value = '';
+        renderPalette('');
+        setTimeout(() => paletteInput.focus(), 10);
+      }
+      document.getElementById('openPaletteBtn').onclick = openPalette;
+      paletteModal.onclick = (e) => {
+        if (e.target === paletteModal) paletteModal.classList.remove('open');
+      };
+      paletteInput.oninput = (e) => renderPalette(e.target.value);
+      window.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          openPalette();
+        } else if (e.key === 'Escape') {
+          paletteModal.classList.remove('open');
+        }
+      });
+
+      render();
+    </script>
+  </body>
+</html>

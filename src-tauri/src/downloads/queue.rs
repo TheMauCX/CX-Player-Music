@@ -776,7 +776,11 @@ impl DownloadManager {
         }
 
         if let Some(thumb) = thumbnail_url {
-            if let Ok(bytes) = fetch_safe_thumbnail(thumb) {
+            let candidates = hd_thumbnail_candidates(thumb);
+            let fetched = candidates
+                .iter()
+                .find_map(|cand| fetch_safe_thumbnail(cand).ok());
+            if let Some(bytes) = fetched {
                 // MP4/M4A solo admite JPEG/PNG: convierte WebP u otros formatos a JPEG.
                 let cover = normalize_cover_bytes(&bytes).unwrap_or(bytes);
                 let _ = tags::write_cover_to_file(audio_path, &cover);
@@ -904,6 +908,39 @@ pub(crate) fn normalize_cover_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
             Some(out.into_inner())
         }
     }
+}
+
+/// Genera variantes en alta resolución de miniaturas de YouTube/Google antes de caer a la original.
+fn hd_thumbnail_candidates(raw_url: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if raw_url.contains("googleusercontent.com/") || raw_url.contains("ggpht.com/") {
+        if let Some(eq_pos) = raw_url.rfind('=') {
+            let suffix = &raw_url[eq_pos..];
+            if suffix.contains('w') || suffix.contains('s') {
+                out.push(format!("{}=w1000-h1000-l90-rj", &raw_url[..eq_pos]));
+            }
+        }
+    } else if raw_url.contains("ytimg.com/vi/") || raw_url.contains("img.youtube.com/vi/") {
+        for low in [
+            "/default.jpg",
+            "/mqdefault.jpg",
+            "/hqdefault.jpg",
+            "/sddefault.jpg",
+            "/hq720.jpg",
+        ] {
+            if let Some(pos) = raw_url.find(low) {
+                let base = &raw_url[..pos];
+                out.push(format!("{base}/maxresdefault.jpg"));
+                out.push(format!("{base}/hq720.jpg"));
+                out.push(format!("{base}/sddefault.jpg"));
+                break;
+            }
+        }
+    }
+    if !out.iter().any(|u| u == raw_url) {
+        out.push(raw_url.to_string());
+    }
+    out
 }
 
 fn fetch_safe_thumbnail(raw_url: &str) -> AppResult<Vec<u8>> {

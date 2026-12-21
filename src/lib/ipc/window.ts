@@ -46,6 +46,13 @@ export async function windowClose(): Promise<void> {
   await getCurrentWindow().close();
 }
 
+export async function windowShow(): Promise<void> {
+  if (!isTauri()) {
+    return;
+  }
+  await getCurrentWindow().show();
+}
+
 export async function listenWindowResized(callback: () => void): Promise<() => void> {
   if (!isTauri()) {
     mockResizeListeners.add(callback);

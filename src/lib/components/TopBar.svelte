@@ -1,23 +1,42 @@
 <script lang="ts">
   import NeuInput from './NeuInput.svelte';
-  import ThemeSwitch from './ThemeSwitch.svelte';
   import WindowControls from './WindowControls.svelte';
   import Icon from './Icon.svelte';
+  import { loadSearchHistory, pushSearchHistory, removeSearchHistoryItem } from '../search-history';
   import logoUrl from '../../../assets/brand/logo-mark.png';
+
+  const LIBRARY_SEARCH_HISTORY_KEY = 'cx-search-history-library';
 
   interface Props {
     searchQuery?: string;
     activeView?: string;
+    canGoBack?: boolean;
+    canGoForward?: boolean;
+    onGoBack?: () => void;
+    onGoForward?: () => void;
     onSearch?: (query: string) => void;
     onNavigate?: (view: string) => void;
   }
 
-  let { searchQuery = '', activeView = 'library', onSearch, onNavigate }: Props = $props();
+  let {
+    searchQuery = '',
+    activeView = 'library',
+    canGoBack = false,
+    canGoForward = false,
+    onGoBack,
+    onGoForward,
+    onSearch,
+    onNavigate,
+  }: Props = $props();
 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let historySaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let searchHistory = $state<string[]>(loadSearchHistory(LIBRARY_SEARCH_HISTORY_KEY));
+  let historyOpen = $state(false);
 
   function handleSearchInput(val: string) {
     if (debounceTimer) clearTimeout(debounceTimer);
+    if (historySaveTimer) clearTimeout(historySaveTimer);
     if (!val) {
       onSearch?.('');
       return;
@@ -25,11 +44,29 @@
     debounceTimer = setTimeout(() => {
       onSearch?.(val);
     }, 120);
+    if (val.trim().length >= 2) {
+      historySaveTimer = setTimeout(() => {
+        searchHistory = pushSearchHistory(LIBRARY_SEARCH_HISTORY_KEY, val);
+      }, 900);
+    }
+  }
+
+  function selectHistoryQuery(term: string) {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    if (historySaveTimer) clearTimeout(historySaveTimer);
+    searchHistory = pushSearchHistory(LIBRARY_SEARCH_HISTORY_KEY, term);
+    historyOpen = false;
+    onSearch?.(term);
+  }
+
+  function removeHistoryTerm(term: string) {
+    searchHistory = removeSearchHistoryItem(LIBRARY_SEARCH_HISTORY_KEY, term);
   }
 
   $effect(() => {
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
+      if (historySaveTimer) clearTimeout(historySaveTimer);
     };
   });
 </script>
@@ -48,22 +85,84 @@
     </button>
   </div>
 
-  <!-- Center Search Bar (NeuInput inset) -->
-  <div class="topbar-search">
-    <NeuInput
-      value={searchQuery}
-      placeholder="Buscar canciones, artistas, álbumes… (ej. MauCX, Canción)"
-      clearable
-      ariaLabel="Buscar en biblioteca"
-      oninput={handleSearchInput}
+  <!-- Center Search Bar + Back/Forward history -->
+  <div class="topbar-center">
+    {#if onGoBack || onGoForward}
+      <div class="nav-history-controls" role="group" aria-label="Historial de navegación">
+        <button
+          type="button"
+          class="history-nav-btn"
+          disabled={!canGoBack}
+          onclick={() => onGoBack?.()}
+          aria-label="Volver atrás (Alt+Izquierda)"
+          title="Atrás (Alt+←)"
+        >
+          <Icon name="arrow-left" size={14} />
+        </button>
+        <button
+          type="button"
+          class="history-nav-btn"
+          disabled={!canGoForward}
+          onclick={() => onGoForward?.()}
+          aria-label="Ir adelante (Alt+Derecha)"
+          title="Adelante (Alt+→)"
+        >
+          <Icon name="arrow-right" size={14} />
+        </button>
+      </div>
+    {/if}
+
+    <div
+      class="topbar-search"
+      onfocusin={() => (historyOpen = true)}
+      onfocusout={(e) => {
+        const next = e.relatedTarget as Node | null;
+        if (!next || !(e.currentTarget as HTMLElement).contains(next)) {
+          historyOpen = false;
+        }
+      }}
     >
-      <Icon name="search" size={16} />
-    </NeuInput>
+      <NeuInput
+        value={searchQuery}
+        placeholder="Buscar canciones, artistas, álbumes… (ej. MauCX, Canción)"
+        clearable
+        ariaLabel="Buscar en biblioteca"
+        oninput={handleSearchInput}
+      >
+        <Icon name="search" size={16} />
+      </NeuInput>
+
+      {#if historyOpen && searchHistory.length > 0 && !searchQuery.trim()}
+        <div class="search-history-dropdown" role="listbox" aria-label="Búsquedas recientes">
+          <div class="history-dd-header">Recientes</div>
+          {#each searchHistory as term (term)}
+            <div class="history-dd-row">
+              <button
+                type="button"
+                class="history-dd-item"
+                onclick={() => selectHistoryQuery(term)}
+              >
+                <Icon name="refresh" size={13} />
+                <span>{term}</span>
+              </button>
+              <button
+                type="button"
+                class="history-dd-remove"
+                aria-label="Eliminar {term} del historial"
+                onclick={() => removeHistoryTerm(term)}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
   </div>
 
-  <!-- Right Actions: View shortcuts, ThemeSwitch y controles de ventana -->
+  <!-- Right Actions: View shortcuts y controles de ventana (tema en Ajustes) -->
   <div class="topbar-actions" data-tauri-drag-region>
-    <!-- Quick view switches -->
+    <!-- Quick view switch (Mini ya está en PlayerBar para evitar botones duplicados) -->
     <div class="view-toggles">
       <button
         type="button"
@@ -75,21 +174,7 @@
         <Icon name="play" size={13} />
         <span>Ahora suena</span>
       </button>
-
-      <button
-        type="button"
-        class="view-pill-btn"
-        class:is-active={activeView === 'mini-player'}
-        onclick={() => onNavigate?.('mini-player')}
-        aria-label="Vista Mini-player"
-      >
-        <Icon name="miniplayer" size={13} />
-        <span>Mini</span>
-      </button>
     </div>
-
-    <!-- Theme Switch (Dualidad Luz / Sombra) -->
-    <ThemeSwitch />
 
     <WindowControls />
   </div>
@@ -151,10 +236,160 @@
     color: var(--text-primary);
   }
 
-  .topbar-search {
+  .topbar-center {
     flex: 1;
     min-width: 160px;
-    max-width: 520px;
+    max-width: 620px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .nav-history-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    flex-shrink: 0;
+  }
+
+  .history-nav-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-control);
+    border: var(--control-border);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .history-nav-btn:hover:not(:disabled) {
+    color: var(--text-primary);
+    background-color: var(--surface-row-hover);
+  }
+
+  .history-nav-btn:active:not(:disabled) {
+    box-shadow: var(--neu-inset);
+  }
+
+  .history-nav-btn:disabled {
+    opacity: 0.38;
+    cursor: default;
+  }
+
+  .history-nav-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--glow-active);
+  }
+
+  .topbar-search {
+    position: relative;
+    flex: 1;
+    min-width: 140px;
+  }
+
+  .search-history-dropdown {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 40;
+    background-color: var(--surface-elevated);
+    border: var(--control-border);
+    box-shadow: var(--neu-raised);
+    border-radius: var(--radius-md);
+    padding: var(--space-2);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .history-dd-header {
+    padding: 2px var(--space-2) var(--space-1);
+    font-size: 11px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .history-dd-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    border-radius: var(--radius-sm);
+  }
+
+  .history-dd-row:hover {
+    background-color: var(--surface-row-hover);
+  }
+
+  .history-dd-item {
+    flex: 1;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 6px var(--space-2);
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+  }
+
+  .history-dd-item span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .history-dd-item:hover {
+    color: var(--text-primary);
+  }
+
+  .history-dd-remove {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .history-dd-remove:hover {
+    color: var(--text-primary);
+  }
+
+  :global([data-style='retro-jp']) .history-nav-btn {
+    box-shadow: none;
+    border: 1.5px solid var(--divider);
+  }
+
+  :global([data-style='bw']) .history-nav-btn {
+    box-shadow: none;
+    border: 1px solid var(--divider);
+    transition: none;
+  }
+
+  :global([data-style='bw']) .history-nav-btn:hover:not(:disabled) {
+    background-color: var(--surface-contrast);
+    color: var(--text-on-contrast);
+    border-color: var(--surface-contrast);
   }
 
   .topbar-actions {

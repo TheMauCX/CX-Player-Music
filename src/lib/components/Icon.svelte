@@ -27,8 +27,13 @@
     | 'miniplayer'
     | 'check'
     | 'arrow-left'
+    | 'arrow-right'
     | 'arrow-up'
     | 'arrow-down'
+    | 'sidebar'
+    | 'home'
+    | 'catalog'
+    | 'visualizer'
     | 'dots'
     | 'alert-triangle'
     | 'cloud-off'
@@ -290,6 +295,25 @@
     <path d="M104,166V94L168,78V152" stroke-width="16" />
     <circle cx="88" cy="166" r="18" fill="currentColor" stroke="none" />
     <circle cx="152" cy="152" r="18" fill="currentColor" stroke="none" />
+  {:else if name === 'arrow-right'}
+    <line x1="40" y1="128" x2="216" y2="128" />
+    <polyline points="144 56 216 128 144 200" />
+  {:else if name === 'sidebar'}
+    <rect x="32" y="44" width="192" height="168" rx="16" />
+    <line x1="92" y1="44" x2="92" y2="212" />
+  {:else if name === 'home'}
+    <path d="M40,116L128,40l88,76v92a12,12,0,0,1-12,12H156V152H100v68H52a12,12,0,0,1-12-12Z" />
+  {:else if name === 'catalog'}
+    <rect x="40" y="40" width="72" height="72" rx="14" />
+    <rect x="144" y="40" width="72" height="72" rx="14" />
+    <rect x="40" y="144" width="72" height="72" rx="14" />
+    <rect x="144" y="144" width="72" height="72" rx="14" />
+  {:else if name === 'visualizer'}
+    <line x1="48" y1="96" x2="48" y2="160" stroke-width="18" />
+    <line x1="88" y1="64" x2="88" y2="192" stroke-width="18" />
+    <line x1="128" y1="40" x2="128" y2="216" stroke-width="18" />
+    <line x1="168" y1="72" x2="168" y2="184" stroke-width="18" />
+    <line x1="208" y1="104" x2="208" y2="152" stroke-width="18" />
   {/if}
 </svg>
 

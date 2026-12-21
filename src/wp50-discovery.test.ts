@@ -489,14 +489,17 @@ describe('WP50: descubrimiento, repetir N, inserción encadenada y marcadores', 
       expect(readWorkspaceFile('src/lib/ipc/index.ts')).toContain("export * from './discovery';");
     });
 
-    it('rutas, Sidebar y paleta enlazan Descubrir y Wrapped', () => {
+    it('rutas, Inicio/Estadísticas y paleta enlazan Descubrir y Wrapped', () => {
       const app = readWorkspaceFile('src/App.svelte');
       expect(app).toContain("activeNav === 'discover'");
       expect(app).toContain("activeNav === 'wrapped'");
       expect(app).toContain("case 'nav:discover':");
       expect(app).toContain("case 'nav:wrapped':");
-      const sidebar = readWorkspaceFile('src/lib/components/Sidebar.svelte');
-      expect(sidebar).toContain("selectNav('discover')");
+      const home = readWorkspaceFile('src/views/HomeView.svelte');
+      expect(home).toContain('onGoToDiscover');
+      expect(home).toContain('onGoToWrapped');
+      const stats = readWorkspaceFile('src/views/StatsView.svelte');
+      expect(stats).toContain('onOpenWrapped');
       const palette = readWorkspaceFile('src/lib/components/CommandPalette.svelte');
       expect(palette).toContain("id: 'nav:discover'");
       expect(palette).toContain("id: 'nav:wrapped'");

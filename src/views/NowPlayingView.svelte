@@ -7,9 +7,9 @@
   import PlayButton from '../lib/components/PlayButton.svelte';
   import NeuIconButton from '../lib/components/NeuIconButton.svelte';
   import NeuSlider from '../lib/components/NeuSlider.svelte';
-  import NeuButton from '../lib/components/NeuButton.svelte';
   import WaveformSeekbar from '../lib/components/WaveformSeekbar.svelte';
   import LyricsPanel from '../lib/components/LyricsPanel.svelte';
+  import ImmersiveNowPlaying from '../lib/components/ImmersiveNowPlaying.svelte';
   import Icon, { type IconName } from '../lib/components/Icon.svelte';
   import StarIndicator from '../lib/components/StarIndicator.svelte';
   import VisualizerCanvas from '../lib/components/VisualizerCanvas.svelte';
@@ -39,6 +39,7 @@
     onEditTrack?: (trackId: number) => void;
     onToggleVisualizer?: () => void;
     onOpenSettings?: () => void;
+    onOpenMiniPlayer?: () => void;
     onClose?: () => void;
   }
 
@@ -66,19 +67,59 @@
     onEditTrack,
     onToggleVisualizer,
     onOpenSettings,
+    onOpenMiniPlayer,
     onClose,
   }: Props = $props();
 
   let trackDetail = $state<TrackDetail | null>(null);
-  let activeTab = $state<'disc' | 'lyrics'>('disc');
-  let kickScale = $state(1);
-  let linksExpanded = $state(false);
-  let toolsExpanded = $state(false);
+  let activeTab = $state<'disc' | 'lyrics' | 'immersive'>('disc');
+  let vinylDiscEl = $state<HTMLDivElement | null>(null);
+  let isDocumentVisible = $state<boolean>(
+    typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true,
+  );
+  let reducedMotion = $state(false);
+  let linksMenuOpen = $state(false);
+  let abPopoverOpen = $state(false);
+  let sleepPopoverOpen = $state(false);
+
+  // Pausar animaciones y FFT cuando la ventana está oculta o con movimiento reducido
+  $effect(() => {
+    if (typeof document === 'undefined') return;
+    const onVis = () => {
+      isDocumentVisible = document.visibilityState !== 'hidden';
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    let mq: MediaQueryList | null = null;
+    let observer: MutationObserver | null = null;
+    const updateMotion = () => {
+      reducedMotion =
+        Boolean(mq?.matches) || document.documentElement.hasAttribute('data-reduced-motion');
+    };
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      mq.addEventListener('change', updateMotion);
+    }
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(updateMotion);
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-reduced-motion'],
+      });
+    }
+    updateMotion();
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      mq?.removeEventListener('change', updateMotion);
+      observer?.disconnect();
+    };
+  });
 
   // Efecto dinámico de rebote sincronizado con el kick/graves del audio FFT
   $effect(() => {
-    if (!isPlaying || activeTab !== 'disc') {
-      kickScale = 1;
+    if (!isPlaying || activeTab !== 'disc' || !isDocumentVisible || reducedMotion) {
+      vinylDiscEl?.style.removeProperty('--kick-scale');
       return;
     }
 
@@ -115,9 +156,9 @@
       // Umbral para aislar los golpes rítmicos del kick y evitar vibraciones por ruido
       if (currentKick > 0.16) {
         const intensity = Math.min(1, (currentKick - 0.16) / 0.74);
-        kickScale = 1 + intensity * 0.052;
+        vinylDiscEl?.style.setProperty('--kick-scale', (1 + intensity * 0.052).toFixed(4));
       } else {
-        kickScale = 1;
+        vinylDiscEl?.style.removeProperty('--kick-scale');
       }
     }).then((fn) => {
       if (cancelled) {
@@ -135,7 +176,7 @@
       if (unlisten) {
         unlisten();
       }
-      kickScale = 1;
+      vinylDiscEl?.style.removeProperty('--kick-scale');
     };
   });
 
@@ -162,7 +203,11 @@
   const activeLinks = $derived(trackDetail?.links ?? []);
   const isMauCx = $derived(track?.artist === 'MauCX');
   const artworkSrc = $derived(coverSrc(track?.artworkPath));
-  const durationMs = $derived(track?.durationMs ?? 180000);
+  const durationMs = $derived(
+    (track && track.id === playerStore.currentTrack?.id ? playerStore.durationMs : null) ??
+      track?.durationMs ??
+      0,
+  );
   const progressRatio = $derived(
     durationMs > 0 ? Math.max(0, Math.min(1, positionMs / durationMs)) : 0,
   );
@@ -250,38 +295,21 @@
     }
   }
 
-  const linksCountLabel = $derived(
-    activeLinks.length === 0
-      ? 'Sin enlaces'
-      : activeLinks.length === 1
-        ? '1 enlace'
-        : `${activeLinks.length} enlaces`,
-  );
-
   const hasAbLoop = $derived(
     playerStore.abLoop.startMs !== null || playerStore.abLoop.endMs !== null,
   );
 
-  const toolsSummaryParts = $derived.by(() => {
-    const parts: string[] = [];
-    if (hasAbLoop) {
-      const a =
-        playerStore.abLoop.startMs !== null ? formatDuration(playerStore.abLoop.startMs) : '—';
-      const b = playerStore.abLoop.endMs !== null ? formatDuration(playerStore.abLoop.endMs) : '—';
-      parts.push(`A–B ${a}–${b}`);
-    }
-    if (playerStore.sleepTimerRemainingSec !== null) {
-      parts.push(`Sleep ${formatSleepRemaining(playerStore.sleepTimerRemainingSec)}`);
-    }
-    return parts;
+  const abSummaryLabel = $derived.by(() => {
+    if (!hasAbLoop) return 'A–B';
+    const a =
+      playerStore.abLoop.startMs !== null ? formatDuration(playerStore.abLoop.startMs) : '—';
+    const b = playerStore.abLoop.endMs !== null ? formatDuration(playerStore.abLoop.endMs) : '—';
+    return `${a}–${b}`;
   });
-
-  function formatHandle(url: string): string {
-    return url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
-  }
 
   function handleOpenLink(url: string) {
     if (url) {
+      linksMenuOpen = false;
       void openExternalUrl(url).catch((err) => {
         console.error('Error opening external url:', err);
       });
@@ -323,358 +351,384 @@
   }
 </script>
 
-<div class="now-playing-container">
-  <!-- Barra superior con botón volver, firma, accesos rápidos y controles de ventana -->
-  <header class="now-playing-nav" data-tauri-drag-region>
-    <NeuButton variant="default" size="sm" onclick={onClose} ariaLabel="Volver a la biblioteca">
-      <Icon name="arrow-left" size={16} />
-      <span>Volver a Biblioteca</span>
-    </NeuButton>
-
-    <div class="brand-signature" data-tauri-drag-region>
-      <StarIndicator active={isPlaying} size={18} />
-      <span class="signature-text" data-tauri-drag-region>Ahora suena</span>
-    </div>
-
-    <!-- Pestañas para alternar entre Disco/Visualizador y Letras -->
-    <div class="view-mode-tabs">
-      <button
-        type="button"
-        class="tab-choice-btn"
-        class:is-active={activeTab === 'disc'}
-        onclick={() => (activeTab = 'disc')}
-      >
-        <Icon name="sliders" size={14} />
-        <span>Disco y Espectro</span>
-      </button>
-      <button
-        type="button"
-        class="tab-choice-btn"
-        class:is-active={activeTab === 'lyrics'}
-        onclick={() => (activeTab = 'lyrics')}
-      >
-        <Icon name="music" size={14} />
-        <span>Letras (.LRC)</span>
-      </button>
-    </div>
-
-    <div class="nav-right-actions">
-      <!-- Acceso al Drawer de Cola -->
-      <NeuIconButton
-        size="sm"
-        ariaLabel="Cola de reproducción"
-        active={isQueueOpen}
-        onclick={onToggleQueue}
-      >
-        <Icon name="queue" size={16} />
-      </NeuIconButton>
-
-      {#if track}
-        {#if onEditTrack}
-          <NeuIconButton
-            size="sm"
-            ariaLabel="Editar información de la pista"
-            onclick={() => onEditTrack?.(track.id)}
-          >
-            <Icon name="sliders" size={16} />
-          </NeuIconButton>
-        {/if}
-
-        <NeuIconButton
-          size="sm"
-          ariaLabel={track.favorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
-          active={track.favorite}
-          onclick={() => onToggleFavorite?.(track.id)}
-        >
-          <Icon name={track.favorite ? 'heart-fill' : 'heart'} size={16} />
+{#if activeTab === 'immersive'}
+  <ImmersiveNowPlaying
+    {track}
+    {isPlaying}
+    {positionMs}
+    {volume}
+    {repeat}
+    {shuffle}
+    {isQueueOpen}
+    {onTogglePlay}
+    {onPrev}
+    {onNext}
+    {onSeek}
+    {onVolumeChange}
+    {onToggleRepeat}
+    {onToggleShuffle}
+    {onToggleFavorite}
+    {onToggleQueue}
+    onSelectTab={(tab) => (activeTab = tab)}
+    {onOpenMiniPlayer}
+    onExitImmersive={() => (activeTab = 'disc')}
+    {onClose}
+  />
+{:else}
+  <div class="now-playing-container" class:is-hidden-doc={!isDocumentVisible}>
+    <!-- Barra superior alineada con la geometría del escenario (portada centro / título izquierda) -->
+    <header class="now-playing-nav" data-tauri-drag-region>
+      <div class="nav-edge-left">
+        <NeuIconButton size="sm" ariaLabel="Volver a la biblioteca" onclick={onClose}>
+          <Icon name="arrow-left" size={16} />
         </NeuIconButton>
-      {/if}
+      </div>
 
-      <NeuIconButton size="sm" ariaLabel="Ajustes de CX Player" onclick={onOpenSettings}>
-        <Icon name="gear" size={16} />
-      </NeuIconButton>
-
-      <WindowControls />
-    </div>
-  </header>
-
-  <!-- Área principal de reproducción -->
-  <main class="now-playing-main">
-    <!-- Columna izquierda: Disco / Visualizador O Panel de Letras -->
-    <div class="visual-column">
-      {#if activeTab === 'disc'}
-        <div class="disc-section">
-          <div class="disc-wrapper">
-            <!-- Envoltura con animación de respiración y flotación suave -->
-            <div class="disc-breathing-wrap" class:is-playing={isPlaying}>
-              <!-- Halo radial violeta exclusivo para canciones de MauCX (§0.1) -->
-              {#if isMauCx && maucxHalo}
-                <div class="maucx-halo" aria-hidden="true"></div>
-              {/if}
-
-              <!-- Disco de vinilo circular neumórfico con relieve raised y rebote dinámico -->
-              <div
-                class="vinyl-disc"
-                class:is-playing={isPlaying}
-                style="--kick-scale: {kickScale};"
-              >
-                <!-- Anillo de progreso exterior SVG -->
-                <svg class="disc-progress-ring" viewBox="0 0 280 280" aria-hidden="true">
-                  <circle class="ring-track" cx="140" cy="140" r={discRadius} stroke-width="4" />
-                  <circle
-                    class="ring-indicator"
-                    cx="140"
-                    cy="140"
-                    r={discRadius}
-                    stroke-width="5"
-                    stroke-dasharray={discCircumference}
-                    stroke-dashoffset={ringDashOffset}
-                  />
-                </svg>
-
-                <!-- Aros concéntricos segmentados de telemetría (visible únicamente en retro-jp) -->
-                <svg class="retro-telemetry-ring" viewBox="0 0 280 280" aria-hidden="true">
-                  <circle class="tele-ticks" cx="140" cy="140" r="126" stroke-width="2" />
-                  <circle
-                    class="tele-arc-amber"
-                    class:is-orbiting={isPlaying}
-                    cx="140"
-                    cy="140"
-                    r="118"
-                    stroke-width="4"
-                  />
-                  <circle class="tele-arc-coral" cx="140" cy="140" r="118" stroke-width="4" />
-                  <circle class="tele-arc-champagne" cx="140" cy="140" r="111" stroke-width="2" />
-                  <line class="tele-crosshair" x1="140" y1="6" x2="140" y2="18" />
-                  <line class="tele-crosshair" x1="140" y1="262" x2="140" y2="274" />
-                  <line class="tele-crosshair" x1="6" y1="140" x2="18" y2="140" />
-                  <line class="tele-crosshair" x1="262" y1="140" x2="274" y2="140" />
-                </svg>
-
-                <!-- Marco wireframe con marcas técnicas y sello radial afilado (visible únicamente en bw) -->
-                <svg class="bw-wireframe-frame" viewBox="0 0 280 280" aria-hidden="true">
-                  <rect class="bw-frame-outline" x="10" y="10" width="260" height="260" />
-                  <circle class="bw-frame-reticle" cx="140" cy="140" r="109" />
-                  <polygon
-                    class="bw-wireframe-seal"
-                    class:is-orbiting={isPlaying}
-                    points={bwSealPoints}
-                  />
-                  <!-- Esquinas de registro técnico -->
-                  <path class="bw-corner-mark" d="M 4 20 L 4 4 L 20 4" />
-                  <path class="bw-corner-mark" d="M 260 4 L 276 4 L 276 20" />
-                  <path class="bw-corner-mark" d="M 4 260 L 4 276 L 20 276" />
-                  <path class="bw-corner-mark" d="M 260 276 L 276 276 L 276 260" />
-                  <!-- Retícula cardinal -->
-                  <line class="bw-crosshair" x1="140" y1="2" x2="140" y2="18" />
-                  <line class="bw-crosshair" x1="140" y1="262" x2="140" y2="278" />
-                  <line class="bw-crosshair" x1="2" y1="140" x2="18" y2="140" />
-                  <line class="bw-crosshair" x1="262" y1="140" x2="278" y2="140" />
-                </svg>
-
-                {#if artworkSrc}
-                  <!-- Portada del álbum recortada en círculo dentro del anillo de progreso -->
-                  <img class="vinyl-cover" src={artworkSrc} alt="Portada de la pista" />
-                {:else}
-                  <!-- Ranuras y textura de vinilo -->
-                  <div class="vinyl-groove groove-outer"></div>
-                  <div class="vinyl-groove groove-mid"></div>
-                  <div class="vinyl-groove groove-inner"></div>
-
-                  <!-- Centro del disco con la estrella CX -->
-                  <div class="vinyl-center-label">
-                    <div class="center-core">
-                      <StarIndicator active={isPlaying} size={42} />
-                    </div>
-                  </div>
-                {/if}
-              </div>
-            </div>
+      <div class="nav-aligned-track" data-tauri-drag-region>
+        <div class="nav-slot-cover" data-tauri-drag-region>
+          <div class="brand-signature" data-tauri-drag-region>
+            <StarIndicator active={isPlaying} size={15} />
+            <span class="signature-text" data-tauri-drag-region>Ahora suena</span>
           </div>
+        </div>
 
-          <!-- Visualizador espectral FFT en tiempo real (64 bandas, WP14) -->
-          {#if visualizerMode === 'off' && onToggleVisualizer}
+        <div class="nav-slot-meta" data-tauri-drag-region>
+          <div class="view-mode-tabs">
             <button
               type="button"
-              class="viz-off-pill"
-              onclick={onToggleVisualizer}
-              aria-label="Activar visualizador espectral"
-              title="Clic para activar visualizador espectral"
+              class="tab-choice-btn"
+              class:is-active={activeTab === 'disc'}
+              onclick={() => (activeTab = 'disc')}
+              title="Disco y espectro"
             >
-              <Icon name="sliders" size={13} />
-              <span>Activar visualizador</span>
+              <Icon name="disc" size={13} />
+              <span>Disco</span>
             </button>
-          {:else}
-            <VisualizerCanvas mode={visualizerMode} {isPlaying} ontoggle={onToggleVisualizer} />
-          {/if}
-        </div>
-      {:else}
-        <!-- Panel de letras sincronizadas y editor -->
-        <div class="lyrics-view-wrap">
-          <LyricsPanel
-            trackId={track?.id ?? null}
-            lyrics={playerStore.lyrics}
-            {positionMs}
-            {isPlaying}
-            onSeek={(targetMs) => {
-              onScrub?.(false, targetMs);
-              onSeek?.(targetMs);
-            }}
-            onSaveLyrics={async (syncedLrc, plainText) => {
-              if (track?.id) {
-                await playerStore.saveLyrics(track.id, syncedLrc, plainText);
-              }
-            }}
-          />
-        </div>
-      {/if}
-    </div>
-
-    <!-- Columna derecha: Metadatos, enlaces, Waveform Seekbar y controles hero -->
-    <div class="track-info-section">
-      <div class="metadata-block">
-        <h1 class="track-hero-title">{track?.title ?? 'Sin pista seleccionada'}</h1>
-        <div class="track-hero-artist-row">
-          <span class="track-hero-artist">{track?.artist ?? 'Elige una canción'}</span>
-          {#if isLoading}
-            <span class="loading-badge" title="Descargando pista de la nube">
-              <Icon name="refresh" size={11} class="spin-icon" />
-              <span>Descargando audio…</span>
-            </span>
-          {:else if isMauCx}
-            <span class="maucx-creator-badge">
-              <Icon name="star" size={12} />
-              <span>Pista oficial de MauCX</span>
-            </span>
-          {/if}
-        </div>
-
-        <p class="track-hero-sub">
-          <span>{track?.album ?? 'Álbum'}</span>
-          <span class="dot-sep">•</span>
-          <span>{track?.year ?? '2025'}</span>
-          <span class="dot-sep">•</span>
-          <span>{track?.genre ?? 'Música'}</span>
-        </p>
-
-        <!-- Cápsulas técnicas de telemetría/codec (visibles únicamente en retro-jp) -->
-        <div class="telemetry-codec-row" aria-label="Telemetría de audio">
-          <span class="tele-capsule tele-capsule-cream">{codecLabel ?? 'AUDIO'}</span>
-          <span class="tele-capsule tele-capsule-champagne">
-            {sampleRateLabel ?? (track?.year ? String(track.year) : 'HI-RES')}
-          </span>
-          <span class="tele-capsule tele-capsule-amber">
-            {bitrateLabel ?? progressPctText}
-          </span>
-          {#if bitrateLabel}
-            <span class="tele-capsule tele-capsule-outline">{progressPctText}</span>
-          {/if}
+            <button
+              type="button"
+              class="tab-choice-btn"
+              class:is-active={activeTab === 'lyrics'}
+              onclick={() => (activeTab = 'lyrics')}
+              title="Letras sincronizadas"
+            >
+              <Icon name="music" size={13} />
+              <span>Letras</span>
+            </button>
+            <button
+              type="button"
+              class="tab-choice-btn"
+              onclick={() => (activeTab = 'immersive')}
+              title="Modo inmersivo con portada/videoclip y letras en vivo"
+            >
+              <Icon name="sparkle" size={13} />
+              <span>Inmersivo</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      <!-- Links reales a plataformas externas (§5 Metadatos y WP10) - Colapsable -->
-      <section class="platform-links-block collapsible-panel" class:is-expanded={linksExpanded}>
-        <button
-          type="button"
-          class="collapsible-header"
-          aria-expanded={linksExpanded}
-          aria-controls="now-playing-links-panel"
-          onclick={() => (linksExpanded = !linksExpanded)}
+      <div class="nav-right-actions">
+        {#if onOpenMiniPlayer}
+          <NeuIconButton size="sm" ariaLabel="Abrir Mini-Player" onclick={onOpenMiniPlayer}>
+            <Icon name="miniplayer" size={15} />
+          </NeuIconButton>
+        {/if}
+
+        <!-- Acceso al Drawer de Cola -->
+        <NeuIconButton
+          size="sm"
+          ariaLabel="Cola de reproducción"
+          active={isQueueOpen}
+          onclick={onToggleQueue}
         >
-          <span class="collapsible-title links-title">Enlaces y perfiles</span>
-          <span class="collapsible-header-meta">
-            {#if !linksExpanded}
-              <span class="collapsible-badge" class:is-active={activeLinks.length > 0}>
-                {linksCountLabel}
+          <Icon name="queue" size={15} />
+        </NeuIconButton>
+
+        {#if track}
+          {#if onEditTrack && track.id > 0}
+            <NeuIconButton
+              size="sm"
+              ariaLabel="Editar información de la pista"
+              onclick={() => onEditTrack?.(track.id)}
+            >
+              <Icon name="sliders" size={15} />
+            </NeuIconButton>
+          {/if}
+
+          {#if track.id > 0}
+            <NeuIconButton
+              size="sm"
+              ariaLabel={track.favorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+              active={track.favorite}
+              onclick={() => onToggleFavorite?.(track.id)}
+            >
+              <Icon name={track.favorite ? 'heart-fill' : 'heart'} size={15} />
+            </NeuIconButton>
+          {/if}
+        {/if}
+
+        <NeuIconButton size="sm" ariaLabel="Ajustes de CX Player" onclick={onOpenSettings}>
+          <Icon name="gear" size={15} />
+        </NeuIconButton>
+
+        <WindowControls />
+      </div>
+    </header>
+
+    <!-- Área principal de reproducción -->
+    <main class="now-playing-main">
+      <!-- Columna izquierda: Disco / Visualizador O Panel de Letras -->
+      <div class="visual-column">
+        {#if activeTab === 'disc'}
+          <div class="disc-section">
+            <div class="disc-wrapper">
+              <!-- Envoltura con animación de respiración y flotación suave -->
+              <div class="disc-breathing-wrap" class:is-playing={isPlaying}>
+                <!-- Halo radial violeta exclusivo para canciones de MauCX (§0.1) -->
+                {#if isMauCx && maucxHalo}
+                  <div class="maucx-halo" aria-hidden="true"></div>
+                {/if}
+
+                <!-- Disco de vinilo circular neumórfico con relieve raised y rebote dinámico -->
+                <div bind:this={vinylDiscEl} class="vinyl-disc" class:is-playing={isPlaying}>
+                  <!-- Anillo de progreso exterior SVG -->
+                  <svg class="disc-progress-ring" viewBox="0 0 280 280" aria-hidden="true">
+                    <circle class="ring-track" cx="140" cy="140" r={discRadius} stroke-width="4" />
+                    <circle
+                      class="ring-indicator"
+                      cx="140"
+                      cy="140"
+                      r={discRadius}
+                      stroke-width="5"
+                      stroke-dasharray={discCircumference}
+                      stroke-dashoffset={ringDashOffset}
+                    />
+                  </svg>
+
+                  <!-- Aros concéntricos segmentados de telemetría (visible únicamente en retro-jp) -->
+                  <svg class="retro-telemetry-ring" viewBox="0 0 280 280" aria-hidden="true">
+                    <circle class="tele-ticks" cx="140" cy="140" r="126" stroke-width="2" />
+                    <circle
+                      class="tele-arc-amber"
+                      class:is-orbiting={isPlaying}
+                      cx="140"
+                      cy="140"
+                      r="118"
+                      stroke-width="4"
+                    />
+                    <circle class="tele-arc-coral" cx="140" cy="140" r="118" stroke-width="4" />
+                    <circle class="tele-arc-champagne" cx="140" cy="140" r="111" stroke-width="2" />
+                    <line class="tele-crosshair" x1="140" y1="6" x2="140" y2="18" />
+                    <line class="tele-crosshair" x1="140" y1="262" x2="140" y2="274" />
+                    <line class="tele-crosshair" x1="6" y1="140" x2="18" y2="140" />
+                    <line class="tele-crosshair" x1="262" y1="140" x2="274" y2="140" />
+                  </svg>
+
+                  <!-- Marco wireframe con marcas técnicas y sello radial afilado (visible únicamente en bw) -->
+                  <svg class="bw-wireframe-frame" viewBox="0 0 280 280" aria-hidden="true">
+                    <rect class="bw-frame-outline" x="10" y="10" width="260" height="260" />
+                    <circle class="bw-frame-reticle" cx="140" cy="140" r="109" />
+                    <polygon
+                      class="bw-wireframe-seal"
+                      class:is-orbiting={isPlaying}
+                      points={bwSealPoints}
+                    />
+                    <!-- Esquinas de registro técnico -->
+                    <path class="bw-corner-mark" d="M 4 20 L 4 4 L 20 4" />
+                    <path class="bw-corner-mark" d="M 260 4 L 276 4 L 276 20" />
+                    <path class="bw-corner-mark" d="M 4 260 L 4 276 L 20 276" />
+                    <path class="bw-corner-mark" d="M 260 276 L 276 276 L 276 260" />
+                    <!-- Retícula cardinal -->
+                    <line class="bw-crosshair" x1="140" y1="2" x2="140" y2="18" />
+                    <line class="bw-crosshair" x1="140" y1="262" x2="140" y2="278" />
+                    <line class="bw-crosshair" x1="2" y1="140" x2="18" y2="140" />
+                    <line class="bw-crosshair" x1="262" y1="140" x2="278" y2="140" />
+                  </svg>
+
+                  {#if artworkSrc}
+                    <!-- Portada del álbum recortada en círculo dentro del anillo de progreso -->
+                    <img
+                      class="vinyl-cover"
+                      src={artworkSrc}
+                      alt="Portada de la pista"
+                      decoding="async"
+                    />
+                  {:else}
+                    <!-- Ranuras y textura de vinilo -->
+                    <div class="vinyl-groove groove-outer"></div>
+                    <div class="vinyl-groove groove-mid"></div>
+                    <div class="vinyl-groove groove-inner"></div>
+
+                    <!-- Centro del disco con la estrella CX -->
+                    <div class="vinyl-center-label">
+                      <div class="center-core">
+                        <StarIndicator active={isPlaying} size={42} />
+                      </div>
+                    </div>
+                  {/if}
+                </div>
+              </div>
+            </div>
+
+            <!-- Visualizador espectral FFT en tiempo real (64 bandas, WP14) -->
+            {#if visualizerMode === 'off' && onToggleVisualizer}
+              <button
+                type="button"
+                class="viz-off-pill"
+                onclick={onToggleVisualizer}
+                aria-label="Activar visualizador espectral"
+                title="Clic para activar visualizador espectral"
+              >
+                <Icon name="sliders" size={13} />
+                <span>Activar visualizador</span>
+              </button>
+            {:else}
+              <VisualizerCanvas mode={visualizerMode} {isPlaying} ontoggle={onToggleVisualizer} />
+            {/if}
+          </div>
+        {:else}
+          <!-- Panel de letras sincronizadas y editor -->
+          <div class="lyrics-view-wrap">
+            <LyricsPanel
+              trackId={track?.id ?? null}
+              lyrics={playerStore.lyrics}
+              {positionMs}
+              {isPlaying}
+              onSeek={(targetMs) => {
+                onScrub?.(false, targetMs);
+                onSeek?.(targetMs);
+              }}
+              onSaveLyrics={async (syncedLrc, plainText) => {
+                if (track?.id) {
+                  await playerStore.saveLyrics(track.id, syncedLrc, plainText);
+                }
+              }}
+            />
+          </div>
+        {/if}
+      </div>
+
+      <!-- Columna derecha: Metadatos, enlaces, Waveform Seekbar y controles hero -->
+      <div class="track-info-section">
+        <div class="metadata-block">
+          <h1 class="track-hero-title">{track?.title ?? 'Sin pista seleccionada'}</h1>
+          <div class="track-hero-artist-row">
+            <span class="track-hero-artist">{track?.artist ?? 'Elige una canción'}</span>
+            {#if isLoading}
+              <span class="loading-badge" title="Descargando pista de la nube">
+                <Icon name="refresh" size={11} class="spin-icon" />
+                <span>Descargando audio…</span>
+              </span>
+            {:else if isMauCx}
+              <span class="maucx-creator-badge">
+                <Icon name="star" size={12} />
+                <span>Pista oficial de MauCX</span>
               </span>
             {/if}
-            <span class="collapsible-chevron" class:is-rotated={linksExpanded} aria-hidden="true">
-              <Icon name="chevron-down" size={14} />
-            </span>
-          </span>
-        </button>
+          </div>
 
-        <div
-          id="now-playing-links-panel"
-          class="collapsible-body"
-          class:is-open={linksExpanded}
-          aria-hidden={!linksExpanded}
-        >
-          <div class="collapsible-inner">
-            <div class="collapsible-content">
-              {#if activeLinks.length > 0}
-                <div class="links-grid">
-                  {#each activeLinks as link}
+          <p class="track-hero-sub">
+            <span>{track?.album ?? 'Álbum'}</span>
+            <span class="dot-sep">•</span>
+            <span>{track?.year ?? '2025'}</span>
+            <span class="dot-sep">•</span>
+            <span>{track?.genre ?? 'Música'}</span>
+          </p>
+
+          <!-- Cápsulas técnicas de telemetría/codec (visibles únicamente en retro-jp) -->
+          <div class="telemetry-codec-row" aria-label="Telemetría de audio">
+            <span class="tele-capsule tele-capsule-cream">{codecLabel ?? 'AUDIO'}</span>
+            <span class="tele-capsule tele-capsule-champagne">
+              {sampleRateLabel ?? (track?.year ? String(track.year) : 'HI-RES')}
+            </span>
+            <span class="tele-capsule tele-capsule-amber">
+              {bitrateLabel ?? progressPctText}
+            </span>
+            {#if bitrateLabel}
+              <span class="tele-capsule tele-capsule-outline">{progressPctText}</span>
+            {/if}
+          </div>
+        </div>
+
+        <!-- Utilidades compactas (enlaces solo si existen + pills discretas de Bucle A-B y Sleep Timer) -->
+        <div class="compact-tools-strip">
+          {#if activeLinks.length > 0}
+            <div class="compact-popover-anchor">
+              {#if activeLinks.length <= 2}
+                <div class="inline-platform-chips">
+                  {#each activeLinks as link (link.url)}
                     <button
                       type="button"
-                      class="link-chip"
-                      title="Abrir {link.url}"
+                      class="compact-utility-pill"
+                      title="Abrir {formatPlatformName(link.platform, link.url)}"
                       onclick={() => handleOpenLink(link.url)}
                     >
-                      <Icon name={resolvePlatformIcon(link.platform, link.url)} size={14} />
-                      <span class="platform-name">
-                        {formatPlatformName(link.platform, link.url)}
-                      </span>
-                      <span class="platform-handle">{formatHandle(link.url)}</span>
+                      <Icon name={resolvePlatformIcon(link.platform, link.url)} size={13} />
+                      <span>{formatPlatformName(link.platform, link.url)}</span>
                     </button>
                   {/each}
                 </div>
               {:else}
-                <div class="no-links-notice">
-                  <span>Sin enlaces externos registrados para esta pista</span>
-                </div>
+                <button
+                  type="button"
+                  class="compact-utility-pill"
+                  class:is-active={linksMenuOpen}
+                  aria-expanded={linksMenuOpen}
+                  onclick={() => {
+                    linksMenuOpen = !linksMenuOpen;
+                    abPopoverOpen = false;
+                    sleepPopoverOpen = false;
+                  }}
+                >
+                  <Icon name="external-link" size={13} />
+                  <span>Enlaces ({activeLinks.length})</span>
+                </button>
+                {#if linksMenuOpen}
+                  <div class="compact-tool-popover" role="menu" aria-label="Enlaces externos">
+                    {#each activeLinks as link (link.url)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="compact-popover-item"
+                        onclick={() => handleOpenLink(link.url)}
+                      >
+                        <Icon name={resolvePlatformIcon(link.platform, link.url)} size={14} />
+                        <span>{formatPlatformName(link.platform, link.url)}</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
               {/if}
             </div>
-          </div>
-        </div>
-      </section>
+          {/if}
 
-      <!-- Controles adicionales: Bucle A-B y Sleep Timer - Colapsable -->
-      <section class="advanced-playback-tools collapsible-panel" class:is-expanded={toolsExpanded}>
-        <button
-          type="button"
-          class="collapsible-header"
-          aria-expanded={toolsExpanded}
-          aria-controls="now-playing-tools-panel"
-          onclick={() => (toolsExpanded = !toolsExpanded)}
-        >
-          <span class="collapsible-title tools-title">Bucle A–B / Sleep Timer</span>
-          <span class="collapsible-header-meta">
-            {#if !toolsExpanded}
-              {#if toolsSummaryParts.length > 0}
-                <span class="collapsible-badge is-active mono-tabular">
-                  {toolsSummaryParts.join(' · ')}
-                </span>
-              {:else}
-                <span class="collapsible-badge">Inactivo</span>
-              {/if}
-            {/if}
-            <span class="collapsible-chevron" class:is-rotated={toolsExpanded} aria-hidden="true">
-              <Icon name="chevron-down" size={14} />
-            </span>
-          </span>
-        </button>
+          <!-- Bucle A-B compacto -->
+          <div class="compact-popover-anchor">
+            <button
+              type="button"
+              class="compact-utility-pill mono-tabular"
+              class:is-active={hasAbLoop || abPopoverOpen}
+              aria-expanded={abPopoverOpen}
+              title="Bucle A–B"
+              onclick={() => {
+                abPopoverOpen = !abPopoverOpen;
+                sleepPopoverOpen = false;
+                linksMenuOpen = false;
+              }}
+            >
+              <Icon name="repeat" size={12} />
+              <span>{abSummaryLabel}</span>
+            </button>
 
-        <div
-          id="now-playing-tools-panel"
-          class="collapsible-body"
-          class:is-open={toolsExpanded}
-          aria-hidden={!toolsExpanded}
-        >
-          <div class="collapsible-inner">
-            <div class="collapsible-content tools-content-row">
-              <!-- Bucle A-B -->
-              <div class="tool-group">
-                <span class="tool-label">Bucle A–B:</span>
+            {#if abPopoverOpen}
+              <div class="compact-tool-popover" role="dialog" aria-label="Bucle A–B">
+                <span class="compact-popover-title">Bucle A–B</span>
                 <div class="ab-tool-buttons">
                   <button
                     type="button"
                     class="ab-tool-btn"
                     class:is-active={playerStore.abLoop.startMs !== null}
                     onclick={handleSetPointA}
-                    title={playerStore.abLoop.startMs !== null
-                      ? `Punto A: ${formatDuration(playerStore.abLoop.startMs)}`
-                      : 'Fijar punto A'}
                   >
                     Punto A
                   </button>
@@ -683,28 +737,51 @@
                     class="ab-tool-btn"
                     class:is-active={playerStore.abLoop.endMs !== null}
                     onclick={handleSetPointB}
-                    title={playerStore.abLoop.endMs !== null
-                      ? `Punto B: ${formatDuration(playerStore.abLoop.endMs)}`
-                      : 'Fijar punto B'}
                   >
                     Punto B
                   </button>
-                  {#if playerStore.abLoop.startMs !== null || playerStore.abLoop.endMs !== null}
+                  {#if hasAbLoop}
                     <button
                       type="button"
                       class="ab-tool-btn is-clear"
-                      onclick={handleClearLoop}
-                      title="Limpiar bucle"
+                      onclick={() => {
+                        handleClearLoop();
+                        abPopoverOpen = false;
+                      }}
                     >
                       Limpiar
                     </button>
                   {/if}
                 </div>
               </div>
+            {/if}
+          </div>
 
-              <!-- Sleep Timer -->
-              <div class="tool-group">
-                <span class="tool-label">Sleep Timer:</span>
+          <!-- Sleep Timer compacto -->
+          <div class="compact-popover-anchor">
+            <button
+              type="button"
+              class="compact-utility-pill mono-tabular"
+              class:is-active={playerStore.sleepTimerRemainingSec !== null || sleepPopoverOpen}
+              aria-expanded={sleepPopoverOpen}
+              title="Temporizador de apagado"
+              onclick={() => {
+                sleepPopoverOpen = !sleepPopoverOpen;
+                abPopoverOpen = false;
+                linksMenuOpen = false;
+              }}
+            >
+              <Icon name="moon" size={12} />
+              <span>
+                {playerStore.sleepTimerRemainingSec !== null
+                  ? formatSleepRemaining(playerStore.sleepTimerRemainingSec)
+                  : 'Sleep'}
+              </span>
+            </button>
+
+            {#if sleepPopoverOpen}
+              <div class="compact-tool-popover" role="dialog" aria-label="Sleep Timer">
+                <span class="compact-popover-title">Sleep Timer</span>
                 <div class="sleep-pills">
                   {#each sleepOptions as opt}
                     {@const isOptActive =
@@ -717,112 +794,112 @@
                       type="button"
                       class="sleep-pill-btn"
                       class:is-active={isOptActive}
-                      onclick={() => handleSelectSleep(opt.minutes)}
+                      onclick={() => {
+                        handleSelectSleep(opt.minutes);
+                        sleepPopoverOpen = false;
+                      }}
                     >
                       {opt.label}
                     </button>
                   {/each}
-                  {#if playerStore.sleepTimerRemainingSec !== null}
-                    <span class="sleep-active-time mono-tabular">
-                      ({formatSleepRemaining(playerStore.sleepTimerRemainingSec)})
-                    </span>
-                  {/if}
                 </div>
               </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Controles de reproducción principales con WaveformSeekbar -->
-      <div class="playback-controls-block">
-        <!-- Barra de búsqueda con forma de onda Waveform y tiempos tabulares mono -->
-        <div class="hero-timeline">
-          <span class="hero-time mono-tabular">{formatDuration(positionMs)}</span>
-          <div class="hero-slider-wrap">
-            <WaveformSeekbar
-              waveform={playerStore.waveform}
-              {positionMs}
-              {durationMs}
-              abLoop={playerStore.abLoop}
-              ariaLabel="Posición de reproducción"
-              onSeek={(targetMs) => {
-                onScrub?.(false, targetMs);
-                onSeek?.(targetMs);
-              }}
-              onScrub={(active, scrubPos) => {
-                onScrub?.(active, scrubPos);
-              }}
-            />
-          </div>
-          <span class="hero-time mono-tabular">{formatDuration(durationMs)}</span>
-        </div>
-
-        <!-- Botones de transporte -->
-        <div class="hero-transport">
-          <NeuIconButton
-            size="md"
-            ariaLabel="Modo de repetición: {repeat}"
-            active={repeat !== 'off'}
-            onclick={onToggleRepeat}
-          >
-            {#if repeat === 'one'}
-              <Icon name="repeat-one" size={18} />
-            {:else}
-              <Icon name="repeat" size={18} />
             {/if}
-          </NeuIconButton>
-
-          <NeuIconButton size="md" ariaLabel="Pista anterior" onclick={onPrev}>
-            <Icon name="skip-back" size={20} />
-          </NeuIconButton>
-
-          <PlayButton
-            size={68}
-            playing={isPlaying}
-            loading={isLoading}
-            progress={progressRatio}
-            onclick={onTogglePlay}
-          />
-
-          <NeuIconButton size="md" ariaLabel="Pista siguiente" onclick={onNext}>
-            <Icon name="skip-forward" size={20} />
-          </NeuIconButton>
-
-          <NeuIconButton
-            size="md"
-            ariaLabel="Reproducción aleatoria"
-            active={shuffle}
-            onclick={onToggleShuffle}
-          >
-            <Icon name="shuffle" size={18} />
-          </NeuIconButton>
+          </div>
         </div>
 
-        <!-- Control de volumen hero -->
-        <div
-          class="hero-volume-row"
-          use:wheelVolume={{ value: volume, onChange: (v) => onVolumeChange?.(v) }}
-        >
-          <span class="volume-icon-slot">
-            <Icon name={volume === 0 ? 'volume-x' : 'volume'} size={18} />
-          </span>
-          <div class="hero-volume-slider">
-            <NeuSlider
-              value={volume}
-              min={0}
-              max={100}
-              step={1}
-              ariaLabel="Volumen"
-              onchange={(v) => onVolumeChange?.(v)}
-            />
+        <!-- Controles de reproducción principales con WaveformSeekbar -->
+        <div class="playback-controls-block">
+          <!-- Barra de búsqueda con forma de onda Waveform y tiempos tabulares mono -->
+          <div class="hero-timeline">
+            <span class="hero-time mono-tabular">{formatDuration(positionMs)}</span>
+            <div class="hero-slider-wrap">
+              <WaveformSeekbar
+                waveform={playerStore.waveform}
+                {positionMs}
+                {durationMs}
+                abLoop={playerStore.abLoop}
+                ariaLabel="Posición de reproducción"
+                onSeek={(targetMs) => {
+                  onScrub?.(false, targetMs);
+                  onSeek?.(targetMs);
+                }}
+                onScrub={(active, scrubPos) => {
+                  onScrub?.(active, scrubPos);
+                }}
+              />
+            </div>
+            <span class="hero-time mono-tabular"
+              >{durationMs > 0 ? formatDuration(durationMs) : '--:--'}</span
+            >
           </div>
-          <span class="volume-num mono-tabular">{volume}%</span>
+
+          <!-- Botones de transporte -->
+          <div class="hero-transport">
+            <NeuIconButton
+              size="md"
+              ariaLabel="Modo de repetición: {repeat}"
+              active={repeat !== 'off'}
+              onclick={onToggleRepeat}
+            >
+              {#if repeat === 'one'}
+                <Icon name="repeat-one" size={18} />
+              {:else}
+                <Icon name="repeat" size={18} />
+              {/if}
+            </NeuIconButton>
+
+            <NeuIconButton size="md" ariaLabel="Pista anterior" onclick={onPrev}>
+              <Icon name="skip-back" size={20} />
+            </NeuIconButton>
+
+            <PlayButton
+              size={68}
+              playing={isPlaying}
+              loading={isLoading}
+              progress={progressRatio}
+              onclick={onTogglePlay}
+            />
+
+            <NeuIconButton size="md" ariaLabel="Pista siguiente" onclick={onNext}>
+              <Icon name="skip-forward" size={20} />
+            </NeuIconButton>
+
+            <NeuIconButton
+              size="md"
+              ariaLabel="Reproducción aleatoria"
+              active={shuffle}
+              onclick={onToggleShuffle}
+            >
+              <Icon name="shuffle" size={18} />
+            </NeuIconButton>
+          </div>
+
+          <!-- Control de volumen hero -->
+          <div
+            class="hero-volume-row"
+            use:wheelVolume={{ value: volume, onChange: (v) => onVolumeChange?.(v) }}
+          >
+            <span class="volume-icon-slot">
+              <Icon name={volume === 0 ? 'volume-x' : 'volume'} size={18} />
+            </span>
+            <div class="hero-volume-slider">
+              <NeuSlider
+                value={volume}
+                min={0}
+                max={100}
+                step={1}
+                ariaLabel="Volumen"
+                onchange={(v) => onVolumeChange?.(v)}
+              />
+            </div>
+            <span class="volume-num mono-tabular">{volume}%</span>
+          </div>
         </div>
       </div>
-    </div>
-  </main>
-</div>
+    </main>
+  </div>
+{/if}
 
 <style>
   .now-playing-container {
@@ -837,13 +914,174 @@
   }
 
   .now-playing-nav {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-2) var(--space-4);
+    min-height: 54px;
+    box-sizing: border-box;
     border-bottom: 1px solid var(--divider);
     gap: var(--space-2);
     flex-shrink: 0;
+  }
+
+  .nav-edge-left {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  /* Pista central con la misma geometría exacta que .now-playing-main (max-width 1080px, gap --space-7) */
+  .nav-aligned-track {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(1080px, 100%);
+    padding: 0 var(--space-6);
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--space-7);
+    pointer-events: none;
+  }
+
+  .nav-slot-cover {
+    flex: 1;
+    max-width: 440px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .nav-slot-meta {
+    flex: 1;
+    min-width: 320px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+  }
+
+  .nav-slot-cover > *,
+  .nav-slot-meta > * {
+    pointer-events: auto;
+  }
+
+  @media (max-width: 1080px) {
+    .nav-aligned-track {
+      position: static;
+      transform: none;
+      width: auto;
+      flex: 1;
+      padding: 0 var(--space-2);
+      gap: var(--space-3);
+      justify-content: center;
+    }
+
+    .nav-slot-cover,
+    .nav-slot-meta {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+  }
+
+  .compact-tools-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .inline-platform-chips {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .compact-popover-anchor {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .compact-utility-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--radius-control);
+    border: var(--control-border);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised-sm);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
+  }
+
+  .compact-utility-pill:hover {
+    color: var(--text-primary);
+    transform: translateY(-1px);
+  }
+
+  .compact-utility-pill.is-active {
+    color: var(--dyn-accent);
+    background-color: var(--brand-magenta-subtle);
+  }
+
+  .compact-tool-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 30;
+    min-width: 196px;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-control);
+    background-color: var(--surface-elevated);
+    border: var(--control-border);
+    box-shadow: var(--neu-raised);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    animation: ui-pop-in var(--dur-fast) var(--ease-out);
+  }
+
+  .compact-popover-title {
+    font-size: 10px;
+    font-weight: var(--fw-bold);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .compact-popover-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    padding: 6px var(--space-2);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .compact-popover-item:hover {
+    background-color: var(--surface-row-hover);
+    color: var(--dyn-accent);
   }
 
   .brand-signature {
@@ -854,10 +1092,10 @@
   }
 
   .signature-text {
-    font-size: var(--fs-sm);
+    font-size: var(--fs-xs);
     font-weight: var(--fw-bold);
-    letter-spacing: 0.04em;
-    color: var(--text-primary);
+    letter-spacing: 0.05em;
+    color: var(--text-secondary);
     text-transform: uppercase;
     white-space: nowrap;
   }
@@ -865,7 +1103,7 @@
   .view-mode-tabs {
     display: flex;
     align-items: center;
-    gap: var(--space-1);
+    gap: 2px;
     background-color: var(--surface);
     box-shadow: var(--neu-inset);
     padding: 3px;
@@ -882,11 +1120,11 @@
     font-size: var(--fs-xs);
     font-weight: var(--fw-medium);
     color: var(--text-secondary);
-    padding: var(--space-1) var(--space-3);
+    padding: 5px 10px;
     border-radius: var(--radius-sm);
     display: flex;
     align-items: center;
-    gap: var(--space-1);
+    gap: 5px;
     white-space: nowrap;
     transition:
       background-color var(--dur-fast) var(--ease-out),
@@ -909,6 +1147,8 @@
   }
 
   .nav-right-actions {
+    position: relative;
+    z-index: 2;
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -951,6 +1191,7 @@
   .lyrics-view-wrap {
     width: 100%;
     min-height: 380px;
+    animation: ui-mode-swap var(--dur-normal) var(--ease-spring);
   }
 
   /* Disc section */
@@ -961,6 +1202,7 @@
     gap: var(--space-5);
     flex-shrink: 0;
     width: 100%;
+    animation: ui-mode-swap var(--dur-normal) var(--ease-spring);
   }
 
   .viz-off-pill {
@@ -1001,21 +1243,30 @@
     justify-content: center;
   }
 
-  /* Halo radial exclusivo cuando artist === 'MauCX' y settings.maucxHalo === true */
+  /* Halo radial exclusivo cuando artist === 'MauCX' y settings.maucxHalo === true.
+     El degradado radial ya suaviza los bordes sin necesitar filter: blur(24px) por cuadro. */
   .maucx-halo {
     position: absolute;
-    inset: -38px;
+    inset: -44px;
     border-radius: var(--radius-round);
     background: radial-gradient(
       circle,
       var(--brand-halo) 0%,
-      var(--brand-void) 65%,
-      transparent 75%
+      var(--brand-void) 42%,
+      transparent 72%
     );
-    filter: blur(24px);
     pointer-events: none;
     z-index: 0;
+    will-change: transform, opacity;
     animation: halo-pulse 3.6s ease-in-out infinite alternate;
+  }
+
+  .now-playing-container.is-hidden-doc .maucx-halo,
+  .now-playing-container.is-hidden-doc .disc-breathing-wrap,
+  .now-playing-container.is-hidden-doc .tele-arc-amber,
+  .now-playing-container.is-hidden-doc .bw-wireframe-seal,
+  .now-playing-container.is-hidden-doc :global(.spin-icon) {
+    animation-play-state: paused !important;
   }
 
   @keyframes halo-pulse {
@@ -1036,11 +1287,6 @@
     :global(.spin-icon) {
       animation: none !important;
       transform: none !important;
-    }
-
-    .collapsible-body,
-    .collapsible-chevron {
-      transition: none !important;
     }
   }
 
@@ -1257,207 +1503,7 @@
     opacity: 0.5;
   }
 
-  /* Collapsible panels (Enlaces y perfiles + Bucle A-B / Sleep Timer) */
-  .platform-links-block,
-  .advanced-playback-tools {
-    display: flex;
-    flex-direction: column;
-    border-radius: var(--radius-control);
-    background-color: var(--surface);
-    box-shadow: var(--neu-inset);
-    overflow: hidden;
-  }
-
-  .collapsible-header {
-    width: 100%;
-    border: none;
-    outline: none;
-    background: transparent;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    text-align: left;
-    color: var(--text-secondary);
-    border-radius: var(--radius-control);
-    transition:
-      background-color var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
-  }
-
-  .collapsible-header:hover {
-    background-color: var(--surface-row-hover);
-    color: var(--text-primary);
-  }
-
-  .collapsible-header:focus-visible {
-    box-shadow: var(--glow-active);
-  }
-
-  .collapsible-title,
-  .links-title {
-    font-size: var(--fs-xs);
-    font-weight: var(--fw-bold);
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .collapsible-header:hover .collapsible-title {
-    color: var(--text-primary);
-  }
-
-  .collapsible-header-meta {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    flex-shrink: 0;
-  }
-
-  .collapsible-badge {
-    font-size: 11px;
-    font-weight: var(--fw-medium);
-    color: var(--text-muted);
-    background-color: var(--surface-row-hover);
-    padding: 2px 8px;
-    border-radius: var(--radius-sm);
-    line-height: 1.3;
-  }
-
-  .collapsible-badge.is-active {
-    color: var(--brand-magenta-soft);
-    background-color: var(--brand-magenta-subtle);
-    font-weight: var(--fw-bold);
-  }
-
-  .collapsible-chevron {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-muted);
-    transition:
-      transform var(--dur-normal) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
-  }
-
-  .collapsible-chevron.is-rotated {
-    transform: rotate(180deg);
-    color: var(--dyn-accent);
-  }
-
-  .collapsible-body {
-    display: grid;
-    grid-template-rows: 0fr;
-    opacity: 0;
-    visibility: hidden;
-    transition:
-      grid-template-rows var(--dur-normal) var(--ease-out),
-      opacity var(--dur-fast) var(--ease-out),
-      visibility 0ms linear var(--dur-normal);
-  }
-
-  .collapsible-body.is-open {
-    grid-template-rows: 1fr;
-    opacity: 1;
-    visibility: visible;
-    transition:
-      grid-template-rows var(--dur-normal) var(--ease-out),
-      opacity var(--dur-normal) var(--ease-out),
-      visibility 0ms linear 0ms;
-  }
-
-  .collapsible-inner {
-    overflow: hidden;
-    min-height: 0;
-  }
-
-  .collapsible-content {
-    padding: 0 var(--space-3) var(--space-3);
-  }
-
-  .tools-content-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-    padding-top: var(--space-1);
-  }
-
-  .links-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2);
-    width: 100%;
-    min-width: 0;
-    padding-top: var(--space-1);
-  }
-
-  .no-links-notice {
-    font-size: var(--fs-xs);
-    color: var(--text-muted);
-    font-style: italic;
-    padding: var(--space-1) 0;
-  }
-
-  .link-chip {
-    border: none;
-    outline: none;
-    background: transparent;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
-    font-size: var(--fs-xs);
-    transition: background-color var(--dur-fast) var(--ease-out);
-    text-align: left;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-    overflow: hidden;
-  }
-
-  .link-chip:hover {
-    background-color: var(--surface-row-hover);
-    color: var(--text-primary);
-  }
-
-  .link-chip:focus-visible {
-    box-shadow: var(--glow-active);
-  }
-
-  .platform-name {
-    font-weight: var(--fw-bold);
-    flex-shrink: 0;
-  }
-
-  .platform-handle {
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-    flex: 1;
-  }
-
-  /* Herramientas de bucle A-B y Sleep Timer */
-  .tool-group {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .tool-label {
-    font-size: var(--fs-xs);
-    font-weight: var(--fw-bold);
-    color: var(--text-muted);
-  }
-
+  /* Controles compactos de Bucle A-B y Sleep Timer dentro de popovers */
   .ab-tool-buttons {
     display: flex;
     align-items: center;
@@ -1531,13 +1577,6 @@
     box-shadow: var(--neu-raised-sm);
   }
 
-  .sleep-active-time {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    color: var(--brand-magenta-soft);
-    margin-left: 2px;
-  }
-
   /* Playback controls block */
   .playback-controls-block {
     display: flex;
@@ -1608,11 +1647,7 @@
     border: 1px solid var(--border-contrast);
   }
 
-  :global([data-contrast='high']) .platform-links-block {
-    border: 1px solid var(--border-contrast);
-  }
-
-  :global([data-contrast='high']) .advanced-playback-tools {
+  :global([data-contrast='high']) .compact-utility-pill {
     border: 1px solid var(--border-contrast);
   }
 
@@ -1919,100 +1954,11 @@
     border: 1px solid var(--text-secondary);
   }
 
-  :global([data-style='retro-jp']) .platform-links-block {
+  :global([data-style='retro-jp']) .compact-utility-pill {
     background-color: var(--surface-elevated);
     box-shadow: none;
-    border: 1.5px solid var(--divider);
-    border-radius: var(--radius-panel);
-  }
-
-  :global([data-style='retro-jp']) .collapsible-header {
-    border-radius: var(--radius-panel);
-  }
-
-  :global([data-style='retro-jp']) .collapsible-title,
-  :global([data-style='retro-jp']) .links-title {
-    font-family: var(--font-display);
-    font-size: 15px;
-    font-weight: var(--fw-regular);
-    letter-spacing: 0.06em;
-    color: var(--text-secondary);
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  :global([data-style='retro-jp']) .collapsible-title::before,
-  :global([data-style='retro-jp']) .links-title::before {
-    content: '';
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    border-radius: 1px;
-    background-color: var(--brand-magenta);
-  }
-
-  :global([data-style='retro-jp']) .collapsible-badge {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    letter-spacing: 0.04em;
-    border-radius: var(--radius-control);
-    background-color: var(--surface);
     border: 1px solid var(--divider);
-    color: var(--text-secondary);
-  }
-
-  :global([data-style='retro-jp']) .collapsible-badge.is-active {
-    background-color: var(--surface-contrast);
-    color: var(--text-on-contrast);
-    border-color: var(--brand-magenta);
-  }
-
-  :global([data-style='retro-jp']) .collapsible-chevron {
-    color: var(--text-secondary);
-  }
-
-  :global([data-style='retro-jp']) .collapsible-chevron.is-rotated {
-    color: var(--brand-magenta);
-  }
-
-  :global([data-style='retro-jp']) .no-links-notice {
     font-family: var(--font-mono);
-    font-style: normal;
-  }
-
-  :global([data-style='retro-jp']) .link-chip {
-    background-color: var(--surface);
-    border: 1px solid var(--divider);
-    border-radius: var(--radius-sm);
-    font-family: var(--font-mono);
-    padding: 5px var(--space-2);
-    transition:
-      background-color var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
-  }
-
-  :global([data-style='retro-jp']) .link-chip:hover {
-    background-color: var(--surface-row-hover);
-    border-color: var(--brand-magenta);
-    color: var(--text-primary);
-  }
-
-  :global([data-style='retro-jp']) .advanced-playback-tools {
-    background-color: var(--surface-elevated);
-    box-shadow: none;
-    border: 1.5px solid var(--divider);
-    border-radius: var(--radius-panel);
-  }
-
-  :global([data-style='retro-jp']) .tool-label {
-    font-family: var(--font-display);
-    font-size: 14px;
-    font-weight: var(--fw-regular);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--text-secondary);
   }
 
   :global([data-style='retro-jp']) .ab-tool-btn,
@@ -2070,8 +2016,6 @@
   }
 
   :global([data-style='retro-jp'][data-contrast='high']) .vinyl-disc,
-  :global([data-style='retro-jp'][data-contrast='high']) .platform-links-block,
-  :global([data-style='retro-jp'][data-contrast='high']) .advanced-playback-tools,
   :global([data-style='retro-jp'][data-contrast='high']) .view-mode-tabs,
   :global([data-style='retro-jp'][data-contrast='high']) .lyrics-view-wrap {
     border: 2px solid var(--border-contrast);
@@ -2383,112 +2327,20 @@
     border: 1px dashed var(--divider);
   }
 
-  :global([data-style='bw']) .platform-links-block,
-  :global([data-style='bw']) .advanced-playback-tools {
+  :global([data-style='bw']) .compact-utility-pill {
     background-color: var(--surface);
     box-shadow: none;
     border: 1px solid var(--divider);
     border-radius: var(--radius-sm);
-  }
-
-  :global([data-style='bw']) .collapsible-header {
-    border-radius: var(--radius-sm);
-    transition: none;
-  }
-
-  :global([data-style='bw']) .collapsible-header:hover {
-    background-color: var(--surface-contrast);
-    color: var(--text-on-contrast);
-  }
-
-  :global([data-style='bw']) .collapsible-title,
-  :global([data-style='bw']) .links-title {
     font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: var(--fw-bold);
-    letter-spacing: 0.12em;
-    color: var(--text-primary);
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  :global([data-style='bw']) .collapsible-title::before,
-  :global([data-style='bw']) .links-title::before {
-    content: '>>';
-    font-family: var(--font-mono);
-    color: var(--text-muted);
-  }
-
-  :global([data-style='bw']) .collapsible-header:hover .collapsible-title,
-  :global([data-style='bw']) .collapsible-header:hover .collapsible-title::before,
-  :global([data-style='bw']) .collapsible-header:hover .collapsible-chevron {
-    color: var(--text-on-contrast);
-  }
-
-  :global([data-style='bw']) .collapsible-badge {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    letter-spacing: 0.06em;
     text-transform: uppercase;
-    border-radius: var(--radius-sm);
-    background-color: var(--surface);
-    border: 1px solid var(--divider);
-    color: var(--text-secondary);
   }
 
-  :global([data-style='bw']) .collapsible-badge.is-active {
+  :global([data-style='bw']) .compact-utility-pill:hover,
+  :global([data-style='bw']) .compact-utility-pill.is-active {
     background-color: var(--surface-contrast);
     color: var(--text-on-contrast);
     border-color: var(--surface-contrast);
-  }
-
-  :global([data-style='bw']) .collapsible-header:hover .collapsible-badge {
-    background-color: var(--surface);
-    color: var(--text-primary);
-    border-color: var(--surface);
-  }
-
-  :global([data-style='bw']) .collapsible-chevron {
-    color: var(--text-primary);
-  }
-
-  :global([data-style='bw']) .collapsible-chevron.is-rotated {
-    color: var(--text-primary);
-  }
-
-  :global([data-style='bw']) .no-links-notice {
-    font-family: var(--font-mono);
-    font-style: normal;
-  }
-
-  :global([data-style='bw']) .link-chip {
-    background-color: var(--surface);
-    border: 1px solid var(--divider);
-    border-radius: var(--radius-sm);
-    font-family: var(--font-mono);
-    padding: 5px var(--space-2);
-    color: var(--text-primary);
-    transition: none;
-  }
-
-  :global([data-style='bw']) .link-chip:hover {
-    background-color: var(--surface-contrast);
-    border-color: var(--surface-contrast);
-    color: var(--text-on-contrast);
-  }
-
-  :global([data-style='bw']) .link-chip:hover .platform-handle {
-    color: var(--text-on-contrast);
-  }
-
-  :global([data-style='bw']) .tool-label {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: var(--fw-bold);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--text-secondary);
   }
 
   :global([data-style='bw']) .ab-tool-btn,
@@ -2527,11 +2379,6 @@
     border-style: solid;
   }
 
-  :global([data-style='bw']) .sleep-active-time {
-    color: var(--text-primary);
-    font-weight: var(--fw-bold);
-  }
-
   :global([data-style='bw']) .ab-tool-btn:focus-visible,
   :global([data-style='bw']) .sleep-pill-btn:focus-visible {
     box-shadow: var(--glow-active);
@@ -2556,8 +2403,6 @@
   }
 
   :global([data-style='bw'][data-contrast='high']) .vinyl-disc,
-  :global([data-style='bw'][data-contrast='high']) .platform-links-block,
-  :global([data-style='bw'][data-contrast='high']) .advanced-playback-tools,
   :global([data-style='bw'][data-contrast='high']) .view-mode-tabs,
   :global([data-style='bw'][data-contrast='high']) .lyrics-view-wrap {
     border: 2px solid var(--border-contrast);

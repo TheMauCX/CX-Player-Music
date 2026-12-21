@@ -12,6 +12,7 @@ pub mod events;
 pub mod hooks;
 pub mod integrations;
 pub mod library;
+pub mod online;
 pub mod os;
 pub mod queue;
 pub mod state;
@@ -32,9 +33,32 @@ fn process_audio_events<R: tauri::Runtime>(
         let state = app.state::<AppState>();
         match evt {
             audio::EngineEvent::TrackEnded => {
+                // Si está sonando una pista online (fuera de SQLite), nos detenemos limpio
+                // en lugar de saltar a la cola local anterior.
+                let current_id = *state.current_track_id.lock().unwrap();
+                if current_id.is_none() {
+                    analyzer_worker.set_playing(false);
+                    let _ = state
+                        .audio_engine
+                        .lock()
+                        .unwrap()
+                        .send(audio::AudioCommand::Stop);
+                    *state.status.lock().unwrap() = state::PlayerStatus::Stopped;
+                    *state.last_position_ms.lock().unwrap() = 0;
+                    let evt = state::PlayerStateEvent {
+                        status: state::PlayerStatus::Stopped,
+                        track_id: None,
+                        duration_ms: *state.duration_ms.lock().unwrap(),
+                        volume: *state.volume.lock().unwrap(),
+                    };
+                    let _ = events::emit_player_state(&app, &evt);
+                    os::media_controls::sync_player_state(&app, &evt);
+                    continue;
+                }
+
                 // WP44 (§2.11): registra la escucha según el umbral (cuenta o `skipped`).
                 commands::audio_v3::finish_listen(&app, &state);
-                if let Some(track_id) = *state.current_track_id.lock().unwrap() {
+                if let Some(track_id) = current_id {
                     let duration = state.duration_ms.lock().unwrap().unwrap_or(0);
                     if duration >= 1_200_000 {
                         let _ = state.db.write(|conn| {
@@ -148,7 +172,10 @@ fn process_audio_events<R: tauri::Runtime>(
             audio::EngineEvent::Position(pos) => {
                 *state.last_position_ms.lock().unwrap() = pos.position_ms;
                 commands::audio_v3::track_listen_position(&state, pos.position_ms);
-                if *state.status.lock().unwrap() == state::PlayerStatus::Playing {
+                if matches!(
+                    *state.status.lock().unwrap(),
+                    state::PlayerStatus::Playing | state::PlayerStatus::Paused
+                ) {
                     let _ = events::emit_player_position(&app, &pos);
                 }
 
@@ -266,6 +293,229 @@ fn serve_cover<R: tauri::Runtime>(
     }
 }
 
+/// Sirve videoclips y portadas animadas aprobadas mediante `cxvideo://<sha1>.<ext>` con soporte
+/// completo asíncrono de `Range` (`206 Partial Content`) tanto para archivos locales como para
+/// proxy HTTP directo 720p (`VISIONOS`/`IOS_PRODUCER`) sin bloquear el hilo de WebView2.
+async fn serve_video(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    use tauri::http::{header, Response, StatusCode};
+
+    let err_resp = |status: StatusCode| {
+        Response::builder()
+            .status(status)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Vec::new())
+            .unwrap_or_else(|_| Response::new(Vec::new()))
+    };
+
+    let token = request.uri().path().trim_start_matches('/');
+    let Some(entry) = library::animated_cover::resolve_registered_video(token) else {
+        return err_resp(StatusCode::NOT_FOUND);
+    };
+
+    let range_header = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    match entry {
+        library::animated_cover::VideoEntry::LocalFile(path) => {
+            let Ok(mut file) = std::fs::File::open(&path) else {
+                return err_resp(StatusCode::NOT_FOUND);
+            };
+            let Ok(meta) = file.metadata() else {
+                return err_resp(StatusCode::INTERNAL_SERVER_ERROR);
+            };
+            let total_len = meta.len();
+            if total_len == 0 {
+                return err_resp(StatusCode::NOT_FOUND);
+            }
+
+            let content_type = if token.ends_with(".webm") {
+                "video/webm"
+            } else {
+                "video/mp4"
+            };
+
+            const MAX_CHUNK: u64 = 2 * 1024 * 1024;
+            if let Some(ref range_val) = range_header {
+                if let Some(spec) = range_val.strip_prefix("bytes=") {
+                    let mut parts = spec.splitn(2, '-');
+                    let start = parts
+                        .next()
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .unwrap_or(0);
+                    if start >= total_len {
+                        return Response::builder()
+                            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header(header::CONTENT_RANGE, format!("bytes */{total_len}"))
+                            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                            .body(Vec::new())
+                            .unwrap_or_else(|_| Response::new(Vec::new()));
+                    }
+                    let req_end = parts
+                        .next()
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .unwrap_or_else(|| (start + MAX_CHUNK - 1).min(total_len - 1));
+                    let end = req_end.min(start + MAX_CHUNK - 1).min(total_len - 1);
+                    let len = (end - start + 1) as usize;
+                    let mut buf = vec![0u8; len];
+                    if file.seek(SeekFrom::Start(start)).is_err()
+                        || file.read_exact(&mut buf).is_err()
+                    {
+                        return err_resp(StatusCode::INTERNAL_SERVER_ERROR);
+                    }
+                    return Response::builder()
+                        .status(StatusCode::PARTIAL_CONTENT)
+                        .header(header::CONTENT_TYPE, content_type)
+                        .header(header::ACCEPT_RANGES, "bytes")
+                        .header(header::CONTENT_LENGTH, len.to_string())
+                        .header(
+                            header::CONTENT_RANGE,
+                            format!("bytes {start}-{end}/{total_len}"),
+                        )
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .body(buf)
+                        .unwrap_or_else(|_| Response::new(Vec::new()));
+                }
+            }
+
+            let len = total_len.min(MAX_CHUNK) as usize;
+            let mut buf = vec![0u8; len];
+            if file.read_exact(&mut buf).is_err() {
+                return err_resp(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            let status = if (len as u64) < total_len {
+                StatusCode::PARTIAL_CONTENT
+            } else {
+                StatusCode::OK
+            };
+            let mut builder = Response::builder()
+                .status(status)
+                .header(header::CONTENT_TYPE, content_type)
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CONTENT_LENGTH, len.to_string())
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+            if status == StatusCode::PARTIAL_CONTENT {
+                builder = builder.header(
+                    header::CONTENT_RANGE,
+                    format!("bytes 0-{}/{total_len}", len.saturating_sub(1)),
+                );
+            }
+            builder
+                .body(buf)
+                .unwrap_or_else(|_| Response::new(Vec::new()))
+        }
+        library::animated_cover::VideoEntry::RemoteHttp {
+            url,
+            user_agent,
+            content_length,
+        } => {
+            // Proxy HTTP por rangos de hasta 1 MiB hacia googlevideo (`VISIONOS` H.264 720p).
+            const REMOTE_CHUNK: u64 = 1024 * 1024;
+            let total_opt = content_length;
+            let (start, end) = if let Some(ref range_val) = range_header {
+                if let Some(spec) = range_val.strip_prefix("bytes=") {
+                    let mut parts = spec.splitn(2, '-');
+                    let s = parts
+                        .next()
+                        .and_then(|v| v.trim().parse::<u64>().ok())
+                        .unwrap_or(0);
+                    let default_e = s + REMOTE_CHUNK - 1;
+                    let req_e = parts
+                        .next()
+                        .and_then(|v| v.trim().parse::<u64>().ok())
+                        .unwrap_or(default_e);
+                    let capped = req_e.min(s + REMOTE_CHUNK - 1);
+                    let final_e = match total_opt {
+                        Some(tot) if tot > 0 => capped.min(tot - 1),
+                        _ => capped,
+                    };
+                    (s, final_e)
+                } else {
+                    (0, REMOTE_CHUNK - 1)
+                }
+            } else {
+                let final_e = match total_opt {
+                    Some(tot) if tot > 0 => (REMOTE_CHUNK - 1).min(tot - 1),
+                    _ => REMOTE_CHUNK - 1,
+                };
+                (0, final_e)
+            };
+
+            if let Some(tot) = total_opt {
+                if start >= tot {
+                    return Response::builder()
+                        .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                        .header(header::CONTENT_RANGE, format!("bytes */{tot}"))
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .body(Vec::new())
+                        .unwrap_or_else(|_| Response::new(Vec::new()));
+                }
+            }
+
+            // Usar cabecera estándar HTTP `Range: bytes=start-end` (googlevideo rechaza `?range=`
+            // con 403 en bloques posteriores al primer MiB, lo que congelaba el video al hacer seek).
+            static PROXY_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+            let client = PROXY_CLIENT.get_or_init(|| {
+                reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(15))
+                    .build()
+                    .unwrap_or_else(|_| reqwest::Client::new())
+            });
+            let fetched = async {
+                let resp = client
+                    .get(&url)
+                    .header(reqwest::header::USER_AGENT, &user_agent)
+                    .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+                    .send()
+                    .await
+                    .ok()?;
+                let st = resp.status();
+                if !st.is_success() && st != reqwest::StatusCode::PARTIAL_CONTENT {
+                    return None;
+                }
+                let parsed_total = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|cr| cr.rsplit('/').next())
+                    .and_then(|tot| tot.trim().parse::<u64>().ok())
+                    .filter(|n| *n > 0);
+                let bytes = resp.bytes().await.ok()?;
+                Some((bytes, parsed_total))
+            }
+            .await;
+            let Some((bytes, parsed_total)) = fetched else {
+                return err_resp(StatusCode::BAD_GATEWAY);
+            };
+            if bytes.is_empty() {
+                return err_resp(StatusCode::NOT_FOUND);
+            }
+            let actual_end = start + (bytes.len() as u64).saturating_sub(1);
+            let total_str = total_opt
+                .or(parsed_total)
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| "*".to_string());
+            Response::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(header::CONTENT_TYPE, "video/mp4")
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CONTENT_LENGTH, bytes.len().to_string())
+                .header(
+                    header::CONTENT_RANGE,
+                    format!("bytes {start}-{actual_end}/{total_str}"),
+                )
+                .header(header::CACHE_CONTROL, "private, max-age=180")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .body(bytes.to_vec())
+                .unwrap_or_else(|_| Response::new(Vec::new()))
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Identidad en la barra de tareas antes de crear ventanas (botones y jump list).
@@ -329,15 +579,21 @@ pub fn run() {
                 return;
             }
 
-            // Minimizar la ventana principal la convierte en el mini-player en lugar de ocultarla.
+            // Minimizar la ventana principal la convierte en el mini-player solo si está activado.
             if window.is_minimized().unwrap_or(false) {
-                let always_on_top = app
+                let settings = app
                     .state::<AppState>()
                     .db
                     .read(db::repo_tracks::get_settings)
-                    .map(|s| s.mini_player_always_on_top)
-                    .unwrap_or(true);
-                commands::apply_mini_mode_with_notify(app, true, Some(always_on_top), true);
+                    .unwrap_or_default();
+                if settings.minimize_to_mini_player {
+                    commands::apply_mini_mode_with_notify(
+                        app,
+                        true,
+                        Some(settings.mini_player_always_on_top),
+                        true,
+                    );
+                }
                 return;
             }
 
@@ -359,6 +615,11 @@ pub fn run() {
         .register_uri_scheme_protocol("cxcover", |ctx, request| {
             serve_cover(ctx.app_handle(), request)
         })
+        .register_asynchronous_uri_scheme_protocol("cxvideo", |_ctx, request, responder| {
+            tauri::async_runtime::spawn(async move {
+                responder.respond(serve_video(request).await);
+            });
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
@@ -367,7 +628,8 @@ pub fn run() {
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
-                        .difference(tauri_plugin_window_state::StateFlags::DECORATIONS),
+                        .difference(tauri_plugin_window_state::StateFlags::DECORATIONS)
+                        .difference(tauri_plugin_window_state::StateFlags::VISIBLE),
                 )
                 .build(),
         )
@@ -384,6 +646,11 @@ pub fn run() {
         }))
         .setup(|app| {
             let app_handle = app.handle().clone();
+            let cli_args: Vec<String> = std::env::args().collect();
+            let cli_cwd = std::env::current_dir()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let has_cli_audio = os::has_cli_audio_files(&cli_args, &cli_cwd);
 
             let data_dir = app
                 .path()
@@ -422,6 +689,11 @@ pub fn run() {
 
             let (queue_manager, initial_pos, initial_vol) =
                 match queue::SessionSnapshot::load_from_db(&db)? {
+                    Some(snapshot) if has_cli_audio => {
+                        // Al abrir un archivo desde el SO, no restauramos la pista/cola anterior
+                        // para evitar el estado fantasma y empezar directo con el archivo abierto.
+                        (QueueManager::new(), 0, snapshot.volume)
+                    }
                     Some(snapshot) => {
                         let qm = QueueManager::from_state(snapshot.queue);
                         (qm, snapshot.position_ms, snapshot.volume)
@@ -506,13 +778,28 @@ pub fn run() {
 
             os::init_os_integrations(app)?;
 
-            let thread_app = app_handle;
+            let thread_app = app_handle.clone();
             std::thread::Builder::new()
                 .name("cx-audio-events".into())
                 .spawn(move || {
                     process_audio_events(thread_app, engine_channels.events, analyzer_worker);
                 })
                 .map_err(|e| AppError::Internal(format!("Failed to spawn events thread: {e}")))?;
+
+            // Si la app se abrió con archivos/carpetas desde el SO (doble clic / "Abrir con"),
+            // reproducimos inmediatamente en Rust antes de que termine de montar WebView2.
+            let mut initial_cli_files = Vec::new();
+            if cli_args.len() > 1 {
+                if let Some(action) = os::taskbar::media_action_from_args(&cli_args) {
+                    os::taskbar::run_action(&app_handle, action);
+                } else if os::handle_cli_args(&app_handle, &cli_args, &cli_cwd) {
+                    initial_cli_files = cli_args[1..].to_vec();
+                }
+            }
+
+            // Resincroniza `player://state`, `player://position` y `queue://changed` mientras la
+            // UI termina de registrar listeners para evitar estados fantasma al arrancar.
+            os::light_tray::schedule_resync(&app_handle, initial_cli_files);
 
             Ok(())
         })
@@ -586,11 +873,15 @@ pub fn run() {
             commands::library_v3::library_remove_tracks,
             commands::library_v3::library_analyze_loudness,
             commands::library_v3::library_cancel_loudness,
+            commands::library_v3::library_counts,
+            commands::library_v3::tracks_query_ids,
             commands::library_v3::history_query,
             commands::library_v3::history_delete,
             commands::library_v3::stats_top_tracks,
             commands::library_v3::stats_top_artists,
             commands::library_v3::stats_summary,
+            commands::library_v3::stats_daily_activity,
+            commands::library_v3::library_storage_summary,
             // v3 (Fase 7, WP44): audio
             commands::audio_v3::eq_list_presets,
             commands::audio_v3::eq_save_preset,
@@ -632,6 +923,15 @@ pub fn run() {
             commands::downloads::download_retry,
             commands::downloads::download_list,
             commands::downloads::download_clear_history,
+            // v6 (Híbrido Mochy): letras enriquecidas, portadas animadas y Explorar Online
+            commands::lyrics_visual::lyrics_fetch_rich,
+            commands::lyrics_visual::artwork_get_animated,
+            commands::online::online_search,
+            commands::online::online_get_artist,
+            commands::online::online_get_album,
+            commands::online::online_play_stream,
+            commands::online::online_download_track,
+            commands::track_delete_file,
         ]);
 
     match builder.build(tauri::generate_context!()) {

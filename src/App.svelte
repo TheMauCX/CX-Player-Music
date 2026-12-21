@@ -13,7 +13,10 @@
   import {
     appCheckUpdate,
     appInstallUpdate,
+    libraryCounts,
+    pickOpenFiles,
     tracksQuery,
+    tracksQueryIds,
     trackSetFavorite,
     windowSetMiniMode,
     listenFileDrop,
@@ -30,6 +33,7 @@
     queueStore,
     settingsStore,
   } from './lib/stores';
+  import './lib/ui-motion.svelte';
 
   import TopBar from './lib/components/TopBar.svelte';
   import WindowControls from './lib/components/WindowControls.svelte';
@@ -43,12 +47,15 @@
   import Icon from './lib/components/Icon.svelte';
 
   import LibraryView from './views/LibraryView.svelte';
+  import HomeView from './views/HomeView.svelte';
   import NowPlayingView from './views/NowPlayingView.svelte';
   import MiniPlayerView from './views/MiniPlayerView.svelte';
   import SettingsView from './views/SettingsView.svelte';
   import Showcase from './views/Showcase.svelte';
   import AlbumsView from './views/AlbumsView.svelte';
+  import AlbumDetailView from './views/AlbumDetailView.svelte';
   import ArtistsView from './views/ArtistsView.svelte';
+  import ArtistDetailView from './views/ArtistDetailView.svelte';
   import FoldersView from './views/FoldersView.svelte';
   import GenresView from './views/GenresView.svelte';
   import YearsView, { type YearRange } from './views/YearsView.svelte';
@@ -56,6 +63,8 @@
   import StatsView from './views/StatsView.svelte';
   import DiscoverView from './views/DiscoverView.svelte';
   import WrappedView from './views/WrappedView.svelte';
+  import VisualizerView from './views/VisualizerView.svelte';
+  import ExploreOnlineView from './views/ExploreOnlineView.svelte';
   import DownloadsView from './views/DownloadsView.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
 
@@ -67,7 +76,102 @@
   // Rastrea si la ventana nativa ya se encuentra en modo mini para evitar llamadas IPC duplicadas
   // cuando el cambio lo inicia el propio backend (`app://enter-mini-mode` / `app://exit-mini-mode`).
   let windowInMiniMode = false;
-  let activeNav = $state<SidebarNav>('all');
+  let activeNav = $state<SidebarNav>('home');
+  const SIDEBAR_COLLAPSED_KEY = 'cx-sidebar-collapsed';
+  function loadSidebarCollapsed(): boolean {
+    try {
+      return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  }
+  let sidebarCollapsed = $state<boolean>(loadSidebarCollapsed());
+
+  function toggleSidebarCollapsed() {
+    sidebarCollapsed = !sidebarCollapsed;
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(sidebarCollapsed));
+    } catch {
+      // Ignora si localStorage no está disponible
+    }
+  }
+
+  interface NavSnapshot {
+    activeView: 'library' | 'settings';
+    activeNav: SidebarNav;
+    selectedAlbum: string | null;
+    selectedArtist: string | null;
+    selectedFolder: { path: string; name: string } | null;
+    selectedGenre: string | null;
+    selectedYearRange: YearRange | null;
+  }
+
+  const MAX_NAV_HISTORY = 40;
+  let navHistory = $state<NavSnapshot[]>([
+    {
+      activeView: 'library',
+      activeNav: 'home',
+      selectedAlbum: null,
+      selectedArtist: null,
+      selectedFolder: null,
+      selectedGenre: null,
+      selectedYearRange: null,
+    },
+  ]);
+  let navHistoryIndex = $state(0);
+  let isRestoringNavHistory = false;
+
+  const canGoBack = $derived(navHistoryIndex > 0);
+  const canGoForward = $derived(navHistoryIndex < navHistory.length - 1);
+
+  function navSnapshotSignature(s: NavSnapshot): string {
+    return JSON.stringify([
+      s.activeView,
+      s.activeNav,
+      s.selectedAlbum,
+      s.selectedArtist,
+      s.selectedFolder?.path ?? null,
+      s.selectedGenre,
+      s.selectedYearRange?.from ?? null,
+      s.selectedYearRange?.to ?? null,
+    ]);
+  }
+
+  function applyNavSnapshot(snap: NavSnapshot) {
+    isRestoringNavHistory = true;
+    const wasFolder = selectedFolder !== null;
+    activeView = snap.activeView;
+    activeNav = snap.activeNav;
+    selectedAlbum = snap.selectedAlbum;
+    selectedArtist = snap.selectedArtist;
+    selectedFolder = snap.selectedFolder ? { ...snap.selectedFolder } : null;
+    selectedGenre = snap.selectedGenre;
+    selectedYearRange = snap.selectedYearRange ? { ...snap.selectedYearRange } : null;
+    if (selectedFolder !== null) {
+      applySortForContext(true);
+    } else if (wasFolder) {
+      applySortForContext(false);
+    }
+    if (snap.activeView === 'library') {
+      void loadTracks();
+    }
+    queueMicrotask(() => {
+      isRestoringNavHistory = false;
+    });
+  }
+
+  function handleGoBack() {
+    if (navHistoryIndex <= 0) return;
+    navHistoryIndex -= 1;
+    applyNavSnapshot(navHistory[navHistoryIndex]);
+  }
+
+  function handleGoForward() {
+    if (navHistoryIndex >= navHistory.length - 1) return;
+    navHistoryIndex += 1;
+    applyNavSnapshot(navHistory[navHistoryIndex]);
+  }
+
   let selectedAlbum = $state<string | null>(null);
   let selectedArtist = $state<string | null>(null);
   let selectedFolder = $state<{ path: string; name: string } | null>(null);
@@ -85,10 +189,60 @@
   let isTrackInfoOpen = $state(false);
   let editingTrackId = $state<number | null>(null);
 
-  // Búsqueda y ordenación
+  // Búsqueda y ordenación (persistidas en localStorage: biblioteca general y carpetas)
+  const SORT_LIBRARY_KEY = 'cx-sort-library';
+  const SORT_FOLDER_KEY = 'cx-sort-folder';
+  const VALID_SORT_KEYS = new Set<SortKey>([
+    'title',
+    'artist',
+    'album',
+    'durationMs',
+    'addedAt',
+    'year',
+    'playCount',
+    'rating',
+    'lastPlayedAt',
+    'mtime',
+    'ctime',
+  ]);
+
+  function loadSavedSort(storageKey: string, fallback: { key: SortKey; dir: SortDir }) {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw) as { key?: unknown; dir?: unknown };
+      const key =
+        typeof parsed.key === 'string' && VALID_SORT_KEYS.has(parsed.key as SortKey)
+          ? (parsed.key as SortKey)
+          : fallback.key;
+      const dir: SortDir = parsed.dir === 'desc' ? 'desc' : 'asc';
+      return { key, dir };
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveSort(storageKey: string, key: SortKey, dir: SortDir) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ key, dir }));
+    } catch {
+      // Ignora si localStorage no está disponible
+    }
+  }
+
+  function applySortForContext(isFolder: boolean) {
+    const saved = isFolder
+      ? loadSavedSort(SORT_FOLDER_KEY, { key: 'mtime', dir: 'desc' })
+      : loadSavedSort(SORT_LIBRARY_KEY, { key: 'title', dir: 'asc' });
+    sortKey = saved.key;
+    sortDir = saved.dir;
+  }
+
+  const initialSort = loadSavedSort(SORT_LIBRARY_KEY, { key: 'title', dir: 'asc' });
   let searchQuery = $state('');
-  let sortKey = $state<SortKey>('title');
-  let sortDir = $state<SortDir>('asc');
+  let sortKey = $state<SortKey>(initialSort.key);
+  let sortDir = $state<SortDir>(initialSort.dir);
+  let lastCliNavSignature = '';
 
   // Estado de pistas consultadas por IPC
   let tracks = $state<TrackRow[]>([]);
@@ -224,8 +378,33 @@
       unlistenDrop = un;
     });
 
+    // Rust (`os::handle_cli_args`) ya indexó el archivo y arrancó la reproducción instantánea;
+    // aquí abrimos su carpeta (sin repetir navegación en reenvíos de resync) y refrescamos la lista.
     void listenCliFiles((paths) => {
-      void handleDroppedPaths(paths);
+      if (Array.isArray(paths) && paths.length > 0) {
+        const audioPath = paths.find((p) => typeof p === 'string' && isAudioFile(p));
+        if (audioPath) {
+          const signature = paths.join('|');
+          if (signature !== lastCliNavSignature) {
+            lastCliNavSignature = signature;
+            const parentNorm = getParentDirectory(audioPath).replace(/\\/g, '/');
+            const folderName = parentNorm.split('/').filter(Boolean).pop() ?? parentNorm;
+            resetSelections();
+            dateFilter = { ...DEFAULT_DATE_FILTER };
+            activeNav = 'folders';
+            selectedFolder = { path: parentNorm, name: folderName };
+            applySortForContext(true);
+            void settingsInitPromise.then(() => {
+              if (!disposed) {
+                activeView = settingsStore.openFileFocusNowPlaying ? 'now-playing' : 'library';
+              }
+            });
+          }
+        }
+      }
+      void libraryStore.loadCollections();
+      void loadCounts();
+      void loadTracks();
     }).then((un) => {
       unlistenCli = un;
     });
@@ -311,6 +490,7 @@
       queueStore.destroy();
       downloadsStore.destroy();
       if (noticeTimer) clearTimeout(noticeTimer);
+      if (tailLoadTimer) clearTimeout(tailLoadTimer);
       if (updateCheckTimer) clearTimeout(updateCheckTimer);
       if (catalogCheckTimer) clearTimeout(catalogCheckTimer);
       if (unlistenDrop) unlistenDrop();
@@ -335,6 +515,32 @@
   $effect(() => {
     const isMini = activeView === 'mini-player';
     untrack(() => syncWindowMiniMode(isMini));
+  });
+
+  // Registra automáticamente el historial de navegación (Atrás / Adelante)
+  $effect(() => {
+    if (activeView !== 'library' && activeView !== 'settings') return;
+    const snap: NavSnapshot = {
+      activeView,
+      activeNav,
+      selectedAlbum,
+      selectedArtist,
+      selectedFolder: selectedFolder ? { ...selectedFolder } : null,
+      selectedGenre,
+      selectedYearRange: selectedYearRange ? { ...selectedYearRange } : null,
+    };
+    untrack(() => {
+      if (isRestoringNavHistory) return;
+      const current = navHistory[navHistoryIndex];
+      if (current && navSnapshotSignature(current) === navSnapshotSignature(snap)) return;
+      const next = navHistory.slice(0, navHistoryIndex + 1);
+      next.push(snap);
+      if (next.length > MAX_NAV_HISTORY) {
+        next.shift();
+      }
+      navHistory = next;
+      navHistoryIndex = next.length - 1;
+    });
   });
 
   // Mantiene la pista mostrada alineada con la cola cuando el backend avanza solo (fin de pista)
@@ -374,6 +580,20 @@
       event.preventDefault();
       isCommandPaletteOpen = !isCommandPaletteOpen;
       return;
+    }
+
+    // 0b. Alt+ArrowLeft / Alt+ArrowRight: navegación atrás / adelante
+    if (event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        handleGoBack();
+        return;
+      }
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        handleGoForward();
+        return;
+      }
     }
 
     const target = event.target as HTMLElement | null;
@@ -467,16 +687,26 @@
     return tracks[0] ?? null;
   });
 
-  // Consulta de pistas mediante IPC con cancelación secuencial
+  const INITIAL_TRACKS_PAGE = 200;
+  const TAIL_TRACKS_CHUNK = 500;
+
+  // Consulta progresiva por ventanas (200 inmediatas + resto en lotes) con cancelación secuencial
   let querySequence = 0;
+  let tailLoadTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastTrackQueryParams: TracksQueryParams | null = null;
+
   async function loadTracks() {
     const seq = ++querySequence;
+    if (tailLoadTimer) {
+      clearTimeout(tailLoadTimer);
+      tailLoadTimer = null;
+    }
     const search = searchQuery;
     const baseParams: TracksQueryParams = {
       sort: sortKey,
       dir: sortDir,
       offset: 0,
-      limit: 10000,
+      limit: INITIAL_TRACKS_PAGE,
       favoritesOnly: activeNav === 'favorites',
       playlistId: typeof activeNav === 'number' ? activeNav : undefined,
       album: selectedAlbum ?? undefined,
@@ -487,7 +717,7 @@
       yearTo: selectedYearRange?.to,
       minRating: minRating > 0 ? minRating : undefined,
       missingOnly: missingOnly ? true : undefined,
-      ...(selectedFolder ? resolveDateRange(dateFilter) : {}),
+      ...resolveDateRange(dateFilter),
     };
 
     try {
@@ -503,36 +733,57 @@
         }
       }
 
-      if (seq === querySequence) {
-        tracks = res.items;
-        totalTracksCount = res.total;
-        fuzzyActive = fuzzy;
+      if (seq !== querySequence) return;
+
+      const resolvedParams: TracksQueryParams = { ...baseParams, search, fuzzy };
+      lastTrackQueryParams = resolvedParams;
+      tracks = res.items;
+      totalTracksCount = res.total;
+      fuzzyActive = fuzzy;
+
+      if (res.total > res.items.length) {
+        let nextOffset = res.items.length;
+        let accumulated = res.items;
+        const scheduleTail = () => {
+          tailLoadTimer = setTimeout(() => {
+            tailLoadTimer = null;
+            if (seq !== querySequence) return;
+            void tracksQuery({
+              ...resolvedParams,
+              offset: nextOffset,
+              limit: TAIL_TRACKS_CHUNK,
+            })
+              .then((page) => {
+                if (seq !== querySequence || page.items.length === 0) return;
+                accumulated = accumulated.concat(page.items);
+                tracks = accumulated;
+                nextOffset += page.items.length;
+                if (nextOffset < page.total) {
+                  scheduleTail();
+                }
+              })
+              .catch(() => {
+                // Mantiene lo ya cargado si falla un lote tardío
+              });
+          }, 16);
+        };
+        scheduleTail();
       }
     } catch (err) {
       console.error('Error consultando pistas:', err);
     }
   }
 
-  // Consulta de contadores globales
+  // Consulta única de contadores globales (total + favoritos)
   async function loadCounts() {
     try {
-      const [favRes, libRes] = await Promise.all([
-        tracksQuery({ offset: 0, limit: 1, favoritesOnly: true }),
-        tracksQuery({ offset: 0, limit: 1 }),
-      ]);
-      favoritesCount = favRes.total;
-      totalLibraryTracks = libRes.total;
+      const counts = await libraryCounts();
+      favoritesCount = counts.favorites;
+      totalLibraryTracks = counts.total;
     } catch {
       // Ignora error inicial
     }
   }
-
-  // Las columnas de fecha solo existen en la vista de carpeta: al salir, vuelve al orden por título
-  $effect(() => {
-    if (!selectedFolder && (sortKey === 'mtime' || sortKey === 'ctime')) {
-      sortKey = 'title';
-    }
-  });
 
   // Reactividad para recargar pistas cuando cambian los filtros o se finaliza un escaneo
   $effect(() => {
@@ -550,6 +801,10 @@
     searchQuery = q;
     if (activeView !== 'library') {
       activeView = 'library';
+    }
+    if (q.trim().length > 0 && activeNav === 'home') {
+      activeNav = 'all';
+      resetSelections();
     }
   }
 
@@ -569,7 +824,7 @@
       if (view === 'settings') activeNav = 'settings';
       if (view === 'showcase') activeNav = 'showcase';
       if (view === 'library' && (activeNav === 'settings' || activeNav === 'showcase')) {
-        activeNav = 'all';
+        activeNav = 'home';
         resetSelections();
         void loadTracks();
       }
@@ -586,8 +841,10 @@
   }
 
   function handleSelectNav(nav: SidebarNav) {
+    const wasFolder = selectedFolder !== null;
     activeNav = nav;
     resetSelections();
+    if (wasFolder) applySortForContext(false);
     if (nav === 'showcase') {
       activeView = 'showcase';
     } else if (nav === 'settings') {
@@ -670,6 +927,13 @@
 
   // Reproduce pistas a partir del índice seleccionado (§WP09)
   async function handlePlayTrack(_track: TrackRow, index: number) {
+    if (tracks.length < totalTracksCount && lastTrackQueryParams) {
+      const allIds = await tracksQueryIds({ ...lastTrackQueryParams, offset: 0, limit: 0 });
+      if (allIds.length > 0) {
+        await playerStore.playTracks(allIds, index);
+        return;
+      }
+    }
     const visibleIds = tracks.map((t) => t.id);
     await playerStore.playTracks(visibleIds, index);
   }
@@ -683,11 +947,21 @@
   }
 
   async function handleToggleFavorite(trackId: number) {
+    if (trackId <= 0) return;
     const item = tracks.find((t) => t.id === trackId);
-    const nextVal = item ? !item.favorite : true;
+    const currentIsFav =
+      playerStore.currentTrack?.id === trackId
+        ? playerStore.currentTrack.favorite
+        : item
+          ? item.favorite
+          : false;
+    const nextVal = !currentIsFav;
     await trackSetFavorite(trackId, nextVal);
     if (item) {
       item.favorite = nextVal;
+    }
+    if (playerStore.currentTrack && playerStore.currentTrack.id === trackId) {
+      playerStore.currentTrack = { ...playerStore.currentTrack, favorite: nextVal };
     }
     void loadCounts();
     if (activeNav === 'favorites') {
@@ -700,7 +974,32 @@
       sortDir = sortDir === 'asc' ? 'desc' : 'asc';
     } else {
       sortKey = key;
-      sortDir = 'asc';
+      sortDir = key === 'mtime' || key === 'ctime' || key === 'addedAt' ? 'desc' : 'asc';
+    }
+    saveSort(selectedFolder ? SORT_FOLDER_KEY : SORT_LIBRARY_KEY, sortKey, sortDir);
+  }
+
+  async function handleOpenAudioFiles() {
+    const files = await pickOpenFiles([
+      {
+        name: 'Archivos de audio',
+        extensions: ['mp3', 'flac', 'wav', 'ogg', 'opus', 'm4a', 'aac', 'alac', 'aiff', 'aif'],
+      },
+    ]);
+    if (files.length === 0) return;
+
+    const firstAudio = files.find((p) => isAudioFile(p));
+    await handleDroppedPaths(files);
+    if (firstAudio) {
+      const parentNorm = getParentDirectory(firstAudio).replace(/\\/g, '/');
+      const folderName = parentNorm.split('/').filter(Boolean).pop() ?? parentNorm;
+      resetSelections();
+      dateFilter = { ...DEFAULT_DATE_FILTER };
+      activeNav = 'folders';
+      selectedFolder = { path: parentNorm, name: folderName };
+      applySortForContext(true);
+      await loadTracks();
+      await loadCounts();
     }
   }
 
@@ -913,14 +1212,24 @@
             settingsStore.visualizerMode === 'bars' ? 'smile_curve' : 'bars',
           )}
         onOpenSettings={() => handleNavigate('settings')}
+        onOpenMiniPlayer={() => handleNavigate('mini-player')}
         onClose={() => handleNavigate('library')}
       />
     </div>
   {:else}
     <!-- Layout Principal de CX Player (§4.6) -->
     <div class="app-shell">
-      <!-- Barra superior: Logo, buscador inset (debounce 120ms), switches -->
-      <TopBar {searchQuery} {activeView} onSearch={handleSearch} onNavigate={handleNavigate} />
+      <!-- Barra superior: Logo, historial Atrás/Adelante, buscador inset, switches -->
+      <TopBar
+        {searchQuery}
+        {activeView}
+        {canGoBack}
+        {canGoForward}
+        onGoBack={handleGoBack}
+        onGoForward={handleGoForward}
+        onSearch={handleSearch}
+        onNavigate={handleNavigate}
+      />
 
       <!-- Banner discreto de actualización disponible (solo vista principal, nunca en mini-player) -->
       <UpdateBanner
@@ -939,6 +1248,8 @@
       <div class="app-body">
         <Sidebar
           {activeNav}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={toggleSidebarCollapsed}
           playlists={playlistsStore.playlists}
           {favoritesCount}
           totalTracksCount={totalLibraryTracks > 0 ? totalLibraryTracks : totalTracksCount}
@@ -977,6 +1288,69 @@
               onInstallUpdate={handleInstallUpdate}
               onClose={() => handleNavigate('library')}
             />
+          {:else if activeNav === 'home'}
+            <HomeView
+              albums={libraryStore.albums}
+              artists={libraryStore.artists}
+              totalTracksCount={totalLibraryTracks > 0 ? totalLibraryTracks : totalTracksCount}
+              onSelectAlbum={(album) => {
+                activeNav = 'albums';
+                selectedAlbum = album;
+                void loadTracks();
+              }}
+              onPlayAlbum={async (album) => {
+                const ids = await tracksQueryIds({ album, offset: 0, limit: 0 });
+                if (ids.length > 0) {
+                  await playerStore.playTracks(ids, 0);
+                }
+              }}
+              onSelectArtist={(artist) => {
+                activeNav = 'artists';
+                selectedArtist = artist;
+                void loadTracks();
+              }}
+              onPlayTrackIds={async (ids, startIndex = 0) => {
+                if (ids.length > 0) {
+                  await playerStore.playTracks(ids, startIndex);
+                }
+              }}
+              onGoToHistory={() => handleSelectNav('history')}
+              onGoToDiscover={() => handleSelectNav('discover')}
+              onGoToWrapped={() => handleSelectNav('wrapped')}
+            />
+          {:else if activeNav === 'albums' && selectedAlbum}
+            <AlbumDetailView
+              albumName={selectedAlbum}
+              summary={libraryStore.albums.find((a) => a.album === selectedAlbum) ?? null}
+              {tracks}
+              currentTrackId={playerStore.currentTrackId}
+              isPlaying={playerStore.isPlaying}
+              onBack={() => {
+                selectedAlbum = null;
+                void loadTracks();
+              }}
+              onSelectArtist={(artist) => {
+                resetSelections();
+                activeNav = 'artists';
+                selectedArtist = artist;
+                void loadTracks();
+              }}
+              onPlayTracks={async (ids, startIndex = 0, shuffle = false) => {
+                if (ids.length === 0) return;
+                if (shuffle && !queueStore.shuffle) {
+                  await queueStore.setShuffle(true);
+                }
+                await playerStore.playTracks(ids, startIndex);
+              }}
+              onAddToQueue={async (ids) => {
+                if (ids.length > 0) await queueStore.add(ids, 'end');
+              }}
+              onToggleFavorite={handleToggleFavorite}
+              onEditTrack={handleEditTrack}
+              onChangeCover={async (album) => {
+                await libraryStore.changeAlbumCover(album);
+              }}
+            />
           {:else if activeNav === 'albums' && !selectedAlbum}
             <AlbumsView
               albums={libraryStore.albums}
@@ -985,16 +1359,45 @@
                 void loadTracks();
               }}
               onPlayAlbum={async (album) => {
-                const res = await tracksQuery({ album, offset: 0, limit: 10000 });
-                if (res.items.length > 0) {
-                  await playerStore.playTracks(
-                    res.items.map((t) => t.id),
-                    0,
-                  );
+                const ids = await tracksQueryIds({ album, offset: 0, limit: 0 });
+                if (ids.length > 0) {
+                  await playerStore.playTracks(ids, 0);
                 }
               }}
               onChangeCover={async (album) => {
                 await libraryStore.changeAlbumCover(album);
+              }}
+            />
+          {:else if activeNav === 'artists' && selectedArtist}
+            <ArtistDetailView
+              artistName={selectedArtist}
+              summary={libraryStore.artists.find(
+                (a) => a.artist.toLowerCase() === selectedArtist?.toLowerCase(),
+              ) ?? null}
+              {tracks}
+              albums={libraryStore.albums}
+              currentTrackId={playerStore.currentTrackId}
+              isPlaying={playerStore.isPlaying}
+              onBack={() => {
+                selectedArtist = null;
+                void loadTracks();
+              }}
+              onSelectAlbum={(album) => {
+                resetSelections();
+                activeNav = 'albums';
+                selectedAlbum = album;
+                void loadTracks();
+              }}
+              onPlayTracks={async (ids, startIndex = 0, shuffle = false) => {
+                if (ids.length === 0) return;
+                if (shuffle && !queueStore.shuffle) {
+                  await queueStore.setShuffle(true);
+                }
+                await playerStore.playTracks(ids, startIndex);
+              }}
+              onToggleFavorite={handleToggleFavorite}
+              onChangeCover={async (artist) => {
+                await libraryStore.changeArtistCover(artist);
               }}
             />
           {:else if activeNav === 'artists' && !selectedArtist}
@@ -1005,12 +1408,9 @@
                 void loadTracks();
               }}
               onPlayArtist={async (artist) => {
-                const res = await tracksQuery({ artist, offset: 0, limit: 10000 });
-                if (res.items.length > 0) {
-                  await playerStore.playTracks(
-                    res.items.map((t) => t.id),
-                    0,
-                  );
+                const ids = await tracksQueryIds({ artist, offset: 0, limit: 0 });
+                if (ids.length > 0) {
+                  await playerStore.playTracks(ids, 0);
                 }
               }}
               onChangeCover={async (artist) => {
@@ -1023,15 +1423,13 @@
               onSelectFolder={(path, name) => {
                 dateFilter = { ...DEFAULT_DATE_FILTER };
                 selectedFolder = { path, name };
+                applySortForContext(true);
                 void loadTracks();
               }}
               onPlayFolder={async (folderPrefix) => {
-                const res = await tracksQuery({ folderPrefix, offset: 0, limit: 10000 });
-                if (res.items.length > 0) {
-                  await playerStore.playTracks(
-                    res.items.map((t) => t.id),
-                    0,
-                  );
+                const ids = await tracksQueryIds({ folderPrefix, offset: 0, limit: 0 });
+                if (ids.length > 0) {
+                  await playerStore.playTracks(ids, 0);
                 }
               }}
             />
@@ -1042,12 +1440,9 @@
                 void loadTracks();
               }}
               onPlayGenre={async (genre) => {
-                const res = await tracksQuery({ genre, offset: 0, limit: 10000 });
-                if (res.items.length > 0) {
-                  await playerStore.playTracks(
-                    res.items.map((t) => t.id),
-                    0,
-                  );
+                const ids = await tracksQueryIds({ genre, offset: 0, limit: 0 });
+                if (ids.length > 0) {
+                  await playerStore.playTracks(ids, 0);
                 }
               }}
             />
@@ -1061,11 +1456,26 @@
           {:else if activeNav === 'history'}
             <HistoryView />
           {:else if activeNav === 'stats'}
-            <StatsView />
+            <StatsView
+              onOpenWrapped={() => handleSelectNav('wrapped')}
+              onOpenDiscover={() => handleSelectNav('discover')}
+            />
           {:else if activeNav === 'discover'}
             <DiscoverView onOpenWrapped={() => handleSelectNav('wrapped')} />
           {:else if activeNav === 'wrapped'}
             <WrappedView onBack={() => handleSelectNav('discover')} />
+          {:else if activeNav === 'visualizer'}
+            <VisualizerView
+              track={currentPlayingTrack}
+              isPlaying={playerStore.isPlaying}
+              onTogglePlay={() => void playerStore.toggle()}
+              onOpenNowPlaying={() => handleNavigate('now-playing')}
+            />
+          {:else if activeNav === 'explore'}
+            <ExploreOnlineView
+              onGoToSettings={() => handleNavigate('settings')}
+              onGoToDownloads={() => handleSelectNav('downloads')}
+            />
           {:else if activeNav === 'downloads'}
             <DownloadsView
               onGoToSettings={() => handleNavigate('settings')}
@@ -1082,7 +1492,9 @@
                     variant="default"
                     size="sm"
                     onclick={() => {
+                      const wasFolder = selectedFolder !== null;
                       resetSelections();
+                      if (wasFolder) applySortForContext(false);
                       void loadTracks();
                     }}
                     ariaLabel="Volver a la vista de colección"
@@ -1124,7 +1536,7 @@
                   {failedTrackIds}
                   {offlineNotice}
                   playlistId={typeof activeNav === 'number' ? activeNav : null}
-                  showDateTools={selectedFolder !== null}
+                  showDateTools={true}
                   {dateFilter}
                   onDateFilterChange={(next) => (dateFilter = next)}
                   onSelectTrack={handleSelectTrack}
@@ -1132,6 +1544,7 @@
                   onToggleFavorite={handleToggleFavorite}
                   onSort={handleSort}
                   onGoToSettings={() => handleNavigate('settings')}
+                  onOpenFiles={handleOpenAudioFiles}
                   onAddLocalFolder={handleAddLocalFolder}
                   onAddDriveFolder={handleAddDriveFolder}
                   onAddToQueue={handleAddToQueue}

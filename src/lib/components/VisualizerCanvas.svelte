@@ -121,6 +121,35 @@
     typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true,
   );
 
+  // Caché no reactiva para evitar getComputedStyle(), createLinearGradient() y GC en cada frame (35 Hz)
+  let cachedColors: VisualizerThemeColors | null = null;
+  let cachedColorsRevision = -1;
+  let barsGradCache: { ctx: CanvasRenderingContext2D; key: string; grad: CanvasGradient } | null =
+    null;
+  let smileGradCache: { ctx: CanvasRenderingContext2D; key: string; grad: CanvasGradient } | null =
+    null;
+  const ridgePoints: { x: number; y: number }[] = Array.from({ length: VIZ_BAND_COUNT }, () => ({
+    x: 0,
+    y: 0,
+  }));
+  const primaryPoints: { x: number; y: number }[] = Array.from({ length: VIZ_BAND_COUNT }, () => ({
+    x: 0,
+    y: 0,
+  }));
+  const secondaryPoints: { x: number; y: number }[] = Array.from(
+    { length: VIZ_BAND_COUNT },
+    () => ({ x: 0, y: 0 }),
+  );
+
+  function getCachedThemeColors(): VisualizerThemeColors {
+    if (cachedColors !== null && cachedColorsRevision === styleRevision) {
+      return cachedColors;
+    }
+    cachedColors = readVisualizerThemeColors();
+    cachedColorsRevision = styleRevision;
+    return cachedColors;
+  }
+
   const vizActive = $derived(
     shouldEnableVisualizer(mode, isDocumentVisible ? 'visible' : 'hidden'),
   );
@@ -201,7 +230,6 @@
       const srcBands = slotHasEnergy ? slotBands : bands;
       const ampScale = slotHasEnergy ? 0.72 + depth * 0.28 : 0.52 + depth * 0.48;
 
-      const points: { x: number; y: number }[] = [];
       let minY = h;
       let maxY = 0;
 
@@ -217,16 +245,18 @@
         const y = Math.max(2, Math.min(h - 2, baseY - smoothLevel * maxAmp * taper));
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
-        points.push({ x, y });
+        const pt = ridgePoints[i];
+        pt.x = x;
+        pt.y = y;
       }
 
-      const first = points[0];
-      const last = points[points.length - 1];
+      const first = ridgePoints[0];
+      const last = ridgePoints[VIZ_BAND_COUNT - 1];
 
       // 1. Oclusión limpia de las crestas traseras usando --surface
       ctx.save();
       ctx.beginPath();
-      traceSmoothCurve(ctx, points);
+      traceSmoothCurve(ctx, ridgePoints);
       ctx.lineTo(last.x, h);
       ctx.lineTo(first.x, h);
       ctx.closePath();
@@ -248,9 +278,9 @@
       haloGrad.addColorStop(1, colors.surface);
 
       ctx.beginPath();
-      traceSmoothCurve(ctx, points);
-      for (let i = points.length - 1; i >= 0; i--) {
-        ctx.lineTo(points[i].x, Math.min(h, points[i].y + haloDepth));
+      traceSmoothCurve(ctx, ridgePoints);
+      for (let i = ridgePoints.length - 1; i >= 0; i--) {
+        ctx.lineTo(ridgePoints[i].x, Math.min(h, ridgePoints[i].y + haloDepth));
       }
       ctx.closePath();
       ctx.fillStyle = haloGrad;
@@ -258,7 +288,7 @@
 
       // 3. Polilínea fina nítida en perspectiva
       ctx.beginPath();
-      traceSmoothCurve(ctx, points);
+      traceSmoothCurve(ctx, ridgePoints);
       ctx.strokeStyle =
         layer === 3
           ? colors.textPrimary
@@ -315,7 +345,7 @@
     const h = canvasEl.height;
     ctx.clearRect(0, 0, w, h);
 
-    const colors = readVisualizerThemeColors();
+    const colors = getCachedThemeColors();
 
     if (colors.isBw) {
       if (mode === 'bars') {
@@ -347,15 +377,22 @@
       const minBarHeight = 3;
       const maxBarHeight = h - 4;
 
-      const grad = ctx.createLinearGradient(0, 2, 0, h);
-      if (colors.isRetroJp) {
-        grad.addColorStop(0, colors.brandMagenta);
-        grad.addColorStop(0.7, colors.retroChampagne);
-        grad.addColorStop(1, colors.brandMagentaGlow);
+      const barsKey = `${w}:${h}:${styleRevision}:${colors.isRetroJp}`;
+      let grad: CanvasGradient;
+      if (barsGradCache && barsGradCache.ctx === ctx && barsGradCache.key === barsKey) {
+        grad = barsGradCache.grad;
       } else {
-        grad.addColorStop(0, colors.brandMagenta);
-        grad.addColorStop(0.65, colors.brandMagentaGlow);
-        grad.addColorStop(1, colors.surface);
+        grad = ctx.createLinearGradient(0, 2, 0, h);
+        if (colors.isRetroJp) {
+          grad.addColorStop(0, colors.brandMagenta);
+          grad.addColorStop(0.7, colors.retroChampagne);
+          grad.addColorStop(1, colors.brandMagentaGlow);
+        } else {
+          grad.addColorStop(0, colors.brandMagenta);
+          grad.addColorStop(0.65, colors.brandMagentaGlow);
+          grad.addColorStop(1, colors.surface);
+        }
+        barsGradCache = { ctx, key: barsKey, grad };
       }
       ctx.fillStyle = grad;
 
@@ -378,8 +415,6 @@
     } else if (mode === 'smile_curve') {
       const padX = 8;
       const usableW = Math.max(1, w - padX * 2);
-      const primaryPoints: { x: number; y: number }[] = [];
-      const secondaryPoints: { x: number; y: number }[] = [];
 
       for (let i = 0; i < VIZ_BAND_COUNT; i++) {
         const u = i / (VIZ_BAND_COUNT - 1);
@@ -393,20 +428,26 @@
         const taper = Math.pow(Math.sin(Math.PI * u), 0.75);
         const displacement = level * (h * 0.42) * taper;
 
-        primaryPoints.push({
-          x,
-          y: Math.max(3, Math.min(h - 3, baseY - displacement)),
-        });
-        secondaryPoints.push({
-          x,
-          y: Math.max(4, Math.min(h - 2, baseY + displacement * 0.38 + 3 * taper)),
-        });
+        primaryPoints[i].x = x;
+        primaryPoints[i].y = Math.max(3, Math.min(h - 3, baseY - displacement));
+        secondaryPoints[i].x = x;
+        secondaryPoints[i].y = Math.max(
+          4,
+          Math.min(h - 2, baseY + displacement * 0.38 + 3 * taper),
+        );
       }
 
       // Relleno suave con degradado hacia --surface entre las dos curvas
-      const fillGrad = ctx.createLinearGradient(0, 0, 0, h);
-      fillGrad.addColorStop(0, colors.brandMagentaGlow);
-      fillGrad.addColorStop(1, colors.isRetroJp ? colors.surfaceElevated : colors.surface);
+      const smileKey = `${w}:${h}:${styleRevision}:${colors.isRetroJp}`;
+      let fillGrad: CanvasGradient;
+      if (smileGradCache && smileGradCache.ctx === ctx && smileGradCache.key === smileKey) {
+        fillGrad = smileGradCache.grad;
+      } else {
+        fillGrad = ctx.createLinearGradient(0, 0, 0, h);
+        fillGrad.addColorStop(0, colors.brandMagentaGlow);
+        fillGrad.addColorStop(1, colors.isRetroJp ? colors.surfaceElevated : colors.surface);
+        smileGradCache = { ctx, key: smileKey, grad: fillGrad };
+      }
 
       ctx.beginPath();
       ctx.moveTo(primaryPoints[0].x, primaryPoints[0].y);
@@ -547,7 +588,7 @@
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-style', 'data-theme', 'data-contrast'],
+      attributeFilter: ['data-style', 'data-theme', 'data-contrast', 'style'],
     });
     return () => {
       observer.disconnect();

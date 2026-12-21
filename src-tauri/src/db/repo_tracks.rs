@@ -8,9 +8,9 @@ use crate::db::{normalize, repo_stats};
 use crate::error::{AppError, AppResult};
 use crate::state::{
     AlbumSummary, ArtistSummary, DateField, DuplicateGroup, DuplicateReason, FolderNode,
-    GenreSummary, ReplayGainSource, Root, RootKind, Settings, SmartPlaylistRules, SmartRule,
-    SmartRuleField, SmartRuleOp, SortDir, SortKey, TrackArtist, TrackDetail, TrackLink, TrackPatch,
-    TrackRow, TracksQueryParams, TracksQueryResult, YearSummary,
+    GenreSummary, LibraryCounts, ReplayGainSource, Root, RootKind, Settings, SmartPlaylistRules,
+    SmartRule, SmartRuleField, SmartRuleOp, SortDir, SortKey, TrackArtist, TrackDetail, TrackLink,
+    TrackPatch, TrackRow, TracksQueryParams, TracksQueryResult, YearSummary,
 };
 
 fn now_timestamp() -> AppResult<i64> {
@@ -1480,17 +1480,64 @@ enum SearchMode {
 }
 
 /// Ejecuta la consulta filtrada, ordenada y paginada de la biblioteca de pistas.
+/// Devuelve el total de pistas y cuántas están marcadas como favoritas en una sola consulta.
+pub fn library_counts(conn: &Connection) -> AppResult<LibraryCounts> {
+    conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN favorite = 1 THEN 1 ELSE 0 END), 0) FROM track;",
+        [],
+        |r| {
+            Ok(LibraryCounts {
+                total: r.get(0)?,
+                favorites: r.get(1)?,
+            })
+        },
+    )
+    .map_err(AppError::from)
+}
+
 pub fn tracks_query(conn: &Connection, params: &TracksQueryParams) -> AppResult<TracksQueryResult> {
+    match tracks_query_inner(conn, params, false)? {
+        QueryOutput::Rows(res) => Ok(res),
+        QueryOutput::Ids(_) => Ok(TracksQueryResult {
+            total: 0,
+            items: Vec::new(),
+        }),
+    }
+}
+
+/// Igual que [`tracks_query`], pero devuelve únicamente los IDs ordenados (sin `artwork` JOIN ni
+/// columnas de texto). Con `params.limit <= 0` devuelve todos los IDs coincidentes.
+pub fn tracks_query_ids(conn: &Connection, params: &TracksQueryParams) -> AppResult<Vec<i64>> {
+    match tracks_query_inner(conn, params, true)? {
+        QueryOutput::Ids(ids) => Ok(ids),
+        QueryOutput::Rows(_) => Ok(Vec::new()),
+    }
+}
+
+enum QueryOutput {
+    Rows(TracksQueryResult),
+    Ids(Vec<i64>),
+}
+
+fn tracks_query_inner(
+    conn: &Connection,
+    params: &TracksQueryParams,
+    ids_only: bool,
+) -> AppResult<QueryOutput> {
     let fts_query = params.search.as_deref().and_then(escape_fts5_query);
     let first = match fts_query {
         Some(fts) => SearchMode::Fts(fts),
         None => SearchMode::None,
     };
     let is_fts = matches!(first, SearchMode::Fts(_));
-    let result = tracks_query_with(conn, params, first)?;
+    let result = tracks_query_with(conn, params, first, ids_only)?;
 
     // v3: sin resultados exactos y con `fuzzy`, reintenta con trigramas (búsqueda ≥ 3 caracteres).
-    if is_fts && result.total == 0 && params.fuzzy == Some(true) {
+    let is_empty = match &result {
+        QueryOutput::Rows(r) => r.total == 0,
+        QueryOutput::Ids(ids) => ids.is_empty(),
+    };
+    if is_fts && is_empty && params.fuzzy == Some(true) {
         if let Some(search) = params.search.as_deref() {
             if search.trim().chars().count() >= 3 {
                 let ids = fuzzy_candidate_ids(conn, search)?;
@@ -1498,7 +1545,7 @@ pub fn tracks_query(conn: &Connection, params: &TracksQueryParams) -> AppResult<
                     let ids_json = serde_json::to_string(&ids).map_err(|e| {
                         AppError::Internal(format!("Failed to serialize fuzzy ids: {e}"))
                     })?;
-                    return tracks_query_with(conn, params, SearchMode::Fuzzy(ids_json));
+                    return tracks_query_with(conn, params, SearchMode::Fuzzy(ids_json), ids_only);
                 }
             }
         }
@@ -1510,7 +1557,8 @@ fn tracks_query_with(
     conn: &Connection,
     params: &TracksQueryParams,
     search: SearchMode,
-) -> AppResult<TracksQueryResult> {
+    ids_only: bool,
+) -> AppResult<QueryOutput> {
     let limit = params.limit.max(0);
     let offset = params.offset.max(0);
     let natural = natural_sort_enabled(conn, params.natural_sort);
@@ -1673,19 +1721,6 @@ fn tracks_query_with(
         join_params.iter().map(|b| b.as_ref()).collect();
     param_refs.extend(filter_params.iter().map(|b| b.as_ref()));
 
-    let count_sql =
-        format!("SELECT COUNT(*) FROM track t {search_join} {playlist_join} {where_sql};");
-    let total: i64 = conn.query_row(&count_sql, rusqlite::params_from_iter(&param_refs), |r| {
-        r.get(0)
-    })?;
-
-    if total == 0 || limit == 0 {
-        return Ok(TracksQueryResult {
-            total,
-            items: Vec::new(),
-        });
-    }
-
     let order_by = if let Some(sort_key) = params.sort {
         order_by_sql(sort_key, params.dir.unwrap_or(SortDir::Asc), "t", natural)
     } else if fuzzy_order {
@@ -1695,6 +1730,42 @@ fn tracks_query_with(
     } else {
         "t.added_at DESC, t.id ASC".to_string()
     };
+
+    if ids_only {
+        let mut id_param_refs = param_refs;
+        let limit_sql = if limit > 0 {
+            id_param_refs.push(&limit);
+            id_param_refs.push(&offset);
+            "LIMIT ? OFFSET ?"
+        } else {
+            ""
+        };
+        let ids_sql = format!(
+            "SELECT t.id FROM track t {search_join} {playlist_join} {where_sql} ORDER BY {order_by} {limit_sql};"
+        );
+        let mut stmt = conn.prepare(&ids_sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(&id_param_refs), |r| {
+            r.get::<_, i64>(0)
+        })?;
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(row?);
+        }
+        return Ok(QueryOutput::Ids(ids));
+    }
+
+    let count_sql =
+        format!("SELECT COUNT(*) FROM track t {search_join} {playlist_join} {where_sql};");
+    let total: i64 = conn.query_row(&count_sql, rusqlite::params_from_iter(&param_refs), |r| {
+        r.get(0)
+    })?;
+
+    if total == 0 || limit == 0 {
+        return Ok(QueryOutput::Rows(TracksQueryResult {
+            total,
+            items: Vec::new(),
+        }));
+    }
 
     let items_sql = if params.sort.is_some() {
         // Con orden explícito se pagina primero solo por ID (registros de ordenación pequeños,
@@ -1744,7 +1815,7 @@ fn tracks_query_with(
         items.push(row?);
     }
 
-    Ok(TracksQueryResult { total, items })
+    Ok(QueryOutput::Rows(TracksQueryResult { total, items }))
 }
 
 // ---------------------------------------------------------------------------

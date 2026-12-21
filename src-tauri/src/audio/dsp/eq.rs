@@ -40,6 +40,9 @@ pub struct EqCoefficients {
     pub preamp: f32,
     /// Número de bandas válidas en `bands`.
     pub len: usize,
+    /// Índices en `bands` que no son filtros identidad (omite bandas en 0 dB al procesar).
+    active_indices: [usize; MAX_EQ_BANDS],
+    active_len: usize,
     pub specs: [EqBand; MAX_EQ_BANDS],
     pub preamp_db: f32,
     pub sample_rate: u32,
@@ -51,6 +54,8 @@ impl Default for EqCoefficients {
             bands: [BiquadCoeffs::IDENTITY; MAX_EQ_BANDS],
             preamp: 1.0,
             len: 0,
+            active_indices: [0; MAX_EQ_BANDS],
+            active_len: 0,
             specs: [FLAT_BAND; MAX_EQ_BANDS],
             preamp_db: 0.0,
             sample_rate: 0,
@@ -67,18 +72,30 @@ impl EqCoefficients {
     ) -> Self {
         let len = len.min(MAX_EQ_BANDS);
         let mut bands = [BiquadCoeffs::IDENTITY; MAX_EQ_BANDS];
-        for (coeffs, band) in bands.iter_mut().zip(specs.iter()).take(len) {
+        let mut active_indices = [0_usize; MAX_EQ_BANDS];
+        let mut active_len = 0_usize;
+        for (idx, (coeffs, band)) in bands.iter_mut().zip(specs.iter()).take(len).enumerate() {
             let gain = match band.kind {
                 EqBandKind::LowPass | EqBandKind::HighPass => 0.0,
                 _ => band.gain_db,
             };
-            *coeffs = BiquadCoeffs::design(band.kind, band.freq_hz, gain, band.q, sample_rate);
+            let is_identity = !matches!(band.kind, EqBandKind::LowPass | EqBandKind::HighPass)
+                && gain.abs() < 1e-4;
+            if is_identity {
+                *coeffs = BiquadCoeffs::IDENTITY;
+            } else {
+                *coeffs = BiquadCoeffs::design(band.kind, band.freq_hz, gain, band.q, sample_rate);
+                active_indices[active_len] = idx;
+                active_len += 1;
+            }
         }
         let preamp = 10.0_f32.powf(preamp_db / 20.0);
         Self {
             bands,
             preamp: if preamp.is_finite() { preamp } else { 1.0 },
             len,
+            active_indices,
+            active_len,
             specs,
             preamp_db,
             sample_rate,
@@ -182,8 +199,10 @@ pub struct EqProcessor {
 #[inline]
 fn run_bank(coeffs: &EqCoefficients, states: &mut [BiquadState; MAX_EQ_BANDS], x: f64) -> f64 {
     let mut y = x * f64::from(coeffs.preamp);
-    for (c, st) in coeffs.bands.iter().zip(states.iter_mut()).take(coeffs.len) {
-        y = st.process(c, y);
+    for &idx in coeffs.active_indices.iter().take(coeffs.active_len) {
+        if let (Some(c), Some(st)) = (coeffs.bands.get(idx), states.get_mut(idx)) {
+            y = st.process(c, y);
+        }
     }
     y
 }
@@ -227,6 +246,9 @@ impl EqProcessor {
     #[inline]
     pub fn process_frame(&mut self, frame: &mut [f32]) {
         if self.xfade_left == 0 {
+            if self.current.active_len == 0 && (self.current.preamp - 1.0).abs() < 1e-6 {
+                return;
+            }
             for (sample, states) in frame.iter_mut().zip(self.state.iter_mut()) {
                 *sample = run_bank(&self.current, states, f64::from(*sample)) as f32;
             }

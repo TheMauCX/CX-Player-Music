@@ -108,6 +108,41 @@ pub fn amplitude_to_normalized_db(amplitude: f32) -> f32 {
     ((db - MIN_DB) / (MAX_DB - MIN_DB)).clamp(0.0, 1.0)
 }
 
+#[derive(Clone, Copy)]
+enum BandMapping {
+    Range { start: usize, end: usize },
+    Interp { k0: usize, k1: usize, frac: f32 },
+}
+
+fn build_band_mappings(sample_rate: u32) -> [BandMapping; NUM_BANDS] {
+    let sr = (sample_rate.max(1)) as f32;
+    let bin_hz = sr / (FFT_SIZE as f32);
+    let nyquist_bin = FFT_SIZE / 2;
+    let mut mappings = [BandMapping::Range { start: 1, end: 1 }; NUM_BANDS];
+    for (band_idx, slot) in mappings.iter_mut().enumerate() {
+        let (f_low, f_high) = band_frequency_bounds(band_idx);
+        let k_low = f_low / bin_hz;
+        let k_high = f_high / bin_hz;
+
+        let start_bin = (k_low.ceil() as usize).clamp(1, nyquist_bin);
+        let end_bin = (k_high.floor() as usize).clamp(1, nyquist_bin);
+
+        *slot = if start_bin <= end_bin {
+            BandMapping::Range {
+                start: start_bin,
+                end: end_bin,
+            }
+        } else {
+            let k_center = 0.5 * (k_low + k_high);
+            let k0 = (k_center.floor() as usize).clamp(1, nyquist_bin);
+            let k1 = (k0 + 1).min(nyquist_bin);
+            let frac = (k_center - (k0 as f32)).clamp(0.0, 1.0);
+            BandMapping::Interp { k0, k1, frac }
+        };
+    }
+    mappings
+}
+
 /// Analizador espectral FFT de `2048` puntos sin asignaciones dinámicas por frame.
 pub struct SpectrumAnalyzer {
     fft: Arc<dyn Fft<f32>>,
@@ -117,6 +152,7 @@ pub struct SpectrumAnalyzer {
     fft_buffer: Vec<Complex<f32>>,
     fft_scratch: Vec<Complex<f32>>,
     magnitudes: Vec<f32>,
+    band_mappings: [BandMapping; NUM_BANDS],
     smoothed_bands: [f32; NUM_BANDS],
     sample_rate: u32,
     channels: u16,
@@ -130,6 +166,7 @@ impl SpectrumAnalyzer {
         let mut planner = FftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(FFT_SIZE);
         let scratch_len = fft.get_inplace_scratch_len();
+        let sample_rate = sample_rate.max(1);
         Self {
             fft,
             window: precalculate_hann_window(),
@@ -138,8 +175,9 @@ impl SpectrumAnalyzer {
             fft_buffer: vec![Complex::new(0.0, 0.0); FFT_SIZE],
             fft_scratch: vec![Complex::new(0.0, 0.0); scratch_len],
             magnitudes: vec![0.0; FFT_SIZE / 2 + 1],
+            band_mappings: build_band_mappings(sample_rate),
             smoothed_bands: [0.0; NUM_BANDS],
-            sample_rate: sample_rate.max(1),
+            sample_rate,
             channels: channels.max(1),
             channel_sum: 0.0,
             channel_count: 0,
@@ -148,7 +186,11 @@ impl SpectrumAnalyzer {
 
     /// Actualiza el formato de entrada al cambiar de pista.
     pub fn set_stream_format(&mut self, sample_rate: u32, channels: u16) {
-        self.sample_rate = sample_rate.max(1);
+        let next_sr = sample_rate.max(1);
+        if next_sr != self.sample_rate {
+            self.sample_rate = next_sr;
+            self.band_mappings = build_band_mappings(next_sr);
+        }
         self.channels = channels.max(1);
         self.channel_sum = 0.0;
         self.channel_count = 0;
@@ -226,7 +268,6 @@ impl SpectrumAnalyzer {
             .process_with_scratch(&mut self.fft_buffer, &mut self.fft_scratch);
 
         // 3. Magnitud lineal unilateral compensando ganancia coherente de ventana Hann (0.5)
-        let half = FFT_SIZE / 2;
         let scale = 4.0 / (FFT_SIZE as f32);
         for (k, mag_slot) in self.magnitudes.iter_mut().enumerate() {
             if let Some(c) = self.fft_buffer.get(k) {
@@ -236,38 +277,29 @@ impl SpectrumAnalyzer {
             }
         }
 
-        // 4. Agrupar en 64 bandas logarítmicas (20 Hz – 16 kHz) y aplicar filtro asimétrico
-        let sr = (self.sample_rate.max(1)) as f32;
-        let bin_hz = sr / (FFT_SIZE as f32);
-        let nyquist_bin = half;
-
-        for (band_idx, smoothed_slot) in self.smoothed_bands.iter_mut().enumerate() {
-            let (f_low, f_high) = band_frequency_bounds(band_idx);
-            let k_low = f_low / bin_hz;
-            let k_high = f_high / bin_hz;
-
-            let start_bin = (k_low.ceil() as usize).clamp(1, nyquist_bin);
-            let end_bin = (k_high.floor() as usize).clamp(1, nyquist_bin);
-
-            let band_amp = if start_bin <= end_bin {
-                let mut peak = 0.0_f32;
-                for k in start_bin..=end_bin {
-                    if let Some(&m) = self.magnitudes.get(k) {
-                        if m > peak {
-                            peak = m;
+        // 4. Agrupar en 64 bandas logarítmicas (tabla precalculada) y aplicar filtro asimétrico
+        for (mapping, smoothed_slot) in self
+            .band_mappings
+            .iter()
+            .zip(self.smoothed_bands.iter_mut())
+        {
+            let band_amp = match *mapping {
+                BandMapping::Range { start, end } => {
+                    let mut peak = 0.0_f32;
+                    for k in start..=end {
+                        if let Some(&m) = self.magnitudes.get(k) {
+                            if m > peak {
+                                peak = m;
+                            }
                         }
                     }
+                    peak
                 }
-                peak
-            } else {
-                // Para bandas sub-graves más estrechas que un bin FFT, interpolar en el centro
-                let k_center = 0.5 * (k_low + k_high);
-                let k0 = (k_center.floor() as usize).clamp(1, nyquist_bin);
-                let k1 = (k0 + 1).min(nyquist_bin);
-                let frac = (k_center - (k0 as f32)).clamp(0.0, 1.0);
-                let m0 = self.magnitudes.get(k0).copied().unwrap_or(0.0);
-                let m1 = self.magnitudes.get(k1).copied().unwrap_or(0.0);
-                m0 * (1.0 - frac) + m1 * frac
+                BandMapping::Interp { k0, k1, frac } => {
+                    let m0 = self.magnitudes.get(k0).copied().unwrap_or(0.0);
+                    let m1 = self.magnitudes.get(k1).copied().unwrap_or(0.0);
+                    m0 * (1.0 - frac) + m1 * frac
+                }
             };
 
             let target = amplitude_to_normalized_db(band_amp);
@@ -398,6 +430,7 @@ fn run_analyzer_loop<F>(
 {
     let mut analyzer = SpectrumAnalyzer::new(44_100, 2);
     let mut current_tap: Option<TapStream> = None;
+    let mut emitted_silence = false;
 
     while !shutdown.load(Ordering::Relaxed) {
         loop {
@@ -405,6 +438,7 @@ fn run_analyzer_loop<F>(
                 Ok(new_tap) => {
                     analyzer.set_stream_format(new_tap.sample_rate, new_tap.channels);
                     current_tap = Some(new_tap);
+                    emitted_silence = false;
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -421,6 +455,7 @@ fn run_analyzer_loop<F>(
             if let Some(tap) = current_tap.as_mut() {
                 while tap.consumer.try_pop().is_some() {}
             }
+            emitted_silence = false;
             thread::park_timeout(IDLE_PARK_DURATION);
             continue;
         }
@@ -428,7 +463,11 @@ fn run_analyzer_loop<F>(
         if let Some(tap) = current_tap.as_mut() {
             let _ = analyzer.consume_from_ringbuf(&mut tap.consumer);
             let bands = analyzer.compute_bands();
-            emit_fn(bands);
+            let all_zero = bands.iter().all(|&b| b == 0.0);
+            if !all_zero || !emitted_silence {
+                emit_fn(bands);
+                emitted_silence = all_zero;
+            }
         }
 
         thread::sleep(ANALYZER_INTERVAL);

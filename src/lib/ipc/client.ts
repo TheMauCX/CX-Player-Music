@@ -265,6 +265,23 @@ export async function pickOpenFile(filters?: FileDialogFilter[]): Promise<string
   }
 }
 
+export async function pickOpenFiles(filters?: FileDialogFilter[]): Promise<string[]> {
+  if (!isTauri()) {
+    return [];
+  }
+  try {
+    const selected = await invoke<string[] | string | null>('plugin:dialog|open', {
+      options: { directory: false, multiple: true, filters },
+    });
+    if (Array.isArray(selected)) return selected;
+    if (typeof selected === 'string') return [selected];
+    return [];
+  } catch (err) {
+    console.error('Error al abrir el selector de archivos:', err);
+    return [];
+  }
+}
+
 export async function pickSaveFile(
   defaultPath?: string,
   filters?: FileDialogFilter[],

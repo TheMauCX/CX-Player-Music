@@ -32,6 +32,7 @@
   import { coverSrc } from '../lib/ipc';
   import { libraryStore } from '../lib/stores';
   import Icon from '../lib/components/Icon.svelte';
+  import VirtualGrid from '../lib/components/VirtualGrid.svelte';
 
   interface Props {
     onSelectGenre: (genre: string) => void;
@@ -134,8 +135,14 @@
       </p>
     </div>
   {:else}
-    <div class="genres-grid" aria-label="Lista de géneros">
-      {#each visibleGenres as genre (genre.genre)}
+    <VirtualGrid
+      items={visibleGenres}
+      minColWidth={180}
+      gap={24}
+      rowHeight={254}
+      ariaLabel="Lista de géneros"
+    >
+      {#snippet children({ item: genre })}
         {@const artworkSrc = coverSrc(genre.artworkPath)}
         <div
           class="genre-card"
@@ -152,7 +159,13 @@
         >
           <div class="genre-cover-frame">
             {#if artworkSrc}
-              <img src={artworkSrc} alt="" class="genre-cover-img" loading="lazy" />
+              <img
+                src={artworkSrc}
+                alt=""
+                class="genre-cover-img"
+                loading="lazy"
+                decoding="async"
+              />
             {:else}
               <div class="genre-cover-placeholder"><Icon name="tag" size={36} /></div>
             {/if}
@@ -184,8 +197,8 @@
             {/if}
           </div>
         </div>
-      {/each}
-    </div>
+      {/snippet}
+    </VirtualGrid>
   {/if}
 </div>
 
@@ -195,9 +208,9 @@
     flex-direction: column;
     height: 100%;
     width: 100%;
-    padding: var(--space-5) var(--space-6);
+    padding: var(--space-5) var(--space-6) 0;
     box-sizing: border-box;
-    overflow-y: auto;
+    overflow: hidden;
     user-select: none;
     background-color: var(--surface);
   }
@@ -321,13 +334,6 @@
     color: var(--text-primary);
   }
 
-  .genres-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: var(--space-5);
-    padding-bottom: var(--space-6);
-  }
-
   .genre-card {
     display: flex;
     flex-direction: column;
@@ -340,6 +346,7 @@
     cursor: pointer;
     box-sizing: border-box;
     position: relative;
+    contain: layout style;
   }
 
   .genre-cover-frame {

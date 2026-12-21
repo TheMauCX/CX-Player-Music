@@ -22,6 +22,8 @@
     onEditTrack?: (track: TrackRow) => void;
     /** v5: busca álbum, año, género y portada en Deezer / iTunes. Sin él no se muestra. */
     onLookupMetadata?: (track: TrackRow) => void;
+    /** v6: elimina permanentemente el archivo local del PC (con confirmación en la vista). */
+    onDeleteFile?: (track: TrackRow) => void;
     /** Valoración vigente de la pista (1..5) o `null`; se marca en el submenú de valoración. */
     currentRating?: number | null;
     /** Asigna 1..5 o quita (`null`) la valoración. Si no se pasa, el submenú no se muestra. */
@@ -43,6 +45,7 @@
     onAddToPlaylist,
     onEditTrack,
     onLookupMetadata,
+    onDeleteFile,
     currentRating = null,
     onSetRating,
     onClose,
@@ -60,28 +63,64 @@
 
   let showPlaylistsSubmenu = $state(false);
   let showRatingSubmenu = $state(false);
+  let menuEl = $state<HTMLDivElement | null>(null);
+  let measuredHeight = $state(480);
+  let viewportW = $state(typeof window !== 'undefined' ? window.innerWidth : 1280);
+  let viewportH = $state(typeof window !== 'undefined' ? window.innerHeight : 720);
+  let ratingSubmenuTop = $state(0);
+  let playlistsSubmenuTop = $state(0);
 
   const RATING_CHOICES = [5, 4, 3, 2, 1];
 
-  // Posicionamiento inteligente para evitar salirse de la ventana
+  // Posicionamiento inteligente basado en altura real del menú y viewport actual
   const menuWidth = 230;
-  const menuHeight = 410;
   const submenuWidth = 200;
+  const edgeMargin = 12;
+
+  $effect(() => {
+    if (!visible || !menuEl) return;
+    if (typeof window !== 'undefined') {
+      viewportW = window.innerWidth;
+      viewportH = window.innerHeight;
+    }
+    // Medir altura real del menú ya montado para evitar recortes en la parte inferior
+    const h = menuEl.scrollHeight || menuEl.offsetHeight;
+    if (h > 0) {
+      measuredHeight = h;
+    }
+  });
 
   const posX = $derived.by(() => {
-    if (typeof window === 'undefined') return x;
-    return Math.max(12, Math.min(x, window.innerWidth - menuWidth - 16));
+    return Math.max(edgeMargin, Math.min(x, viewportW - menuWidth - edgeMargin));
   });
 
   const posY = $derived.by(() => {
-    if (typeof window === 'undefined') return y;
-    return Math.max(12, Math.min(y, window.innerHeight - menuHeight - 16));
+    const maxHeight = Math.max(160, viewportH - edgeMargin * 2);
+    const effectiveH = Math.min(measuredHeight, maxHeight);
+    if (y + effectiveH <= viewportH - edgeMargin) {
+      return Math.max(edgeMargin, y);
+    }
+    if (y - effectiveH >= edgeMargin) {
+      return y - effectiveH;
+    }
+    return Math.max(edgeMargin, viewportH - effectiveH - edgeMargin);
   });
 
-  const submenuOpensLeft = $derived.by(() => {
-    if (typeof window === 'undefined') return false;
-    return posX + menuWidth + submenuWidth > window.innerWidth - 16;
-  });
+  const submenuOpensLeft = $derived(posX + menuWidth + submenuWidth > viewportW - edgeMargin);
+  const submenuLeftPx = $derived(
+    submenuOpensLeft ? Math.max(edgeMargin, posX - submenuWidth - 4) : posX + menuWidth + 4,
+  );
+
+  function calcSubmenuTop(triggerEl: HTMLElement, estHeight: number): number {
+    const rect = triggerEl.getBoundingClientRect();
+    return Math.max(edgeMargin, Math.min(rect.top, viewportH - estHeight - edgeMargin));
+  }
+
+  function handleWindowResize() {
+    if (typeof window === 'undefined') return;
+    viewportW = window.innerWidth;
+    viewportH = window.innerHeight;
+  }
 
   function handleAction(action: () => void) {
     if (!track) return;
@@ -97,7 +136,7 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window onkeydown={handleKeydown} onresize={handleWindowResize} />
 
 {#if visible && track}
   <!-- Capa invisible para atrapar clics fuera del menú -->
@@ -114,6 +153,7 @@
 
   <!-- Contenedor del menú neumórfico -->
   <div
+    bind:this={menuEl}
     class="context-menu-card"
     style="left: {posX}px; top: {posY}px;"
     role="menu"
@@ -202,7 +242,8 @@
       <div
         class="submenu-trigger-wrapper"
         role="none"
-        onmouseenter={() => {
+        onmouseenter={(e) => {
+          ratingSubmenuTop = calcSubmenuTop(e.currentTarget, 220);
           showRatingSubmenu = true;
           showPlaylistsSubmenu = false;
         }}
@@ -214,7 +255,10 @@
           role="menuitem"
           aria-haspopup="menu"
           aria-expanded={showRatingSubmenu}
-          onclick={() => (showRatingSubmenu = !showRatingSubmenu)}
+          onclick={(e) => {
+            ratingSubmenuTop = calcSubmenuTop(e.currentTarget, 220);
+            showRatingSubmenu = !showRatingSubmenu;
+          }}
         >
           <span class="item-icon">
             <Icon name="star" size={15} />
@@ -231,6 +275,7 @@
           <div
             class="submenu-card"
             class:opens-left={submenuOpensLeft}
+            style="left: {submenuLeftPx}px; top: {ratingSubmenuTop}px;"
             role="menu"
             aria-label="Valorar la pista"
           >
@@ -269,7 +314,8 @@
     <div
       class="submenu-trigger-wrapper"
       role="none"
-      onmouseenter={() => {
+      onmouseenter={(e) => {
+        playlistsSubmenuTop = calcSubmenuTop(e.currentTarget, 220);
         showPlaylistsSubmenu = true;
         showRatingSubmenu = false;
       }}
@@ -281,7 +327,10 @@
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={showPlaylistsSubmenu}
-        onclick={() => (showPlaylistsSubmenu = !showPlaylistsSubmenu)}
+        onclick={(e) => {
+          playlistsSubmenuTop = calcSubmenuTop(e.currentTarget, 220);
+          showPlaylistsSubmenu = !showPlaylistsSubmenu;
+        }}
       >
         <span class="item-icon">
           <Icon name="music" size={15} />
@@ -296,6 +345,7 @@
         <div
           class="submenu-card"
           class:opens-left={submenuOpensLeft}
+          style="left: {submenuLeftPx}px; top: {playlistsSubmenuTop}px;"
           role="menu"
           aria-label="Listas de reproducción disponibles"
         >
@@ -347,6 +397,21 @@
         <span class="item-label">Buscar metadatos en línea…</span>
       </button>
     {/if}
+
+    {#if onDeleteFile && track.id > 0}
+      <div class="menu-divider"></div>
+      <button
+        type="button"
+        class="menu-item-btn danger-action"
+        role="menuitem"
+        onclick={() => handleAction(() => onDeleteFile?.(track))}
+      >
+        <span class="item-icon">
+          <Icon name="trash" size={15} />
+        </span>
+        <span class="item-label">Eliminar archivo del PC…</span>
+      </button>
+    {/if}
   </div>
 {/if}
 
@@ -363,6 +428,11 @@
     position: fixed;
     z-index: 1001;
     width: 230px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: var(--divider) transparent;
     background-color: var(--surface);
     box-shadow: var(--neu-raised);
     border-radius: var(--radius-control);
@@ -465,6 +535,17 @@
     color: var(--brand-magenta-soft);
   }
 
+  .menu-item-btn.danger-action,
+  .menu-item-btn.danger-action .item-icon {
+    color: var(--status-danger);
+  }
+
+  .menu-item-btn.danger-action:hover,
+  .menu-item-btn.danger-action:hover .item-icon {
+    background-color: color-mix(in srgb, var(--status-danger) 14%, transparent);
+    color: var(--status-danger);
+  }
+
   .item-label {
     flex: 1;
     min-width: 0;
@@ -490,14 +571,11 @@
     width: 100%;
   }
 
-  /* Submenú desplegable de playlists */
+  /* Submenú desplegable de playlists y valoración (fixed para no recortarse al hacer scroll) */
   .submenu-card {
-    position: absolute;
-    top: 0;
-    left: 100%;
-    margin-left: var(--space-1);
+    position: fixed;
     width: 200px;
-    max-height: 220px;
+    max-height: min(220px, calc(100vh - 24px));
     overflow-y: auto;
     background-color: var(--surface);
     box-shadow: var(--neu-raised);
@@ -509,13 +587,6 @@
     box-sizing: border-box;
     z-index: 1002;
     animation: menu-appear var(--dur-fast) var(--ease-out);
-  }
-
-  .submenu-card.opens-left {
-    left: auto;
-    right: 100%;
-    margin-left: 0;
-    margin-right: var(--space-1);
   }
 
   .submenu-item-btn {

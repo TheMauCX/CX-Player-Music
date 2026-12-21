@@ -82,39 +82,12 @@ pub fn hide_main_window<R: Runtime>(window: &WebviewWindow<R>) {
     set_webview_background(window, true);
 }
 
-/// Pasa el WebView a segundo plano (`hidden = true`) o lo devuelve al primer plano, con las APIs
-/// oficiales de WebView2: `IsVisible` (Chromium deja de dibujar, la página pasa a `document.hidden`
-/// y se detienen `requestAnimationFrame` y las animaciones) y `MemoryUsageTargetLevel` (`Low` solo
-/// mientras no se ve). No cambia nada visible porque la ventana ya está oculta.
-#[cfg(target_os = "windows")]
-pub fn set_webview_background<R: Runtime>(window: &WebviewWindow<R>, hidden: bool) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-    };
-    use windows_core::Interface;
-
-    let level = if hidden {
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-    } else {
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
-    };
-    let _ = window.with_webview(move |webview| {
-        // SAFETY: llamadas COM sobre el controlador vivo de WebView2 en su hilo (lo garantiza
-        // `with_webview`); si la versión del runtime no ofrece `ICoreWebView2_19`, se omite.
-        unsafe {
-            let controller = webview.controller();
-            let _ = controller.SetIsVisible(!hidden);
-            if let Ok(core) = controller.CoreWebView2() {
-                if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
-                    let _ = core19.SetMemoryUsageTargetLevel(level);
-                }
-            }
-        }
-    });
-}
-
-#[cfg(not(target_os = "windows"))]
+/// Pasa el WebView a segundo plano (`hidden = true`) o lo devuelve al primer plano.
+///
+/// Nota de estabilidad: se omiten `ICoreWebView2Controller::SetIsVisible` y
+/// `ICoreWebView2_19::SetMemoryUsageTargetLevel` porque en WebView2 159 en Windows provocan
+/// caídas de `dxgi.dll` / GPU al redimensionar o restaurar la ventana (dejándola oscura/vacía).
+/// El ahorro principal de memoria en bandeja se mantiene destruyendo la `WebviewWindow` al cerrar.
 pub fn set_webview_background<R: Runtime>(_window: &WebviewWindow<R>, _hidden: bool) {}
 
 fn recreate_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -132,14 +105,15 @@ fn recreate_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     // `tauri-plugin-window-state` restaura posición/tamaño/maximizado en `on_window_ready`.
     let window = WebviewWindowBuilder::from_config(app, &config)?.build()?;
     let _ = window.set_decorations(false);
-    // Botones de la vista previa en la barra de tareas para la ventana nueva (hilo principal).
+    // Botones de la vista previa en la barra de tareas y muestra de ventana en el hilo principal
+    // (evita carreras COM/WebView2 al recrear desde un hilo secundario).
     let taskbar_window = window.clone();
     let _ = app.run_on_main_thread(move || {
         crate::os::taskbar::install_on_window(&taskbar_window);
+        let _ = taskbar_window.show();
+        let _ = taskbar_window.unminimize();
+        let _ = taskbar_window.set_focus();
     });
-    let _ = window.show();
-    let _ = window.unminimize();
-    let _ = window.set_focus();
     RELEASED.store(false, Ordering::Release);
 
     for delay in RESYNC_DELAYS_MS {
@@ -149,6 +123,28 @@ fn recreate_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         resync_frontend(app);
     }
     Ok(())
+}
+
+/// Programa una resincronización rápida y no bloqueante tras el arranque inicial para que la UI
+/// reciba el estado real del motor/cola (y las rutas CLI de arranque en frío) incluso si el
+/// frontend monta después de `setup()`.
+pub fn schedule_resync<R: Runtime>(app: &AppHandle<R>, initial_cli_files: Vec<String>) {
+    use tauri::Emitter;
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("cx-ui-resync".into())
+        .spawn(move || {
+            const DELAYS_MS: [u64; 4] = [150, 500, 1_100, 2_200];
+            let mut waited = 0u64;
+            for delay in DELAYS_MS {
+                std::thread::sleep(Duration::from_millis(delay.saturating_sub(waited)));
+                waited = delay;
+                resync_frontend(&app);
+                if !initial_cli_files.is_empty() {
+                    let _ = app.emit("os://cli-files", &initial_cli_files);
+                }
+            }
+        });
 }
 
 /// Tiempo ya esperado antes de `delay` dentro de `RESYNC_DELAYS_MS` (esperas acumulativas).
@@ -161,8 +157,8 @@ fn elapsed_before(delay: u64) -> u64 {
         .unwrap_or(0)
 }
 
-/// Reenvía `player://state` y `player://position` con el estado actual del backend.
-fn resync_frontend<R: Runtime>(app: &AppHandle<R>) {
+/// Reenvía `player://state`, `player://position` y `queue://changed` con el estado actual del backend.
+pub fn resync_frontend<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
@@ -175,6 +171,7 @@ fn resync_frontend<R: Runtime>(app: &AppHandle<R>) {
     let duration_ms = state.duration_ms.lock().map(|d| *d).unwrap_or(None);
     let volume = state.volume.lock().map(|v| *v).unwrap_or(1.0);
     let position_ms = state.last_position_ms.lock().map(|p| *p).unwrap_or(0);
+    let q_state = state.queue.lock().ok().map(|q| q.state().clone());
 
     let _ = crate::events::emit_player_state(
         app,
@@ -186,6 +183,9 @@ fn resync_frontend<R: Runtime>(app: &AppHandle<R>) {
         },
     );
     let _ = crate::events::emit_player_position(app, &PlayerPositionEvent { position_ms });
+    if let Some(q) = q_state {
+        let _ = crate::events::emit_queue_changed(app, &q);
+    }
 }
 
 #[cfg(test)]

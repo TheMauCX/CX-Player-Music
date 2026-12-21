@@ -8,6 +8,8 @@
     itemHeight?: number;
     overscan?: number;
     class?: string;
+    ariaLabel?: string;
+    onrangechange?: (startIndex: number, endIndex: number) => void;
     children: Snippet<[{ item: T; index: number }]>;
   }
 
@@ -16,6 +18,8 @@
     itemHeight = 44,
     overscan = 8,
     class: className = '',
+    ariaLabel = 'Lista de pistas',
+    onrangechange,
     children,
   }: Props<T> = $props();
 
@@ -48,6 +52,10 @@
     calculateVirtualWindow(scrollTop, containerHeight, items.length, itemHeight, overscan),
   );
 
+  $effect(() => {
+    onrangechange?.(win.startIndex, win.endIndex);
+  });
+
   const visibleSlice = $derived(
     items.slice(win.startIndex, win.endIndex).map((item, idx) => ({
       item,
@@ -62,7 +70,7 @@
   class="virtual-list-container {className}"
   onscroll={handleScroll}
   role="region"
-  aria-label="Lista de pistas"
+  aria-label={ariaLabel}
 >
   <div class="virtual-spacer" style="height: {win.totalHeight}px;">
     {#each visibleSlice as v (v.index)}
@@ -97,5 +105,6 @@
     right: 0;
     width: 100%;
     box-sizing: border-box;
+    contain: layout style paint;
   }
 </style>

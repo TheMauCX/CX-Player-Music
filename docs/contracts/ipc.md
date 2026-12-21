@@ -243,6 +243,11 @@ export interface DuplicateGroup { // v3
   reason: DuplicateReason; // 'metadata': mismo título+artista normalizados y duración ±2 s; 'fileSize': mismo tamaño y duración
   trackIds: number[];      // >= 2, ordenados por id
 }
+
+export interface LibraryCounts { // v3 (añadido 2026-12-17, aprobado por el usuario)
+  total: number;
+  favorites: number;
+}
 ```
 
 > **Artistas v3:** `library_list_artists` pasa a agruparse por `track_artist` con rol `main` y `album` (un artista "A feat. B" ya no crea un artista combinado). Con `includeFeatured: true` también cuenta el rol `feat`. Sin separadores en los datos, el resultado es idéntico al de v2.
@@ -376,6 +381,8 @@ export interface Settings {
   autoBackupDrive: boolean;       // defecto: false
   backupPath: string | null;      // defecto: null
   miniPlayerAlwaysOnTop: boolean; // defecto: true
+  minimizeToMiniPlayer?: boolean; // defecto: true (si es false, minimiza normal a la barra de tareas)
+  openFileFocusNowPlaying?: boolean; // defecto: true (al abrir un archivo de audio desde el SO abre Ahora suena)
   autoCheckUpdates?: boolean;     // defecto: true
   catalogUrl?: string | null;     // defecto: null (usa DEFAULT_CATALOG_URL oficial)
   catalogAutoSync?: boolean;      // defecto: true (sincroniza pistas nuevas al iniciar)
@@ -413,6 +420,10 @@ export interface Settings {
   subsonicServer?: SubsonicServerConfig; // defecto: { enabled: false, port: 4533, bindLan: false, username: 'cx' }
   // --- v4 (Fase 8): descargas con yt-dlp (desactivado por defecto) ---
   downloads?: DownloadSettings;      // defecto: { enabled: false, disclaimerAccepted: false, destDir: null, maxConcurrent: 2, maxFileSizeMb: 100 }
+  // --- v6 (Híbrido Mochy, aprobado por el usuario) ---
+  animatedCovers?: boolean;          // defecto: true (portadas animadas locales y caché online LRU)
+  onlineEnabled?: boolean;           // defecto: true (si es false: modo solo local, 0 peticiones online)
+  onlineStreamEngine?: OnlineStreamEngine; // defecto: 'ytdlp' ('innertube' = modo experimental directo)
 }
 ```
 
@@ -866,6 +877,81 @@ export interface MetadataProgressEvent {
 
 > **Privacidad v5:** las búsquedas envían a Deezer / iTunes Search solo el título y el artista de la pista; nunca datos del usuario. Solo se hacen cuando el usuario las pide o activa `metadataAutoFetch`. Título y artista **nunca** se reemplazan salvo con `overwrite: true`. Con `includeCover: true` también se guarda como imagen propia del artista (`artist_cover`) la foto de Deezer de hasta 3 artistas de la pista que aún no tengan imagen; nunca se reemplaza una existente. El artista del álbum recibido conserva la grafía local si coincide sin distinguir mayúsculas, y `library_list_artists` agrupa los artistas sin distinguir mayúsculas.
 
+### 2.17 Híbrido Mochy — Letras enriquecidas, Portadas animadas y Explorar Online (v6)
+```ts
+export type OnlineStreamEngine = 'ytdlp' | 'innertube';
+
+export interface RichLyricWord {
+  startMs: number;
+  endMs: number | null;
+  text: string;
+}
+
+export interface RichLyricLine {
+  startMs: number;
+  endMs: number | null;
+  text: string;
+  words: RichLyricWord[]; // vacío si la línea solo tiene marca de línea
+}
+
+export interface RichLyricsData {
+  trackId: number;
+  provider: string; // 'local' | 'embedded' | 'better-lyrics' | 'lyricsplus' | 'simpmusic' | 'lrclib' | 'lrcred' | 'none'
+  wordSynced: boolean;
+  lines: RichLyricLine[];
+  plainText: string | null;
+}
+
+export interface AnimatedCoverResult {
+  trackId: number;
+  source: 'local' | 'online' | 'none';
+  videoPath: string | null;   // ruta local (cover.mp4/webm o caché LRU) lista para asset protocol
+  mime: string | null;        // 'video/mp4' | 'video/webm'
+}
+
+export interface OnlineTrack {
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number | null;
+  thumbnailUrl: string | null;
+  url: string;                // https://music.youtube.com/watch?v=...
+}
+
+export interface OnlineAlbum {
+  browseId: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  thumbnailUrl: string | null;
+}
+
+export interface OnlineArtist {
+  browseId: string;
+  name: string;
+  subscribers: string | null;
+  thumbnailUrl: string | null;
+}
+
+export interface OnlineSearchResult {
+  query: string;
+  songs: OnlineTrack[];
+  albums: OnlineAlbum[];
+  artists: OnlineArtist[];
+}
+
+export interface OnlineStreamPlayResult {
+  videoId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationMs: number | null;
+  thumbnailUrl: string | null;
+  engine: OnlineStreamEngine;
+}
+```
+
 ---
 
 > **Paquete de biblioteca (`.cxpack`):** ZIP con `cx-library.json` (manifiesto: metadatos de usuario, playlists e imágenes propias de álbum/artista, con rutas relativas), `music/…` (audio, `.lrc`/`.txt` e imágenes de carpeta) y `covers/…`. `library_import_pack` lo extrae en `destDir`, registra `destDir/music` como biblioteca local, la escanea y restaura metadatos e imágenes sin tocar los ajustes ni otras carpetas.
@@ -959,6 +1045,8 @@ Cambios en comandos existentes (retrocompatibles):
 | `library_remove_tracks` | `{ ids: number[] }` | `number` *(filas borradas; **nunca** borra archivos del disco. Las pistas se quitan también de la cola, salvo la que está sonando; si cambia la cola se emite `queue://changed`. Añadido el 2026-12-03, aprobado por el usuario)* |
 | `library_analyze_loudness` | `{ trackIds?: number[] \| null, onlyMissing: boolean }` | `void` *(asíncrono: progreso por `loudness://progress`)* |
 | `library_cancel_loudness` | *(sin argumentos)* | `void` |
+| `library_counts` | *(sin argumentos)* | `LibraryCounts` *(conteo total y favoritos de la biblioteca en una sola consulta. Añadido el 2026-12-17, aprobado por el usuario)* |
+| `tracks_query_ids` | `{ params: TracksQueryParams }` | `number[]` *(solo IDs ordenados según `params`; con `limit <= 0` devuelve todos. Añadido el 2026-12-17, aprobado por el usuario)* |
 | `history_query` | `HistoryQueryParams` | `HistoryQueryResult` |
 | `history_delete` | `{ eventIds: number[] }` | `number` *(recalcula `play_count`, `skip_count` y `last_played_at` afectados)* |
 | `stats_top_tracks` | `StatsRangeParams & { limit: number }` | `TopTrack[]` |
@@ -1010,6 +1098,21 @@ Cambios en comandos existentes (retrocompatibles):
 | `track_metadata_search` | `{ id: number, query?: string \| null }` *(sin `query`: usa título y artista de la pista)* | `MetadataCandidate[]` *(máx. 8, ordenados por `score` desc.)* |
 | `track_metadata_apply` | `{ id: number, candidate: MetadataCandidate, options: MetadataApplyOptions }` | `TrackDetail` |
 | `tracks_metadata_autofill` | `{ ids: number[], options: MetadataApplyOptions }` *(aplica el mejor candidato solo si `score >= 0.8`)* | `MetadataAutofillResult` *(progreso por `metadata://progress`)* |
+| `stats_daily_activity` | `{ days?: number }` *(1..730, defecto 365)* | `DailyActivityResult` *(`{ days: { day, plays, listenedMs }[], currentStreakDays, longestStreakDays, activeDays }`. Añadido el 2026-12-19, aprobado por el usuario)* |
+| `library_storage_summary` | *(sin argumentos)* | `LibraryStorageSummary` *(`{ totalTracks, totalDurationMs, totalBytes, losslessTracks, losslessPct, codecs: { codec, count, bytes }[] }`. Añadido el 2026-12-19, aprobado por el usuario)* |
+
+### 3.4 Comandos v6 (Híbrido Mochy, aprobado por el usuario)
+
+| Comando | Argumentos JS (`invoke`) | Retorno (`Promise<T>`) |
+|---|---|---|
+| `lyrics_fetch_rich` | `{ id: number, fetchOnline?: boolean, provider?: string \| null }` | `RichLyricsData` *(cascada local → Better Lyrics → LyricsPlus → LRCLIB → lrc.red, o proveedor explícito; guarda LRC extendido en SQLite para pistas locales)* |
+| `artwork_get_animated` | `{ id: number, fetchOnline?: boolean }` | `AnimatedCoverResult` *(local `cover.mp4`/`cover.webm` o caché LRU de portadas animadas online)* |
+| `online_search` | `{ query: string, filter?: 'all' \| 'songs' \| 'albums' \| 'artists' \| null }` | `OnlineSearchResult` *(InnerTube nativo `WEB_REMIX`, lazy; bloqueado si `onlineEnabled === false`)* |
+| `online_get_artist` | `{ browseId: string }` | `OnlineSearchResult` *(canciones y álbumes del artista vía InnerTube)* |
+| `online_get_album` | `{ browseId: string }` | `OnlineTrack[]` *(pistas del álbum vía InnerTube)* |
+| `online_play_stream` | `{ track: OnlineTrack, engineOverride?: OnlineStreamEngine \| null }` | `OnlineStreamPlayResult` *(resuelve stream con `yt-dlp` o `innertube` y reproduce vía `StreamBuffer` en `cx-audio`)* |
+| `online_download_track` | `{ track: OnlineTrack, destDir?: string \| null }` | `DownloadItem[]` *(envía la pista online a la cola de descargas `downloads/` para guardarla en biblioteca local)* |
+| `track_delete_file` | `{ id: number }` | `boolean` *(elimina del disco y de SQLite/cola/playlists una pista local tras confirmación explícita del usuario)* |
 
 ---
 

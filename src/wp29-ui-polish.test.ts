@@ -94,31 +94,29 @@ describe('WP29: Pulido UI (centrado Play, Jersey 25, colapsables, logos y Player
     });
   });
 
-  describe('c) Paneles colapsables con animación en NowPlayingView.svelte', () => {
-    it('Los paneles "Enlaces y perfiles" y "Bucle A–B / Sleep Timer" inician minimizados con runes $state(false)', () => {
-      expect(nowPlayingSvelte).toContain('let linksExpanded = $state(false);');
-      expect(nowPlayingSvelte).toContain('let toolsExpanded = $state(false);');
-      expect(nowPlayingSvelte).toContain('aria-expanded={linksExpanded}');
-      expect(nowPlayingSvelte).toContain('aria-expanded={toolsExpanded}');
-      expect(nowPlayingSvelte).toContain('Enlaces y perfiles');
-      expect(nowPlayingSvelte).toContain('Bucle A–B / Sleep Timer');
+  describe('c) Utilidades compactas y popovers en NowPlayingView.svelte', () => {
+    it('Oculta enlaces cuando la pista no tiene y gestiona popovers de A–B / Sleep / Enlaces con $state(false)', () => {
+      expect(nowPlayingSvelte).toContain('let linksMenuOpen = $state(false);');
+      expect(nowPlayingSvelte).toContain('let abPopoverOpen = $state(false);');
+      expect(nowPlayingSvelte).toContain('let sleepPopoverOpen = $state(false);');
+      expect(nowPlayingSvelte).toContain('{#if activeLinks.length > 0}');
+      expect(nowPlayingSvelte).toContain('aria-expanded={abPopoverOpen}');
+      expect(nowPlayingSvelte).toContain('aria-expanded={sleepPopoverOpen}');
     });
 
-    it('Anima apertura/cierre con grid-template-rows, opacity y rotación de chevron respetando prefers-reduced-motion', () => {
-      expect(nowPlayingSvelte).toContain('grid-template-rows: 0fr;');
-      expect(nowPlayingSvelte).toContain('grid-template-rows: 1fr;');
-      expect(nowPlayingSvelte).toContain('transform: rotate(180deg);');
-      expect(nowPlayingSvelte).toContain('<Icon name="chevron-down"');
-      expect(nowPlayingSvelte).toMatch(
-        /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.collapsible-body[\s\S]*?\.collapsible-chevron/,
-      );
+    it('Usa pills compactas con popovers ligeros respetando prefers-reduced-motion', () => {
+      expect(nowPlayingSvelte).toContain('class="compact-tools-strip"');
+      expect(nowPlayingSvelte).toContain('class="compact-tool-popover"');
+      expect(nowPlayingSvelte).toContain('role="dialog" aria-label="Bucle A–B"');
+      expect(nowPlayingSvelte).toContain('role="dialog" aria-label="Sleep Timer"');
+      expect(nowPlayingSvelte).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
     });
 
-    it('Muestra indicadores compactos cuando los paneles están minimizados', () => {
-      expect(nowPlayingSvelte).toContain('{#if !linksExpanded}');
-      expect(nowPlayingSvelte).toContain('{linksCountLabel}');
-      expect(nowPlayingSvelte).toContain('{#if !toolsExpanded}');
-      expect(nowPlayingSvelte).toContain('toolsSummaryParts');
+    it('Muestra indicadores compactos de Bucle A–B, Sleep Timer y plataforma con icono', () => {
+      expect(nowPlayingSvelte).toContain('{abSummaryLabel}');
+      expect(nowPlayingSvelte).toContain('formatSleepRemaining');
+      expect(nowPlayingSvelte).toContain('resolvePlatformIcon(link.platform, link.url)');
+      expect(nowPlayingSvelte).toContain('formatPlatformName(link.platform, link.url)');
     });
   });
 

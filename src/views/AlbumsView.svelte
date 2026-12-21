@@ -3,6 +3,7 @@
   import { formatDuration } from '../lib/mock/data';
   import { coverSrc } from '../lib/ipc';
   import Icon from '../lib/components/Icon.svelte';
+  import VirtualGrid from '../lib/components/VirtualGrid.svelte';
 
   interface Props {
     albums: AlbumSummary[];
@@ -76,9 +77,15 @@
       </p>
     </div>
   {:else}
-    <!-- Cuadrícula neumórfica responsiva -->
-    <div class="albums-grid" aria-label="Lista de álbumes">
-      {#each filteredAlbums as album (album.album)}
+    <!-- Cuadrícula neumórfica virtualizada de álbumes -->
+    <VirtualGrid
+      items={filteredAlbums}
+      minColWidth={176}
+      gap={24}
+      squareExtraHeight={122}
+      ariaLabel="Lista de álbumes"
+    >
+      {#snippet children({ item: album })}
         {@const artworkSrc = resolveArtworkSrc(album.artworkPath)}
         <div
           class="album-card"
@@ -97,7 +104,13 @@
           <!-- Portada del Álbum con botón flotante de Play -->
           <div class="album-cover-frame">
             {#if artworkSrc}
-              <img src={artworkSrc} alt={album.album} class="album-cover-img" loading="lazy" />
+              <img
+                src={artworkSrc}
+                alt={album.album}
+                class="album-cover-img"
+                loading="lazy"
+                decoding="async"
+              />
             {:else}
               <div class="album-cover-placeholder">
                 <Icon name="disc" size={52} />
@@ -157,8 +170,8 @@
             </div>
           </div>
         </div>
-      {/each}
-    </div>
+      {/snippet}
+    </VirtualGrid>
   {/if}
 </div>
 
@@ -168,9 +181,9 @@
     flex-direction: column;
     height: 100%;
     width: 100%;
-    padding: var(--space-5) var(--space-6);
+    padding: var(--space-5) var(--space-6) 0;
     box-sizing: border-box;
-    overflow-y: auto;
+    overflow: hidden;
     user-select: none;
     background-color: var(--surface);
   }
@@ -256,14 +269,6 @@
     color: var(--text-primary);
   }
 
-  /* Grid neumórfica de álbumes */
-  .albums-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-    gap: var(--space-5);
-    padding-bottom: var(--space-6);
-  }
-
   .album-card {
     display: flex;
     flex-direction: column;
@@ -275,6 +280,7 @@
     box-sizing: border-box;
     transition: transform var(--dur-fast) var(--ease-out);
     position: relative;
+    contain: layout style;
   }
 
   .album-card:hover {
