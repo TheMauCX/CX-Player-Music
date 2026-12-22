@@ -20,7 +20,7 @@ ecualizador paramétrico, estadísticas, letras karaoke y servidor propio para t
 
 Instalador de unos 8 MB · sin cuentas · sin anuncios · sin telemetría
 
-<img src="docs/screenshots/biblioteca.jpg" alt="Biblioteca de CX Player en estilo neumórfico oscuro" width="860" />
+<img src="docs/screenshots/inicio.jpg" alt="Vista de Inicio de CX Player en estilo neumórfico oscuro" width="860" />
 
 </div>
 
@@ -28,13 +28,15 @@ Instalador de unos 8 MB · sin cuentas · sin anuncios · sin telemetría
 
 ## Tres estilos, claro y oscuro
 
-Cambia toda la apariencia sin tocar tu biblioteca: **Neumórfico**, **Retro JP** y **B&W editorial**, cada uno en modo claro y oscuro, con alto contraste y movimiento reducido.
+Cambia toda la apariencia sin tocar tu biblioteca: **Neumórfico CX**, **Retro JP** y **B&W editorial**, cada uno en modo claro y oscuro, con alto contraste y movimiento reducido.
+
+|                                     Neumorfismo CX · Ahora suena                                      |                                          Retro JP · Ahora suena                                          |                                       B&W editorial · Ahora suena                                       |
+| :---------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------: |
+| <img src="docs/screenshots/ahora-suena.jpg" alt="Ahora suena en estilo Neumorfismo CX" width="280" /> | <img src="docs/screenshots/ahora-suena-retro-jp.jpg" alt="Ahora suena en estilo Retro JP" width="280" /> | <img src="docs/screenshots/ahora-suena-bw.jpg" alt="Ahora suena en estilo B&W editorial" width="280" /> |
 
 |                                               Retro JP · Géneros                                                |                                               B&W · CX Wrapped                                               |
 | :-------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------: |
 | <img src="docs/screenshots/generos-retro-jp.jpg" alt="Vista de géneros en estilo Retro JP claro" width="420" /> | <img src="docs/screenshots/wrapped-bw.jpg" alt="Resumen anual CX Wrapped en estilo B&W claro" width="420" /> |
-
-<sub>Las capturas usan datos de demostración.</sub>
 
 ---
 
@@ -46,19 +48,43 @@ Cambia toda la apariencia sin tocar tu biblioteca: **Neumórfico**, **Retro JP**
 - Reproduce en tiempo real con **StreamBuffer** dedicado, cola de reproducción online integrada en el cajón de cola y soporte para **portadas animadas y videoclips 720p** sincronizados.
 - Descarga pistas y playlists completas de YouTube (M4A/AAC) con opción de crear automáticamente la playlist en tu biblioteca.
 
+<div align="center">
+<img src="docs/screenshots/explorar-online.jpg" alt="Explorar Online en CX Player con InnerTube" width="860" />
+</div>
+
 **🌌 Modo inmersivo dinámico**
 
 - Fondo animado **frosted glass** que reacciona a los colores de la portada y a la energía de la canción (siempre oscuro cinematográfico).
 - Letras sincronizadas palabra por palabra con desenfoque progresivo y selección de proveedor (**Better Lyrics**, **LyricsPlus**, **LRCLIB**, **lrc.red**), además de opción para ocultar/mostrar letras desde el menú.
 - Alineación unificada de la barra superior entre los modos **Disco**, **Letras** e **Inmersivo**.
 
+|                                              Modo Inmersivo · Portada                                              |                                            Modo Inmersivo · Letras palabra por palabra                                            |
+| :----------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------: |
+| <img src="docs/screenshots/inmersivo-portada.jpg" alt="Modo Inmersivo con portada y fondo dinámico" width="420" /> | <img src="docs/screenshots/inmersivo-letras.jpg" alt="Modo Inmersivo con letras sincronizadas palabra por palabra" width="420" /> |
+
+**🎛️ Visualizadores renovados**
+
+- Nuevos escenarios en tiempo real reactivos al audio FFT (**Wired**, **Retro TV**, **Trip** y **Dimension Glitch**) junto con los clásicos Halo, Ondas y Barras.
+
+|                                           Wired                                            |                                                     Retro TV                                                     |
+| :----------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------: |
+| <img src="docs/screenshots/visualizador-wired.jpg" alt="Visualizador Wired" width="420" /> |         <img src="docs/screenshots/visualizador-retro-tv.jpg" alt="Visualizador Retro TV" width="420" />         |
+|                                            Trip                                            |                                                 Dimension Glitch                                                 |
+|  <img src="docs/screenshots/visualizador-trip.jpg" alt="Visualizador Trip" width="420" />  | <img src="docs/screenshots/visualizador-dimension-glitch.jpg" alt="Visualizador Dimension Glitch" width="420" /> |
+
 **🎨 Rediseño de interfaz y personalización**
 
 - Nueva vista de **Inicio** predeterminada al abrir la app (al abrir un archivo de audio externo va directo a **Ahora suena**).
 - Nuevo grupo colapsable **Catálogo** (Álbumes, Artistas, Géneros y Años) en el menú lateral con respuesta fluida a clic y hover.
 - Editor de **columnas visibles** en Ajustes → Biblioteca, redimensionamiento de columnas y ordenamiento persistente por fecha de modificación.
-- **Visualizadores renovados** (Wired, Retro TV, Trippy, Dimension Glitch) y **animaciones fluidas de interfaz** aceleradas por GPU (desactivables en Ajustes).
+- **Animaciones fluidas de interfaz** aceleradas por GPU (desactivables en Ajustes).
 - Utilidades compactas de **Enlaces**, **Bucle A–B** y **Sleep Timer** en popovers ligeros y menú contextual responsivo con scroll y eliminación directa de archivos del PC con confirmación.
+
+|                                                  Biblioteca Musical                                                  |                                          Playlists y filtros                                           |
+| :------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------: |
+|           <img src="docs/screenshots/biblioteca.jpg" alt="Biblioteca Musical en CX Player" width="420" />            | <img src="docs/screenshots/playlist.jpg" alt="Vista de Playlist con filtros y columnas" width="420" /> |
+|                                                   Detalle de álbum                                                   |                                                Ajustes                                                 |
+| <img src="docs/screenshots/album-detalle.jpg" alt="Vista de detalle de álbum con Catálogo desplegado" width="420" /> | <img src="docs/screenshots/ajustes.jpg" alt="Ajustes de apariencia y estilos visuales" width="420" />  |
 
 ---
 
