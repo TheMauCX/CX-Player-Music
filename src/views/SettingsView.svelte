@@ -1581,8 +1581,8 @@
               <span class="version-tag">{installedVersionLabel}</span>
             </div>
             <p class="about-desc">
-              Reproductor personal de audio para Windows con sonido de alta fidelidad, organización
-              fluida y estética neumórfica artesanal.
+              Reproductor de música para Windows con motor de audio Hi-Fi, tres estilos visuales,
+              modo inmersivo con letras sincronizadas, visualizadores FFT y Explorar Online.
             </p>
             <div class="about-credits">
               <StarIndicator active size={14} />

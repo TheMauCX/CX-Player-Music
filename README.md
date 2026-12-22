@@ -42,6 +42,8 @@ Cambia toda la apariencia sin tocar tu biblioteca: **Neumórfico CX**, **Retro J
 
 ## ✨ Novedades de la versión 1.5
 
+> **Parche `v1.5.1`:** optimización fuerte del **Modo Inmersivo** (fondo pre-desenfocado en `<canvas>` 48×48 y animación limitada a 12 FPS), reduciendo el uso de GPU en WebView2 de **~86% → ~11%**, CPU de **5.0% → 1.5%** y RAM a la mitad sin perder calidad visual. También se actualizó la tarjeta «Acerca de» dentro de Ajustes.
+
 **☁️ Explorar Online (híbrido InnerTube + yt-dlp)**
 
 - Busca música en directo con **YouTube Music InnerTube** (búsqueda rápida, sugerencias de autocompletado en vivo e historial reciente en desplegable) sin interferir con tu biblioteca local.

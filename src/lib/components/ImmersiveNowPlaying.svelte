@@ -8,14 +8,7 @@
     TrackDetail,
     TrackRow,
   } from '../ipc/types';
-  import {
-    artworkGetAnimated,
-    coverSrc,
-    listenVizBands,
-    lyricsFetchRich,
-    videoSrc,
-    vizAcquire,
-  } from '../ipc';
+  import { artworkGetAnimated, coverSrc, lyricsFetchRich, videoSrc } from '../ipc';
   import {
     getPreferredLyricsProvider,
     LYRICS_PROVIDERS,
@@ -86,7 +79,7 @@
   let isDraggingProgress = $state(false);
   let dragPositionMs = $state<number | null>(null);
   let lyricsViewport = $state<HTMLDivElement | null>(null);
-  let dynamicBgStageEl = $state<HTMLDivElement | null>(null);
+  let blurredBgUrl = $state<string | null>(null);
   let showVolumePopover = $state(false);
   let showLyricsMenu = $state(false);
   let lyricsVisible = $state(true);
@@ -327,56 +320,55 @@
     }
   });
 
-  // Pide interpolación suave a 60 fps mientras suena para el barrido letra por letra estilo ytm-rs.
+  // Pide interpolación suave solo mientras las letras palabra por palabra estén visibles.
   $effect(() => {
-    if (!isPlaying || !richLyrics?.wordSynced) return;
+    if (!isPlaying || !showLyricsColumn || !richLyrics?.wordSynced) return;
     return playerStore.requestSmoothPosition();
   });
 
-  // Reactividad musical del Dynamic Background (modula escala, brillo y ritmo sin re-renders Svelte)
+  // Pre-calcula el fondo desenfocado UNA sola vez por canción en un canvas 48x48 (0 filtros CSS en GPU por frame)
   $effect(() => {
-    const stage = dynamicBgStageEl;
-    if (!stage || typeof window === 'undefined') return;
-    const reducedMotion =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!isPlaying || reducedMotion) {
-      stage.style.setProperty('--bg-energy', '0');
+    const src = artworkSrc;
+    if (!src || typeof document === 'undefined') {
+      blurredBgUrl = null;
       return;
     }
 
     let cancelled = false;
-    let unlisten: (() => void) | null = null;
-    let releaseViz: (() => void) | null = null;
-    let smoothEnergy = 0;
-
-    void vizAcquire('immersive-dynamic-bg').then((fn) => {
-      if (cancelled) fn();
-      else releaseViz = fn;
-    });
-
-    void listenVizBands((bands) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
       if (cancelled) return;
-      let sum = 0;
-      const n = Math.min(24, bands.length);
-      for (let i = 0; i < n; i += 1) {
-        sum += bands[i] ?? 0;
+      try {
+        const size = 48;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          blurredBgUrl = null;
+          return;
+        }
+        ctx.filter = 'blur(4px) saturate(2.35) brightness(0.96)';
+        ctx.drawImage(img, -6, -6, size + 12, size + 12);
+        blurredBgUrl = canvas.toDataURL('image/png');
+      } catch {
+        // Fallback si CORS bloquea toDataURL
+        blurredBgUrl = null;
       }
-      const raw = n > 0 ? Math.min(1, (sum / n) * 2.1) : 0;
-      smoothEnergy += (raw - smoothEnergy) * 0.16;
-      stage.style.setProperty('--bg-energy', smoothEnergy.toFixed(3));
-    }).then((fn) => {
-      if (cancelled) fn();
-      else unlisten = fn;
-    });
+    };
+    img.onerror = () => {
+      if (!cancelled) blurredBgUrl = null;
+    };
+    img.src = src;
 
     return () => {
       cancelled = true;
-      unlisten?.();
-      releaseViz?.();
-      stage.style.setProperty('--bg-energy', '0');
     };
   });
+
+  // Nota: no suscribimos FFT en el contenedor raíz del modo inmersivo para no mantener
+  // la transición CSS de `transform` activa a 144-240 Hz de forma ininterrumpida en GPU.
 
   const activeLineIndex = $derived.by(() => {
     const lines = richLyrics?.lines ?? [];
@@ -539,12 +531,12 @@
   class:is-playing={isPlaying}
   use:wheelVolume={{ value: volume, onChange: onVolumeChange }}
 >
-  <!-- Fondo dinámico animado estilo YouTube Music Dynamic Theme 4.0 (siempre oscuro cinematográfico) -->
+  <!-- Fondo dinámico pre-desenfocado en canvas 48x48 (1 capa animada a baja frecuencia para mínimo GPU) -->
   {#if artworkSrc}
-    <div class="dynamic-bg-stage" bind:this={dynamicBgStageEl} aria-hidden="true">
-      <div class="ambient-backdrop layer-a" style="background-image: url('{artworkSrc}')"></div>
-      <div class="ambient-backdrop layer-b" style="background-image: url('{artworkSrc}')"></div>
-      <div class="ambient-backdrop layer-c" style="background-image: url('{artworkSrc}')"></div>
+    {@const bgUrl = blurredBgUrl ?? artworkSrc}
+    <div class="dynamic-bg-stage" class:has-baked-bg={Boolean(blurredBgUrl)} aria-hidden="true">
+      <div class="ambient-backdrop layer-static" style="background-image: url('{bgUrl}')"></div>
+      <div class="ambient-backdrop layer-a" style="background-image: url('{bgUrl}')"></div>
     </div>
   {/if}
   <div class="ambient-scrim"></div>
@@ -752,7 +744,10 @@
             onpointercancel={handleProgressPointerUp}
           >
             <div class="slim-progress-bar">
-              <span class="slim-progress-fill" style="width: {progressPct}%"></span>
+              <span
+                class="slim-progress-fill"
+                style="transform: scaleX({(progressPct / 100).toFixed(4)})"
+              ></span>
             </div>
             <span class="slim-progress-thumb" style="left: {progressPct}%"></span>
           </div>
@@ -983,85 +978,53 @@
 
   .dynamic-bg-stage {
     position: absolute;
-    inset: -14%;
+    inset: 0;
     overflow: hidden;
+    contain: strict;
     pointer-events: none;
     z-index: 0;
-    --bg-energy: 0;
-    transform: scale(calc(1 + var(--bg-energy, 0) * 0.06));
-    filter: brightness(calc(0.95 + var(--bg-energy, 0) * 0.25))
-      saturate(calc(1.15 + var(--bg-energy, 0) * 0.45));
-    transition:
-      transform 140ms linear,
-      filter 140ms linear;
   }
 
+  /* 1 sola capa animada + 1 capa base estática: ~3.3x menos píxeles sombreados por frame */
   .ambient-backdrop {
     position: absolute;
-    inset: -24%;
+    inset: -14%;
     background-size: cover;
     background-position: center;
     pointer-events: none;
-    will-change: transform;
+  }
+
+  .dynamic-bg-stage:not(.has-baked-bg) .ambient-backdrop {
+    filter: blur(18px) saturate(2.1) brightness(0.92);
+  }
+
+  .ambient-backdrop.layer-static {
+    inset: 0;
+    opacity: 0.95;
   }
 
   .ambient-backdrop.layer-a {
-    filter: blur(72px) saturate(2.15) brightness(0.78);
-    opacity: 0.92;
-    animation: dynamic-bg-drift-a 26s ease-in-out infinite alternate;
+    opacity: 0.58;
+    transform: scale(1.12);
+    will-change: transform;
+    /* steps(360) = 12 FPS en un drift muy lento de 30s: evita bloquear el compositor a 144-240 Hz */
+    animation: dynamic-bg-drift-a 30s steps(360, end) infinite alternate;
     animation-play-state: paused;
   }
 
-  .ambient-backdrop.layer-b {
-    filter: blur(92px) saturate(2.35) brightness(0.68);
-    opacity: 0.68;
-    mix-blend-mode: screen;
-    animation: dynamic-bg-drift-b 34s ease-in-out infinite alternate;
-    animation-play-state: paused;
-  }
-
-  .ambient-backdrop.layer-c {
-    filter: blur(110px) saturate(2.5) hue-rotate(16deg) brightness(0.6);
-    opacity: 0.46;
-    mix-blend-mode: color-dodge;
-    animation: dynamic-bg-drift-c 42s linear infinite;
-    animation-play-state: paused;
-  }
-
-  .immersive-shell.is-playing .ambient-backdrop {
+  .immersive-shell.is-playing .ambient-backdrop.layer-a {
     animation-play-state: running;
   }
 
   @keyframes dynamic-bg-drift-a {
     0% {
-      transform: scale(1.22) rotate(0deg) translate3d(-6%, -4%, 0);
+      transform: scale(1.08) rotate(0deg) translate3d(-3%, -2%, 0);
     }
     50% {
-      transform: scale(1.38) rotate(18deg) translate3d(7%, 5%, 0);
+      transform: scale(1.18) rotate(10deg) translate3d(3%, 2%, 0);
     }
     100% {
-      transform: scale(1.26) rotate(-14deg) translate3d(-4%, 7%, 0);
-    }
-  }
-
-  @keyframes dynamic-bg-drift-b {
-    0% {
-      transform: scale(1.28) rotate(12deg) translate3d(7%, -5%, 0);
-    }
-    50% {
-      transform: scale(1.18) rotate(-20deg) translate3d(-8%, 4%, 0);
-    }
-    100% {
-      transform: scale(1.4) rotate(10deg) translate3d(5%, 8%, 0);
-    }
-  }
-
-  @keyframes dynamic-bg-drift-c {
-    0% {
-      transform: scale(1.3) rotate(0deg);
-    }
-    100% {
-      transform: scale(1.3) rotate(360deg);
+      transform: scale(1.1) rotate(-8deg) translate3d(-2%, 3%, 0);
     }
   }
 
@@ -1071,7 +1034,6 @@
     }
     .dynamic-bg-stage {
       transform: none;
-      filter: none;
     }
   }
 
@@ -1079,12 +1041,11 @@
     position: absolute;
     inset: 0;
     z-index: 1;
-    backdrop-filter: blur(26px) saturate(1.35);
     background: radial-gradient(
       ellipse at 35% 42%,
-      color-mix(in srgb, var(--immersive-scrim) 24%, transparent) 0%,
-      color-mix(in srgb, var(--immersive-scrim) 54%, transparent) 66%,
-      color-mix(in srgb, var(--immersive-scrim) 78%, transparent) 100%
+      color-mix(in srgb, var(--immersive-scrim) 18%, transparent) 0%,
+      color-mix(in srgb, var(--immersive-scrim) 44%, transparent) 66%,
+      color-mix(in srgb, var(--immersive-scrim) 68%, transparent) 100%
     );
     pointer-events: none;
   }
@@ -1523,9 +1484,12 @@
 
   .slim-progress-fill {
     display: block;
+    width: 100%;
     height: 100%;
     border-radius: var(--radius-round);
     background-color: var(--dyn-accent);
+    transform-origin: left center;
+    will-change: transform;
   }
 
   .slim-progress-thumb {
@@ -1654,8 +1618,9 @@
     filter: blur(0);
     opacity: 1;
     color: color-mix(in srgb, var(--text-primary) 58%, transparent);
-    transform: scale(1.03);
+    transform: translateZ(0) scale(1.03);
     transform-origin: left center;
+    contain: layout style;
   }
 
   .lyric-line-btn.dist-1 {
@@ -1697,13 +1662,6 @@
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    transition: filter 160ms ease-out;
-  }
-
-  .lyric-word.is-word-past,
-  .lyric-word.is-word-active {
-    filter: drop-shadow(0 0 12px color-mix(in srgb, var(--text-primary) 42%, transparent))
-      drop-shadow(0 0 24px color-mix(in srgb, var(--dyn-accent) 36%, transparent));
   }
 
   .lyrics-empty-state {
