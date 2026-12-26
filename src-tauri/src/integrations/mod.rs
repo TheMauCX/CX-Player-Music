@@ -244,7 +244,20 @@ fn scrobble_loop<R: tauri::Runtime>(
     }
 }
 
-/// Instantánea del reproductor para Discord (sin tocar SQLite salvo al cambiar de pista).
+fn label_for_platform(platform: &str) -> String {
+    match platform.trim().to_ascii_lowercase().as_str() {
+        "youtube" => "Escuchar en YouTube".to_string(),
+        "spotify" => "Escuchar en Spotify".to_string(),
+        "soundcloud" => "Escuchar en SoundCloud".to_string(),
+        "bandcamp" => "Escuchar en Bandcamp".to_string(),
+        "apple-music" | "apple_music" | "applemusic" | "apple" => {
+            "Escuchar en Apple Music".to_string()
+        }
+        _ => "Abrir enlace".to_string(),
+    }
+}
+
+/// Instantánea del reproductor para Discord (soporta local y Explorar Online; sin tocar SQLite salvo al cambiar de pista).
 fn playback_snapshot<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     cache: &mut Option<TrackMeta>,
@@ -259,30 +272,53 @@ fn playback_snapshot<R: tauri::Runtime>(
     let duration_ms = state.duration_ms.lock().ok().and_then(|d| *d);
     let position_ms = state.last_position_ms.lock().map(|p| *p).unwrap_or(0);
 
-    let track = track_id.and_then(|id| {
+    let track = if let Some(id) = track_id {
         if cache.as_ref().map(|t| t.track_id) != Some(id) {
             *cache = state
                 .db
                 .read(|conn| repo_tracks::get_track_detail(conn, id))
                 .ok()
-                .map(|d| TrackMeta {
-                    track_id: id,
-                    title: d
-                        .title
-                        .clone()
-                        .filter(|t| !t.trim().is_empty())
-                        .unwrap_or_else(|| {
-                            std::path::Path::new(&d.path)
-                                .file_stem()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("Pista sin título")
-                                .to_string()
-                        }),
-                    artist: d.artist.or(d.album_artist).unwrap_or_default(),
+                .map(|d| {
+                    let link = d
+                        .links
+                        .iter()
+                        .find(|l| l.url.starts_with("https://") || l.url.starts_with("http://"));
+                    TrackMeta {
+                        track_id: id,
+                        title: d
+                            .title
+                            .clone()
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or_else(|| {
+                                std::path::Path::new(&d.path)
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("Pista sin título")
+                                    .to_string()
+                            }),
+                        artist: d.artist.or(d.album_artist).unwrap_or_default(),
+                        album: d.album,
+                        cover_url: None,
+                        external_url: link.map(|l| l.url.clone()),
+                        external_label: link.map(|l| label_for_platform(&l.platform)),
+                    }
                 });
         }
         cache.clone()
-    });
+    } else if let Some(online) = crate::online::resolver::active_online_metadata() {
+        let yt_url = format!("https://music.youtube.com/watch?v={}", online.video_id);
+        Some(TrackMeta {
+            track_id: -1,
+            title: online.title,
+            artist: online.artist,
+            album: online.album,
+            cover_url: online.thumbnail_url,
+            external_url: Some(yt_url),
+            external_label: Some("Escuchar en YouTube".to_string()),
+        })
+    } else {
+        None
+    };
     PlaybackSnapshot {
         playing,
         track,

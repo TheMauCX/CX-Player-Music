@@ -807,8 +807,9 @@ pub async fn run_blocked_stream_workers(
         return;
     };
 
-    let mut handles = Vec::with_capacity(4);
-    for _ in 0..4 {
+    // 2 workers reducen throttling / 403 en pistas con menor tráfico del CDN de YouTube.
+    let mut handles = Vec::with_capacity(2);
+    for _ in 0..2 {
         let client_w = client.clone();
         let url_w = url.clone();
         let buf_w = Arc::clone(&buffer);
@@ -819,7 +820,7 @@ pub async fn run_blocked_stream_workers(
                 };
                 let range_hdr = format!("bytes={start}-{end}");
                 let mut ok_bytes: Option<Vec<u8>> = None;
-                for attempt in 0..4u32 {
+                for attempt in 0..5u32 {
                     if !is_generation_active(generation) || buf_w.is_cancelled() {
                         break;
                     }
@@ -829,7 +830,7 @@ pub async fn run_blocked_stream_workers(
                         .send()
                         .await
                     {
-                        Ok(r) if r.status().is_success() => {
+                        Ok(r) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => {
                             if let Ok(b) = r.bytes().await {
                                 if !b.is_empty() {
                                     ok_bytes = Some(b.to_vec());
@@ -837,9 +838,33 @@ pub async fn run_blocked_stream_workers(
                                 }
                             }
                         }
-                        _ => {}
+                        Ok(r) if r.status() == reqwest::StatusCode::OK => {
+                            if let Ok(b) = r.bytes().await {
+                                let s = usize::try_from(start).unwrap_or(usize::MAX);
+                                if s < b.len() {
+                                    let e = usize::try_from(end.saturating_add(1))
+                                        .unwrap_or(b.len())
+                                        .min(b.len());
+                                    ok_bytes = Some(b[s..e].to_vec());
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(r) => {
+                            eprintln!(
+                                "Advertencia: BlockedStream bloque {idx} ({range_hdr}) HTTP {} (intento {})",
+                                r.status(),
+                                attempt + 1
+                            );
+                        }
+                        Err(err) => {
+                            eprintln!(
+                                "Advertencia: BlockedStream bloque {idx} ({range_hdr}) error: {err} (intento {})",
+                                attempt + 1
+                            );
+                        }
                     }
-                    tokio::time::sleep(Duration::from_millis(220 * u64::from(attempt + 1))).await;
+                    tokio::time::sleep(Duration::from_millis(250 * u64::from(attempt + 1))).await;
                 }
                 if let Some(b) = ok_bytes {
                     buf_w.put_block(idx, b);
