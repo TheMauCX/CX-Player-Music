@@ -2,6 +2,7 @@
 
 :root,
 [data-theme='dark'] {
+  color-scheme: dark;
   /* 2.1 Marca (invariantes entre temas) */
   --brand-magenta: #c42bdd;
   --brand-magenta-glow: rgba(196, 43, 221, 0.45);
@@ -170,6 +171,7 @@
 }
 
 [data-theme='light'] {
+  color-scheme: light;
   --surface: #e3e2e7;
   --surface-row-hover: #dad9df;
   --surface-row-active: #d5d2dd;
@@ -528,6 +530,40 @@ body {
   font-size: var(--fs-md);
   user-select: none;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Barras de desplazamiento adaptadas al tema (evita la barra blanca nativa de WebView2 en oscuro) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-contrast) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border-contrast);
+  border-radius: var(--radius-round);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-muted);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
 }
 
 [data-style='retro-jp'] h1,

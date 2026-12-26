@@ -56,6 +56,7 @@
     position: relative;
     width: 48px;
     height: 26px;
+    flex-shrink: 0;
     border-radius: 13px;
     border: none;
     outline: none;

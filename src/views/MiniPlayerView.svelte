@@ -82,10 +82,10 @@
         <div class="mini-artist-row" data-tauri-drag-region>
           <span
             class="mini-artist truncate"
-            title={track?.artist ?? 'Elige una pista'}
+            title={track ? track.artist?.trim() || 'Sin artista' : 'Elige una pista'}
             data-tauri-drag-region
           >
-            {track?.artist ?? 'Elige una pista'}
+            {track ? track.artist?.trim() || 'Sin artista' : 'Elige una pista'}
           </span>
           {#if isLoading}
             <span class="mini-loading-tag">Descargando…</span>

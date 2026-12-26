@@ -208,8 +208,11 @@
         {/if}
       </div>
       <div class="track-artist-row">
-        <span class="track-artist" title={track?.artist ?? 'Elige una pista'}>
-          {track?.artist ?? 'Elige una pista'}
+        <span
+          class="track-artist"
+          title={track ? track.artist?.trim() || 'Sin artista' : 'Elige una pista'}
+        >
+          {track ? track.artist?.trim() || 'Sin artista' : 'Elige una pista'}
         </span>
         {#if track?.album}
           <span class="track-separator">·</span>

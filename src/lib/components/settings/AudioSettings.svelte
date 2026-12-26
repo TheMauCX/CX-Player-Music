@@ -539,7 +539,7 @@
     flex-direction: column;
     gap: var(--space-2);
     padding: var(--space-3);
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-panel);
     background-color: var(--surface);
     box-shadow: var(--neu-inset);
   }

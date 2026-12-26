@@ -1122,19 +1122,29 @@ pub fn player_stop<R: tauri::Runtime>(
 }
 
 #[tauri::command]
-pub fn player_seek(state: tauri::State<'_, AppState>, position_ms: u64) -> AppResult<()> {
+pub fn player_seek<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    position_ms: u64,
+) -> AppResult<()> {
     let is_online = state.current_track_id.lock().unwrap().is_none()
         && crate::online::resolver::has_active_online_stream();
     if is_online {
         match crate::online::resolver::handle_online_seek(position_ms) {
             crate::online::resolver::OnlineSeekAction::PromoteAndSeek(full_path) => {
                 *state.last_position_ms.lock().unwrap() = position_ms;
-                let audio = state.audio_engine.lock().unwrap();
-                let _ = audio.send(AudioCommand::SetNext(None));
-                return audio.send(AudioCommand::PlayAt(
-                    full_path,
-                    Duration::from_millis(position_ms),
-                ));
+                let res = {
+                    let audio = state.audio_engine.lock().unwrap();
+                    let _ = audio.send(AudioCommand::SetNext(None));
+                    audio.send(AudioCommand::PlayAt(
+                        full_path,
+                        Duration::from_millis(position_ms),
+                    ))
+                };
+                if res.is_ok() {
+                    crate::os::media_controls::sync_position(&app, position_ms);
+                }
+                return res;
             }
             crate::online::resolver::OnlineSeekAction::Deferred => {
                 // La descarga en segundo plano aún está completándose; el salto se aplicará
@@ -1145,11 +1155,15 @@ pub fn player_seek(state: tauri::State<'_, AppState>, position_ms: u64) -> AppRe
         }
     }
     *state.last_position_ms.lock().unwrap() = position_ms;
-    state
+    let res = state
         .audio_engine
         .lock()
         .unwrap()
-        .send(AudioCommand::Seek(Duration::from_millis(position_ms)))
+        .send(AudioCommand::Seek(Duration::from_millis(position_ms)));
+    if res.is_ok() {
+        crate::os::media_controls::sync_position(&app, position_ms);
+    }
+    res
 }
 
 #[tauri::command]

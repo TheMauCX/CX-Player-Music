@@ -613,7 +613,9 @@
         <div class="metadata-block">
           <h1 class="track-hero-title">{track?.title ?? 'Sin pista seleccionada'}</h1>
           <div class="track-hero-artist-row">
-            <span class="track-hero-artist">{track?.artist ?? 'Elige una canción'}</span>
+            <span class="track-hero-artist"
+              >{track ? track.artist?.trim() || 'Sin artista' : 'Elige una canción'}</span
+            >
             {#if isLoading}
               <span class="loading-badge" title="Descargando pista de la nube">
                 <Icon name="refresh" size={11} class="spin-icon" />
@@ -628,11 +630,15 @@
           </div>
 
           <p class="track-hero-sub">
-            <span>{track?.album ?? 'Álbum'}</span>
-            <span class="dot-sep">•</span>
-            <span>{track?.year ?? '2025'}</span>
-            <span class="dot-sep">•</span>
-            <span>{track?.genre ?? 'Música'}</span>
+            <span>{track ? track.album?.trim() || 'Sin álbum' : 'Álbum'}</span>
+            {#if track?.year}
+              <span class="dot-sep">•</span>
+              <span>{track.year}</span>
+            {/if}
+            {#if track?.genre}
+              <span class="dot-sep">•</span>
+              <span>{track.genre}</span>
+            {/if}
           </p>
 
           <!-- Cápsulas técnicas de telemetría/codec (visibles únicamente en retro-jp) -->

@@ -38,7 +38,24 @@ impl MediaControlsManager {
                     cover_url,
                     duration,
                 };
-                let _ = controls.set_metadata(metadata);
+                let res = controls.set_metadata(metadata);
+                if let Err(err) = res {
+                    eprintln!("Advertencia: error en SMTC set_metadata (con portada): {err}");
+                    if cover_url.is_some() {
+                        let fallback = MediaMetadata {
+                            title,
+                            artist,
+                            album,
+                            cover_url: None,
+                            duration,
+                        };
+                        if let Err(err2) = controls.set_metadata(fallback) {
+                            eprintln!(
+                                "Advertencia: error en SMTC set_metadata (sin portada): {err2}"
+                            );
+                        }
+                    }
+                }
             }
         }
     }
@@ -58,7 +75,9 @@ impl MediaControlsManager {
                         MediaPlayback::Stopped
                     }
                 };
-                let _ = controls.set_playback(playback);
+                if let Err(err) = controls.set_playback(playback) {
+                    eprintln!("Advertencia: error en SMTC set_playback: {err}");
+                }
             }
         }
     }
@@ -152,7 +171,7 @@ pub fn handle_media_control_event<R: Runtime>(app: &AppHandle<R>, event: MediaCo
             let _ = crate::commands::player_stop(app.clone(), state);
         }
         MediaControlEvent::SetPosition(pos) => {
-            let _ = crate::commands::player_seek(state, pos.0.as_millis() as u64);
+            let _ = crate::commands::player_seek(app.clone(), state, pos.0.as_millis() as u64);
         }
         MediaControlEvent::Seek(direction) => {
             let current_pos = *state.last_position_ms.lock().unwrap();
@@ -161,45 +180,178 @@ pub fn handle_media_control_event<R: Runtime>(app: &AppHandle<R>, event: MediaCo
                 SeekDirection::Forward => current_pos.saturating_add(step),
                 SeekDirection::Backward => current_pos.saturating_sub(step),
             };
-            let _ = crate::commands::player_seek(state, target);
+            let _ = crate::commands::player_seek(app.clone(), state, target);
         }
         _ => {}
     }
 }
 
-/// Sincroniza el estado actual del reproductor con los controles SMTC.
+/// Convierte una ruta local (o nombre relativo en caché) o URL remota en una `cover_url` válida
+/// para `souvlaki` 0.9.x en Windows.
+///
+/// Importante: en Windows, `souvlaki` hace `url.trim_start_matches("file://")` y pasa el resto
+/// literalmente a `StorageFile::GetFileFromPathAsync(...)`. Por eso para archivos locales se
+/// debe usar `file://C:\ruta\con\barras\invertidas.jpg` (sin `/` inicial ni percent-encoding);
+/// para URLs remotas se conserva `https://...`.
+fn resolve_smtc_cover_url(raw: &str, cache_dir: &std::path::Path) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return Some(trimmed.to_string());
+    }
+
+    let stripped = if let Some(rest) = trimmed.strip_prefix("file:///") {
+        rest
+    } else if let Some(rest) = trimmed.strip_prefix("file://") {
+        rest
+    } else {
+        trimmed
+    };
+
+    let path = std::path::Path::new(stripped);
+    let resolved = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cache_dir.join(path)
+    };
+    Some(encode_souvlaki_file_url(&resolved))
+}
+
+#[cfg(target_os = "windows")]
+fn encode_souvlaki_file_url(path: &std::path::Path) -> String {
+    let win_path = path.to_string_lossy().replace('/', "\\");
+    format!("file://{win_path}")
+}
+
+#[cfg(not(target_os = "windows"))]
+fn encode_souvlaki_file_url(path: &std::path::Path) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    if normalized.starts_with('/') {
+        format!("file://{normalized}")
+    } else {
+        format!("file:///{normalized}")
+    }
+}
+
+/// Re-sincroniza únicamente la posición del timeline en SMTC (por ejemplo al hacer `seek`).
+pub fn sync_position<R: Runtime>(app: &AppHandle<R>, position_ms: u64) {
+    if let Some(manager) = app.try_state::<Arc<MediaControlsManager>>() {
+        let state = app.state::<crate::state::AppState>();
+        let status = state
+            .status
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(crate::state::PlayerStatus::Stopped);
+        manager.update_playback(status, Some(Duration::from_millis(position_ms)));
+    }
+}
+
+/// Devuelve la URL local de la portada por defecto (logo CX Player) guardada una sola vez en
+/// caché. Se usa porque `souvlaki` 0.9.x omite `SetThumbnail` cuando `cover_url` es `None`,
+/// dejando pegada la portada de la canción anterior en Windows SMTC.
+fn ensure_default_cover_url(cache_dir: &std::path::Path) -> Option<String> {
+    static DEFAULT_COVER: &[u8] = include_bytes!("../../icons/128x128.png");
+    let path = cache_dir.join("cx-smtc-default.png");
+    let needs_write = std::fs::metadata(&path)
+        .map(|m| m.len() != DEFAULT_COVER.len() as u64)
+        .unwrap_or(true);
+    if needs_write {
+        let _ = std::fs::create_dir_all(cache_dir);
+        if std::fs::write(&path, DEFAULT_COVER).is_err() {
+            return None;
+        }
+    }
+    Some(encode_souvlaki_file_url(&path))
+}
+
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn fallback_title_from_path(raw_path: &str) -> Option<String> {
+    let stem = std::path::Path::new(raw_path).file_stem()?.to_str()?.trim();
+    if stem.is_empty() {
+        None
+    } else {
+        Some(stem.to_string())
+    }
+}
+
+/// Sincroniza el estado actual del reproductor (local y online) con los controles SMTC.
+/// Publica siempre metadatos ANTES del estado de reproducción, y envía cadenas vacías `""` y
+/// portada por defecto cuando faltan campos porque `souvlaki` 0.9.x ignora `None` en Windows y
+/// deja pegados el título, artista, álbum y portada de la pista anterior.
 pub fn sync_player_state<R: Runtime>(app: &AppHandle<R>, evt: &crate::state::PlayerStateEvent) {
     if let Some(manager) = app.try_state::<Arc<MediaControlsManager>>() {
         let state = app.state::<crate::state::AppState>();
         let position = Some(Duration::from_millis(
-            *state.last_position_ms.lock().unwrap(),
+            state.last_position_ms.lock().map(|g| *g).unwrap_or(0),
         ));
-        manager.update_playback(evt.status, position);
 
         if let Some(track_id) = evt.track_id {
             if let Ok(track) = state
                 .db
                 .read(|conn| crate::db::repo_tracks::get_track_detail(conn, track_id))
             {
-                let cover_url = track.artwork_path.as_deref().map(|p| {
-                    if p.starts_with("file://") {
-                        p.to_string()
-                    } else {
-                        format!("file:///{}", p.replace('\\', "/"))
-                    }
-                });
-                let dur = track.duration_ms.map(|d| Duration::from_millis(d as u64));
+                let fallback_title = fallback_title_from_path(&track.path);
+                let title = non_empty(track.title.as_deref())
+                    .or(fallback_title.as_deref())
+                    .unwrap_or("CX Player");
+                let artist = non_empty(track.artist.as_deref()).unwrap_or("");
+                let album = non_empty(track.album.as_deref()).unwrap_or("");
+                let cover_url = track
+                    .artwork_path
+                    .as_deref()
+                    .and_then(|p| resolve_smtc_cover_url(p, &state.cache_dir))
+                    .or_else(|| ensure_default_cover_url(&state.cache_dir));
+                let dur = track
+                    .duration_ms
+                    .or(evt.duration_ms)
+                    .filter(|d| *d > 0)
+                    .map(|d| Duration::from_millis(d as u64));
                 manager.update_metadata(
-                    track.title.as_deref(),
-                    track.artist.as_deref(),
-                    track.album.as_deref(),
+                    Some(title),
+                    Some(artist),
+                    Some(album),
                     cover_url.as_deref(),
                     dur,
                 );
             }
+        } else if let Some(online) = crate::online::resolver::active_online_metadata() {
+            let title = non_empty(Some(online.title.as_str())).unwrap_or("CX Player");
+            let artist = non_empty(Some(online.artist.as_str())).unwrap_or("");
+            let album = non_empty(online.album.as_deref()).unwrap_or("");
+            let cover_url = online
+                .thumbnail_url
+                .as_deref()
+                .and_then(|p| resolve_smtc_cover_url(p, &state.cache_dir))
+                .or_else(|| ensure_default_cover_url(&state.cache_dir));
+            let dur = online
+                .duration_ms
+                .or(evt.duration_ms)
+                .filter(|d| *d > 0)
+                .map(|d| Duration::from_millis(d as u64));
+            manager.update_metadata(
+                Some(title),
+                Some(artist),
+                Some(album),
+                cover_url.as_deref(),
+                dur,
+            );
         } else if evt.status == crate::state::PlayerStatus::Stopped {
-            manager.update_metadata(None, None, None, None, None);
+            let default_cover = ensure_default_cover_url(&state.cache_dir);
+            manager.update_metadata(
+                Some(""),
+                Some(""),
+                Some(""),
+                default_cover.as_deref(),
+                Some(Duration::ZERO),
+            );
         }
+
+        manager.update_playback(evt.status, position);
     }
 }
 
@@ -283,5 +435,32 @@ mod tests {
     fn test_media_controls_send() {
         fn assert_send<T: Send>() {}
         assert_send::<Arc<MediaControlsManager>>();
+    }
+
+    #[test]
+    fn test_resolve_smtc_cover_url() {
+        let cache = std::path::Path::new(r"C:\Users\Test\AppData\Local\CX Player\covers");
+        assert_eq!(
+            resolve_smtc_cover_url("https://i.ytimg.com/vi/abc/hq720.jpg", cache),
+            Some("https://i.ytimg.com/vi/abc/hq720.jpg".to_string())
+        );
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(
+                resolve_smtc_cover_url(r"C:\Mi Música\portada 1.jpg", cache),
+                Some(r"file://C:\Mi Música\portada 1.jpg".to_string())
+            );
+            assert_eq!(
+                resolve_smtc_cover_url("file:///C:/Mi Música/portada 1.jpg", cache),
+                Some(r"file://C:\Mi Música\portada 1.jpg".to_string())
+            );
+            assert_eq!(
+                resolve_smtc_cover_url("deadbeef.jpg", cache),
+                Some(
+                    r"file://C:\Users\Test\AppData\Local\CX Player\covers\deadbeef.jpg".to_string()
+                )
+            );
+        }
+        assert_eq!(resolve_smtc_cover_url("   ", cache), None);
     }
 }

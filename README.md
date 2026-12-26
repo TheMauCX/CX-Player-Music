@@ -42,6 +42,8 @@ Cambia toda la apariencia sin tocar tu biblioteca: **Neumórfico CX**, **Retro J
 
 ## ✨ Novedades de la versión 1.5
 
+> **Parche `v1.5.2`:** corrección completa de **Windows SMTC** (`souvlaki` en local y online, portadas nativas, limpieza de metadatos/portada al cambiar de pista y sincronización al hacer seek), **Discord Rich Presence** habilitado en la compilación oficial, **Ajustes en ventana modal con sidebar propia**, scrollbars oscuros adaptados al tema, placeholders `Sin artista` / `Sin álbum` y corrección de bordes en tarjetas de Retro JP y switches.
+
 > **Parche `v1.5.1`:** optimización fuerte del **Modo Inmersivo** (fondo pre-desenfocado en `<canvas>` 48×48 y animación limitada a 12 FPS), reduciendo el uso de GPU en WebView2 de **~86% → ~11%**, CPU de **5.0% → 1.5%** y RAM a la mitad sin perder calidad visual. También se actualizó la tarjeta «Acerca de» dentro de Ajustes.
 
 **☁️ Explorar Online (híbrido InnerTube + yt-dlp)**

@@ -676,7 +676,7 @@
     align-items: flex-start;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-control);
+    border-radius: var(--radius-sm);
     background-color: var(--surface-row-hover);
     font-size: var(--fs-xs);
   }

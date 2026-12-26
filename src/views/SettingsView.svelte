@@ -23,7 +23,7 @@
     type LyricsProviderId,
   } from '../lib/lyrics-provider';
   import ThemeSwitch from '../lib/components/ThemeSwitch.svelte';
-  import Icon from '../lib/components/Icon.svelte';
+  import Icon, { type IconName } from '../lib/components/Icon.svelte';
   import StarIndicator from '../lib/components/StarIndicator.svelte';
   import ScanProgressBanner from '../lib/components/ScanProgressBanner.svelte';
   import LibrarySettings from '../lib/components/settings/LibrarySettings.svelte';
@@ -70,7 +70,35 @@
     onClose,
   }: Props = $props();
 
+  type SettingsCategory =
+    | 'carpetas'
+    | 'apariencia'
+    | 'audio'
+    | 'biblioteca'
+    | 'online'
+    | 'integraciones'
+    | 'descargas'
+    | 'sistema'
+    | 'acerca';
+
+  const SETTINGS_CATEGORIES: ReadonlyArray<{
+    id: SettingsCategory;
+    label: string;
+    icon: IconName;
+  }> = [
+    { id: 'carpetas', label: 'Carpetas', icon: 'folder' },
+    { id: 'apariencia', label: 'Apariencia', icon: 'sliders' },
+    { id: 'audio', label: 'Audio y EQ', icon: 'volume' },
+    { id: 'biblioteca', label: 'Biblioteca', icon: 'music' },
+    { id: 'online', label: 'Online y Letras', icon: 'cloud' },
+    { id: 'integraciones', label: 'Integraciones', icon: 'external-link' },
+    { id: 'descargas', label: 'Descargas', icon: 'download' },
+    { id: 'sistema', label: 'Sistema', icon: 'gear' },
+    { id: 'acerca', label: 'Acerca de', icon: 'star' },
+  ];
+
   let isAdding = $state(false);
+  let activeCategory = $state<SettingsCategory>('carpetas');
   let settingsSearch = $state('');
   let settingsContentEl = $state<HTMLElement | null>(null);
   let settingsMatchCount = $state<number | null>(null);
@@ -89,22 +117,35 @@
       .trim();
   }
 
-  // Filtra secciones y filas de ajustes en vivo al escribir en el buscador de Ajustes.
+  // Filtra por categoría activa del sidebar o busca en vivo entre TODAS las secciones.
   $effect(() => {
     const root = settingsContentEl;
     const term = normalizeSearchText(settingsSearch);
+    const cat = activeCategory;
     if (!root) return;
 
-    const sections = Array.from(root.querySelectorAll<HTMLElement>(':scope > .settings-section'));
+    const sections = Array.from(root.querySelectorAll<HTMLElement>('.settings-section'));
+    const wrappers = Array.from(root.querySelectorAll<HTMLElement>('.settings-cat-slot'));
+
     if (!term) {
+      for (const w of wrappers) {
+        w.hidden = w.dataset.settingsCat !== cat;
+      }
       for (const sec of sections) {
-        sec.hidden = false;
+        const ownerCat =
+          sec.dataset.settingsCat ??
+          sec.closest<HTMLElement>('.settings-cat-slot')?.dataset.settingsCat;
+        sec.hidden = ownerCat !== undefined && ownerCat !== cat;
         for (const row of sec.querySelectorAll<HTMLElement>('.setting-row')) {
           row.hidden = false;
         }
       }
       settingsMatchCount = null;
       return;
+    }
+
+    for (const w of wrappers) {
+      w.hidden = false;
     }
 
     let visibleSections = 0;
@@ -137,8 +178,27 @@
       sec.hidden = !anyRowVisible;
       if (anyRowVisible) visibleSections += 1;
     }
+    for (const w of wrappers) {
+      const anyVisible = Array.from(w.querySelectorAll<HTMLElement>('.settings-section')).some(
+        (s) => !s.hidden,
+      );
+      w.hidden = !anyVisible;
+    }
     settingsMatchCount = visibleSections;
   });
+
+  function selectCategory(id: SettingsCategory) {
+    activeCategory = id;
+    if (settingsSearch.trim()) settingsSearch = '';
+    if (settingsContentEl) settingsContentEl.scrollTop = 0;
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose?.();
+    }
+  }
 
   // Estado de exportación/importación de paquetes de biblioteca
   const pack = $derived(libraryStore.pack);
@@ -499,1112 +559,1190 @@
   }
 </script>
 
-<div class="settings-shell">
-  <!-- Cabecera de Ajustes con botón volver y buscador en vivo -->
-  <header class="settings-header">
-    <div class="header-left">
-      <NeuButton variant="default" size="sm" onclick={onClose} ariaLabel="Volver a la biblioteca">
-        <Icon name="arrow-left" size={16} />
-        <span>Volver a Biblioteca</span>
-      </NeuButton>
-      <h1 class="settings-main-title">Ajustes</h1>
-    </div>
-    <div class="settings-search-wrap">
-      <NeuInput
-        value={settingsSearch}
-        placeholder="Buscar ajuste (ej. letras, audio, online, tema, mini…)"
-        clearable
-        ariaLabel="Buscar ajustes"
-        oninput={(v) => (settingsSearch = v)}
-      >
-        <Icon name="search" size={15} />
-      </NeuInput>
-    </div>
-  </header>
+<svelte:window onkeydown={handleWindowKeydown} />
 
-  <!-- Contenido de Ajustes en secciones neumórficas -->
-  <main class="settings-content" bind:this={settingsContentEl}>
-    {#if settingsMatchCount === 0}
-      <div class="settings-empty-search" role="status">
-        <Icon name="search" size={20} />
-        <span>No se encontraron ajustes para «{settingsSearch.trim()}».</span>
+<div
+  class="settings-modal-backdrop"
+  role="presentation"
+  onclick={(e) => {
+    if (e.target === e.currentTarget) onClose?.();
+  }}
+>
+  <div class="settings-shell" role="dialog" aria-modal="true" aria-label="Ajustes">
+    <!-- Cabecera compacta de la ventana emergente de Ajustes -->
+    <header class="settings-header">
+      <div class="header-left">
+        <span class="settings-header-icon" aria-hidden="true">
+          <Icon name="gear" size={18} />
+        </span>
+        <h1 class="settings-main-title">Ajustes</h1>
       </div>
-    {/if}
-    <!-- 1. Raíces de Biblioteca y Fuentes en la Nube -->
-    <section class="settings-section">
-      <NeuPanel variant="raised" padding="md">
-        <div class="section-heading-row">
-          <div class="section-title-wrap">
-            <Icon name="folder" size={20} />
-            <h2 class="section-title">Carpetas y Fuentes de Música</h2>
-          </div>
-          <div class="header-root-buttons">
-            <NeuButton
-              variant="default"
-              size="sm"
-              onclick={handleAddDrive}
-              ariaLabel="Añadir unidad Google Drive"
-            >
-              <Icon name="cloud" size={14} />
-              <span>Google Drive…</span>
-            </NeuButton>
-            <NeuButton
-              variant="accent"
-              size="sm"
-              onclick={handleAddLocal}
-              ariaLabel="Añadir carpeta local de música"
-            >
-              <Icon name="folder" size={14} />
-              <span>Añadir carpeta…</span>
-            </NeuButton>
-          </div>
-        </div>
-
-        <p class="section-desc">
-          CX Player escanea carpetas locales y unidades de Google Drive en modo streaming para
-          indexar tus archivos sin duplicar almacenamiento.
-        </p>
-
-        <!-- Banner de escaneo si está activo -->
-        {#if isScanning || (scanProgress && scanProgress.phase !== 'done')}
-          <div class="settings-scan-banner-wrap">
-            <ScanProgressBanner {isScanning} {scanProgress} />
-          </div>
-        {/if}
-
-        <div class="roots-list">
-          {#if roots.length === 0}
-            <div class="empty-roots-box">
-              <span class="empty-roots-text">No hay carpetas configuradas todavía.</span>
-              <NeuButton variant="accent" size="sm" onclick={handleAddLocal}>
-                <Icon name="folder" size={14} />
-                <span>Elegir carpeta ahora</span>
-              </NeuButton>
-            </div>
-          {:else}
-            {#each roots as root (root.id)}
-              <div class="root-card">
-                <div class="root-left">
-                  <span class="root-icon">
-                    {#if root.kind === 'drive'}
-                      <Icon name="cloud" size={18} />
-                    {:else}
-                      <Icon name="folder" size={18} />
-                    {/if}
-                  </span>
-                  <span class="root-path mono-text">{root.path}</span>
-                </div>
-
-                <div class="root-actions">
-                  <div class="root-badge" class:is-drive={root.kind === 'drive'}>
-                    {#if root.kind === 'drive'}
-                      <Icon name="cloud" size={13} />
-                      <span>Google Drive (G:\)</span>
-                    {:else}
-                      <Icon name="folder" size={13} />
-                      <span>Local</span>
-                    {/if}
-                  </div>
-
-                  {#if root.kind === 'local'}
-                    <button
-                      type="button"
-                      class="root-action-btn"
-                      disabled={isPackBusy}
-                      onclick={() => libraryStore.exportPack(root)}
-                      aria-label="Exportar esta carpeta como paquete de biblioteca"
-                      title="Exportar paquete (música + metadatos + imágenes)"
-                    >
-                      <Icon name="export" size={14} />
-                    </button>
-                  {/if}
-
-                  {#if onRescanRoot}
-                    <button
-                      type="button"
-                      class="root-action-btn"
-                      onclick={() => onRescanRoot(root.id)}
-                      aria-label="Re-escanear esta carpeta"
-                      title="Re-escanear carpeta"
-                    >
-                      <Icon name="refresh" size={14} />
-                    </button>
-                  {/if}
-
-                  {#if onRemoveRoot}
-                    <button
-                      type="button"
-                      class="root-action-btn is-danger"
-                      onclick={() => onRemoveRoot(root.id)}
-                      aria-label="Eliminar carpeta de la biblioteca"
-                      title="Eliminar carpeta"
-                    >
-                      <Icon name="trash" size={14} />
-                    </button>
-                  {/if}
-                </div>
-              </div>
-            {/each}
-          {/if}
-        </div>
-
-        <!-- Paquetes de biblioteca: compartir música + metadatos + imágenes propias -->
-        <div class="setting-row sub-row">
-          <div class="setting-text">
-            <span class="setting-name">Paquete de biblioteca</span>
-            <span class="setting-hint">
-              Exporta una carpeta (botón de exportar en cada carpeta local) con sus metadatos e
-              imágenes de álbum y artista, o importa un paquete recibido.
-            </span>
-          </div>
-          <NeuButton
-            variant="default"
-            size="sm"
-            disabled={isPackBusy}
-            onclick={() => libraryStore.importPack()}
-            ariaLabel="Importar paquete de biblioteca"
+      <div class="header-right">
+        <div class="settings-search-wrap">
+          <NeuInput
+            value={settingsSearch}
+            placeholder="Buscar ajuste…"
+            clearable
+            ariaLabel="Buscar ajustes"
+            oninput={(v) => (settingsSearch = v)}
           >
-            <Icon name="download" size={14} />
-            <span>Importar paquete…</span>
-          </NeuButton>
+            <Icon name="search" size={15} />
+          </NeuInput>
         </div>
+        <button
+          type="button"
+          class="settings-close-btn"
+          onclick={onClose}
+          aria-label="Volver a la biblioteca"
+          title="Cerrar ajustes (Esc)"
+        >
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+    </header>
 
-        {#if pack}
-          <div class="pack-status" class:is-error={pack.phase === 'error'} role="status">
-            <div class="pack-status-row">
-              <span class="pack-status-title">{packTitle}</span>
-              {#if pack.phase !== 'working'}
-                <button
-                  type="button"
-                  class="root-action-btn"
-                  onclick={() => libraryStore.dismissPack()}
-                  aria-label="Cerrar aviso"
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              {/if}
-            </div>
-            {#if pack.phase === 'working'}
-              <div class="pack-bar" aria-hidden="true">
-                <div class="pack-bar-fill" style:width="{packPercent}%"></div>
-              </div>
-              {#if pack.message}
-                <span class="pack-current mono-text" title={pack.message}>{pack.message}</span>
-              {/if}
-            {:else if pack.phase === 'done' && pack.message}
-              <span class="pack-current mono-text" title={pack.message}>{pack.message}</span>
-            {/if}
-          </div>
-        {/if}
-
-        <!-- Intervalo de re-escaneo -->
-        <div class="setting-row sub-row">
-          <div class="setting-text">
-            <span class="setting-name">Intervalo de re-escaneo automático</span>
-            <span class="setting-hint">Vigila cambios en carpetas locales y respaldo en Drive</span>
-          </div>
-
-          <div class="pills-selector">
-            <button
-              type="button"
-              class="pill-choice"
-              class:is-active={settings.rescanIntervalMinutes === 15}
-              onclick={() => setRescan(15)}
-            >
-              15 min
-            </button>
-            <button
-              type="button"
-              class="pill-choice"
-              class:is-active={settings.rescanIntervalMinutes === 30}
-              onclick={() => setRescan(30)}
-            >
-              30 min
-            </button>
-            <button
-              type="button"
-              class="pill-choice"
-              class:is-active={settings.rescanIntervalMinutes === 60}
-              onclick={() => setRescan(60)}
-            >
-              60 min
-            </button>
-          </div>
-        </div>
-
-        <!-- Sub-bloque: Catálogo Oficial Sincronizable (WP37) -->
-        <div class="catalog-sync-block sub-row">
-          <div class="catalog-sync-header">
-            <div class="setting-text">
-              <div class="catalog-title-row">
-                <span class="setting-name">Catálogo Oficial Sincronizable</span>
-                <span
-                  class="catalog-status-badge"
-                  class:is-accent={catalogBadgeTone === 'accent'}
-                  class:is-error={catalogBadgeTone === 'error'}
-                  role="status"
-                >
-                  {catalogBadgeLabel}
-                </span>
-              </div>
-              <span class="setting-hint">
-                Sincroniza automáticamente nuevas pistas, portadas y letras publicadas en el
-                catálogo oficial de CX Player.
-              </span>
-            </div>
-
-            <div class="catalog-sync-actions">
-              <NeuButton
-                variant="default"
-                size="sm"
-                disabled={isCatalogBusy}
-                onclick={handleCheckCatalog}
-                ariaLabel="Buscar pistas nuevas en el catálogo oficial"
-              >
-                <Icon name="refresh" size={14} />
-                <span>{isCatalogChecking ? 'Buscando…' : 'Buscar pistas nuevas'}</span>
-              </NeuButton>
-              <NeuButton
-                variant="accent"
-                size="sm"
-                disabled={isCatalogBusy}
-                onclick={handleSyncCatalog}
-                ariaLabel="Sincronizar catálogo oficial ahora"
-              >
-                <Icon name="download" size={14} />
-                <span>{isCatalogSyncing ? 'Sincronizando…' : 'Sincronizar ahora'}</span>
-              </NeuButton>
-            </div>
-          </div>
-
-          <div class="setting-row catalog-autosync-row">
-            <div class="setting-text">
-              <span class="setting-name">Sincronizar automáticamente al iniciar</span>
-              <span class="setting-hint">
-                Comprueba y descarga pistas nuevas en segundo plano al abrir CX Player
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.catalogAutoSync ?? settingsStore.catalogAutoSync}
-              ariaLabel="Sincronizar automáticamente al iniciar"
-              onchange={toggleCatalogAutoSync}
-            />
-          </div>
-
-          {#if isCatalogSyncing || catalogSyncState === 'error'}
-            <div
-              class="catalog-sync-status"
-              class:is-error={catalogSyncState === 'error'}
-              role="status"
-              aria-live="polite"
-            >
-              {#if isCatalogSyncing}
-                <div class="catalog-sync-status-row">
-                  <span class="catalog-sync-status-text">
-                    {catalogProgress?.currentFile
-                      ? `Descargando ${catalogProgress.currentFile}`
-                      : catalogProgress?.phase === 'applying'
-                        ? 'Aplicando pistas en la biblioteca…'
-                        : 'Sincronizando catálogo…'}
-                  </span>
-                  {#if catalogPercent !== null}
-                    <span class="catalog-sync-percent mono-text">{catalogPercent}%</span>
-                  {/if}
-                </div>
-                <div
-                  class="catalog-sync-bar"
-                  role="progressbar"
-                  aria-label="Progreso de sincronización del catálogo"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={catalogPercent ?? undefined}
-                >
-                  <div
-                    class="catalog-sync-bar-fill"
-                    class:is-indeterminate={catalogPercent === null}
-                    style:width={catalogPercent === null ? undefined : `${catalogPercent}%`}
-                  ></div>
-                </div>
-              {:else if catalogSyncState === 'error'}
-                <div class="catalog-sync-status-row">
-                  <span class="catalog-sync-error-text">
-                    {catalogError ?? 'No se pudo completar la sincronización del catálogo.'}
-                  </span>
-                </div>
-              {/if}
-            </div>
-          {/if}
-
-          <div class="catalog-advanced-wrap">
-            <button
-              type="button"
-              class="catalog-advanced-toggle"
-              aria-expanded={catalogAdvancedOpen}
-              onclick={() => (catalogAdvancedOpen = !catalogAdvancedOpen)}
-            >
-              <Icon name={catalogAdvancedOpen ? 'caret-down' : 'caret-right'} size={13} />
-              <span>Opciones avanzadas</span>
-            </button>
-
-            {#if catalogAdvancedOpen}
-              <div class="catalog-advanced-panel">
-                <div class="catalog-field-group">
-                  <label class="catalog-field-label" for="catalog-url-input">
-                    URL del catálogo
-                  </label>
-                  <div class="catalog-field-row">
-                    <input
-                      id="catalog-url-input"
-                      type="url"
-                      class="catalog-input mono-text"
-                      placeholder={DEFAULT_CATALOG_URL}
-                      bind:value={catalogUrlDraft}
-                      onchange={handleCommitCatalogUrl}
-                      aria-label="URL del catálogo"
-                    />
-                    <NeuButton
-                      variant="default"
-                      size="sm"
-                      disabled={!settings.catalogUrl && !catalogUrlDraft}
-                      onclick={handleResetCatalogUrl}
-                      ariaLabel="Restablecer URL del catálogo a oficial"
-                    >
-                      <span>Restablecer a oficial</span>
-                    </NeuButton>
-                  </div>
-                </div>
-
-                <div class="catalog-field-group">
-                  <span class="catalog-field-label">Carpeta de destino</span>
-                  <div class="catalog-field-row">
-                    <span class="catalog-dest-path mono-text">
-                      {settings.catalogDestDir
-                        ? settings.catalogDestDir
-                        : 'Carpeta por defecto (datos de la aplicación)'}
-                    </span>
-                    <div class="catalog-field-actions">
-                      <NeuButton
-                        variant="default"
-                        size="sm"
-                        onclick={handlePickCatalogDestDir}
-                        ariaLabel="Elegir carpeta de destino del catálogo"
-                      >
-                        <Icon name="folder" size={14} />
-                        <span>Elegir carpeta…</span>
-                      </NeuButton>
-                      <NeuButton
-                        variant="ghost"
-                        size="sm"
-                        disabled={!settings.catalogDestDir}
-                        onclick={handleResetCatalogDestDir}
-                        ariaLabel="Restablecer carpeta de destino por defecto"
-                      >
-                        <span>Restablecer por defecto</span>
-                      </NeuButton>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            {/if}
-          </div>
-        </div>
-      </NeuPanel>
-    </section>
-
-    <!-- 2. Audio y Normalización (v1.0) -->
-    <section class="settings-section">
-      <NeuPanel variant="raised" padding="md">
-        <div class="section-title-wrap">
-          <Icon name="volume" size={20} />
-          <h2 class="section-title">Audio y Normalización</h2>
-        </div>
-
-        <div class="settings-rows-group">
-          <!-- Dispositivo de salida -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Dispositivo de salida de audio</span>
-              <span class="setting-hint">Selecciona la interfaz de sonido activa en Windows</span>
-            </div>
-
-            <div class="device-select-wrap">
-              <select
-                class="neu-select"
-                value={settings.audioDevice ?? ''}
-                onchange={handleDeviceChange}
-                aria-label="Dispositivo de salida de audio"
-              >
-                <option value="">Predeterminado del sistema</option>
-                {#each playerStore.audioDevices as dev}
-                  <option value={dev.name}>
-                    {dev.name}
-                    {dev.isDefault ? '(Predeterminado)' : ''}
-                  </option>
-                {/each}
-              </select>
-            </div>
-          </div>
-
-          <!-- Normalización ReplayGain -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Normalización de volumen (ReplayGain)</span>
-              <span class="setting-hint">
-                Ajusta el volumen automáticamente según los metadatos de ganancia de pista
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.replaygainEnabled ?? true}
-              ariaLabel="Normalización ReplayGain"
-              onchange={toggleReplaygain}
-            />
-          </div>
-
-          <!-- Slider de Preamplificación ReplayGain (-12 dB a +12 dB) -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Preamplificación ReplayGain</span>
-              <span class="setting-hint">
-                Compensación adicional de ganancia para pistas normalizadas (-12 dB a +12 dB)
-              </span>
-            </div>
-
-            <div class="preamp-control-group">
-              <div class="preamp-slider-wrap">
-                <NeuSlider
-                  value={settings.replaygainPreampDb ?? 0}
-                  min={-12}
-                  max={12}
-                  step={1}
-                  ariaLabel="Preamplificación ReplayGain"
-                  onchange={handlePreampChange}
-                />
-              </div>
-              <span class="preamp-value mono-text">
-                {(settings.replaygainPreampDb ?? 0) >= 0 ? '+' : ''}{settings.replaygainPreampDb ??
-                  0} dB
-              </span>
-            </div>
-          </div>
-        </div>
-      </NeuPanel>
-    </section>
-
-    <!-- 3. Apariencia, Escala y Sistema de Diseño -->
-    <section class="settings-section">
-      <NeuPanel variant="raised" padding="md">
-        <div class="section-title-wrap">
-          <Icon name="sliders" size={20} />
-          <h2 class="section-title">Apariencia y Escala de Interfaz</h2>
-        </div>
-
-        <div class="settings-rows-group">
-          <!-- Escala de la interfaz UI -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Escala de la Interfaz (Zoom)</span>
-              <span class="setting-hint">
-                Adapta el tamaño de tipografía y controles a tu monitor
-              </span>
-            </div>
-
-            <div class="pills-selector">
-              {#each scaleOptions as opt}
-                <button
-                  type="button"
-                  class="pill-choice"
-                  class:is-active={Math.abs((settings.uiScale ?? 1.0) - opt.value) < 0.02}
-                  onclick={() => handleSetUiScale(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              {/each}
-            </div>
-          </div>
-
-          <!-- Minimizar al Mini-Player -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Minimizar abre el Mini-Player</span>
-              <span class="setting-hint">
-                Si está desactivado, el botón de minimizar envía la ventana a la barra de tareas
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.minimizeToMiniPlayer ?? true}
-              ariaLabel="Minimizar abre el Mini-Player"
-              onchange={toggleMinimizeToMiniPlayer}
-            />
-          </div>
-
-          <!-- Mini-Player Always-on-top -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Mini-Player siempre visible (Always-on-top)</span>
-              <span class="setting-hint">
-                Mantiene la ventana flotante del Mini-Player fija por encima de otras aplicaciones
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.miniPlayerAlwaysOnTop ?? true}
-              ariaLabel="Mini-Player siempre visible"
-              onchange={toggleAlwaysOnTop}
-            />
-          </div>
-
-          <!-- Estilo visual (Neumorfismo CX / Retro JP / B&W) -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Estilo visual</span>
-              <span class="setting-hint">
-                Elige entre el neumorfismo táctil CX, la consola Retro JP y el modo editorial
-                B&amp;W (compatible con Luz y Sombra)
-              </span>
-            </div>
-
-            <div class="pills-selector" role="radiogroup" aria-label="Estilo visual">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={currentUiStyle === 'neumorphic'}
-                class="pill-choice"
-                class:is-active={currentUiStyle === 'neumorphic'}
-                onclick={() => handleSetUiStyle('neumorphic')}
-              >
-                Neumorfismo CX
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={currentUiStyle === 'retro-jp'}
-                class="pill-choice"
-                class:is-active={currentUiStyle === 'retro-jp'}
-                onclick={() => handleSetUiStyle('retro-jp')}
-              >
-                Retro JP
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={currentUiStyle === 'bw'}
-                class="pill-choice"
-                class:is-active={currentUiStyle === 'bw'}
-                onclick={() => handleSetUiStyle('bw')}
-              >
-                B&amp;W
-              </button>
-            </div>
-          </div>
-
-          <!-- Tema claro / oscuro -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Tema (Dualidad Luz / Sombra)</span>
-              <span class="setting-hint">
-                Inspirado en la mitad luz y mitad sombra del logo de marca
-              </span>
-            </div>
-            <ThemeSwitch />
-          </div>
-
-          <!-- Contraste reforzado -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Contraste reforzado</span>
-              <span class="setting-hint">
-                Añade bordes sutiles en paneles y controles para máxima legibilidad
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.highContrast}
-              ariaLabel="Alternar alto contraste"
-              onchange={toggleHighContrast}
-            />
-          </div>
-
-          <!-- Halo radial exclusivo MauCX -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <div class="setting-name-with-star">
-                <StarIndicator active size={16} />
-                <span class="setting-name">Halo radial violeta de MauCX</span>
-              </div>
-              <span class="setting-hint">
-                Efecto de halo cósmico radial en "Ahora suena" cuando la pista es de MauCX
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.maucxHalo}
-              ariaLabel="Alternar halo MauCX"
-              onchange={toggleMaucxHalo}
-            />
-          </div>
-
-          <!-- Modo del visualizador -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Modo del visualizador</span>
-              <span class="setting-hint">Representación espectral de audio en Ahora suena</span>
-            </div>
-
-            <div class="pills-selector">
-              <button
-                type="button"
-                class="pill-choice"
-                class:is-active={settings.visualizerMode === 'bars'}
-                onclick={() => setVisualizer('bars')}
-              >
-                Barras (64 bandas)
-              </button>
-              <button
-                type="button"
-                class="pill-choice"
-                class:is-active={settings.visualizerMode === 'smile_curve'}
-                onclick={() => setVisualizer('smile_curve')}
-              >
-                Curva Sonrisa
-              </button>
-              <button
-                type="button"
-                class="pill-choice"
-                class:is-active={settings.visualizerMode === 'off'}
-                onclick={() => setVisualizer('off')}
-              >
-                Desactivado
-              </button>
-            </div>
-          </div>
-        </div>
-      </NeuPanel>
-    </section>
-
-    <!-- 4. Copia de Seguridad y Nube Google Drive (v1.0) -->
-    <section class="settings-section">
-      <NeuPanel variant="raised" padding="md">
-        <div class="section-title-wrap">
-          <Icon name="cloud" size={20} />
-          <h2 class="section-title">Copia de Seguridad y Sincronización JSON</h2>
-        </div>
-
-        <p class="section-desc">
-          Exporta e importa tus listas de reproducción, metadatos enriquecidos y ajustes en un
-          archivo JSON estándar y portable.
-        </p>
-
-        {#if backupStatusMsg}
-          <div class="backup-status-banner">
-            <Icon name="check" size={14} />
-            <span>{backupStatusMsg}</span>
-          </div>
-        {/if}
-
-        <div class="settings-rows-group">
-          <!-- Botones Exportar e Importar -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Exportar / Importar Backup JSON</span>
-              <span class="setting-hint">Guarda o restaura listas y configuraciones completas</span>
-            </div>
-
-            <div class="backup-actions-group">
-              <NeuButton
-                variant="default"
-                size="sm"
-                onclick={handleImportBackup}
-                ariaLabel="Importar Backup JSON"
-              >
-                <Icon name="arrow-left" size={14} />
-                <span>Importar JSON…</span>
-              </NeuButton>
-
-              <NeuButton
-                variant="accent"
-                size="sm"
-                onclick={handleExportBackup}
-                ariaLabel="Exportar Backup JSON"
-              >
-                <Icon name="cloud" size={14} />
-                <span>Exportar JSON…</span>
-              </NeuButton>
-            </div>
-          </div>
-
-          <!-- Backup automático en Google Drive -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Backup automático en carpeta de Google Drive</span>
-              <span class="setting-hint">
-                Genera automáticamente un respaldo al cerrar o modificar playlists
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.autoBackupDrive ?? false}
-              ariaLabel="Copia automática en Google Drive"
-              onchange={toggleAutoBackup}
-            />
-          </div>
-
-          <!-- Ruta del backup en disco/drive -->
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Carpeta destino de respaldo</span>
-              <span class="setting-hint mono-text">
-                {settings.backupPath ? settings.backupPath : 'Ruta por defecto (carpeta de música)'}
-              </span>
-            </div>
-
-            <NeuButton
-              variant="default"
-              size="sm"
-              onclick={handlePickBackupFolder}
-              ariaLabel="Elegir carpeta de respaldo"
-            >
-              <Icon name="folder" size={14} />
-              <span>Elegir carpeta…</span>
-            </NeuButton>
-          </div>
-        </div>
-      </NeuPanel>
-    </section>
-
-    <!-- 5. Comportamiento del Sistema -->
-    <section class="settings-section">
-      <NeuPanel variant="raised" padding="md">
-        <div class="section-title-wrap">
-          <Icon name="gear" size={20} />
-          <h2 class="section-title">Comportamiento del Sistema</h2>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-text">
-            <span class="setting-name">Cerrar a la bandeja del sistema (Tray)</span>
-            <span class="setting-hint">
-              El reproductor continúa en segundo plano al cerrar la ventana
-            </span>
-          </div>
-          <NeuToggle
-            checked={settings.closeToTray}
-            ariaLabel="Cerrar a la bandeja"
-            onchange={toggleCloseToTray}
-          />
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-text">
-            <span class="setting-name">Enfocar Ahora suena al abrir un archivo</span>
-            <span class="setting-hint">
-              Al abrir un audio desde Windows, muestra la vista Ahora suena (si se desactiva,
-              muestra la carpeta del archivo)
-            </span>
-          </div>
-          <NeuToggle
-            checked={settings.openFileFocusNowPlaying ?? true}
-            ariaLabel="Enfocar Ahora suena al abrir un archivo"
-            onchange={toggleOpenFileFocusNowPlaying}
-          />
-        </div>
-      </NeuPanel>
-    </section>
-
-    <!-- 5b. Híbrido Online y Portadas Animadas (v6) -->
-    <section class="settings-section">
-      <NeuPanel variant="raised" padding="md">
-        <div class="section-title-wrap">
-          <Icon name="cloud" size={20} />
-          <h2 class="section-title">Explorar Online y Portadas Animadas</h2>
-        </div>
-
-        <div class="settings-rows-group">
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Portadas animadas (modo inmersivo)</span>
-              <span class="setting-hint">
-                Reproduce clips locales (cover.mp4 / cover.webm) o en caché LRU online con
-                aceleración por GPU y pausa automática en bandeja
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.animatedCovers ?? true}
-              ariaLabel="Portadas animadas"
-              onchange={(checked) => {
-                void settingsStore.update({ animatedCovers: checked });
-                onUpdateSettings?.({ animatedCovers: checked });
-              }}
-            />
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Activar Explorar Online (InnerTube)</span>
-              <span class="setting-hint">
-                Si se desactiva, CX Player opera en modo 100 % solo local (cero peticiones online)
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.onlineEnabled ?? true}
-              ariaLabel="Activar Explorar Online"
-              onchange={(checked) => {
-                void settingsStore.update({ onlineEnabled: checked });
-                onUpdateSettings?.({ onlineEnabled: checked });
-              }}
-            />
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Proveedor de letras por defecto</span>
-              <span class="setting-hint">
-                Elige el proveedor automático para letras sincronizadas (LRCLIB suele devolver
-                letras completas; Better Lyrics / LyricsPlus priorizan palabra por palabra)
-              </span>
-            </div>
-            <div
-              class="pills-selector"
-              role="radiogroup"
-              aria-label="Proveedor de letras por defecto"
-            >
-              {#each LYRICS_PROVIDERS as p (p.id)}
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={preferredLyricsProvider === p.id}
-                  class="pill-choice"
-                  class:is-active={preferredLyricsProvider === p.id}
-                  onclick={() => selectPreferredLyricsProvider(p.id)}
-                >
-                  {p.label}
-                </button>
-              {/each}
-            </div>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Motor de streaming online</span>
-              <span class="setting-hint">
-                InnerTube directo (rápido, recomendado) o yt-dlp (respaldo si YouTube cambia)
-              </span>
-            </div>
-            <NeuButton
-              variant="default"
-              size="sm"
-              onclick={() => {
-                const next =
-                  (settings.onlineStreamEngine ?? 'innertube') === 'innertube'
-                    ? 'ytdlp'
-                    : 'innertube';
-                void settingsStore.update({ onlineStreamEngine: next });
-                onUpdateSettings?.({ onlineStreamEngine: next });
-              }}
-              ariaLabel="Cambiar motor de streaming online"
-            >
-              <span
-                >{(settings.onlineStreamEngine ?? 'innertube') === 'innertube'
-                  ? 'InnerTube (rápido)'
-                  : 'yt-dlp (respaldo)'}</span
-              >
-            </NeuButton>
-          </div>
-        </div>
-      </NeuPanel>
-    </section>
-
-    <!-- 6. Actualizaciones automáticas (WP30) -->
-    <section class="settings-section">
-      <NeuPanel variant="raised" padding="md">
-        <div class="section-title-wrap">
-          <Icon name="download" size={20} />
-          <h2 class="section-title">Actualizaciones</h2>
-        </div>
-
-        <div class="settings-rows-group">
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Buscar actualizaciones al iniciar</span>
-              <span class="setting-hint">
-                Comprueba en segundo plano si hay una nueva versión disponible al abrir CX Player
-              </span>
-            </div>
-            <NeuToggle
-              checked={settings.autoCheckUpdates ?? settingsStore.autoCheckUpdates}
-              ariaLabel="Buscar actualizaciones al iniciar"
-              onchange={toggleAutoCheckUpdates}
-            />
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-text">
-              <span class="setting-name">Comprobar versión de CX Player</span>
-              <span class="setting-hint">
-                Versión instalada: <span class="mono-text">{installedVersionLabel}</span>
-              </span>
-            </div>
-            <NeuButton
-              variant="default"
-              size="sm"
-              disabled={updateCheckState === 'checking' || isUpdateBusy}
-              onclick={handleCheckUpdates}
-              ariaLabel="Buscar actualizaciones"
-            >
-              <Icon name="refresh" size={14} />
-              <span>
-                {updateCheckState === 'checking' ? 'Comprobando…' : 'Buscar actualizaciones'}
-              </span>
-            </NeuButton>
-          </div>
-        </div>
-
-        {#if showUpdateStatusBox}
-          <div
-            class="update-status-box"
-            class:is-error={updateCheckState === 'error' || updateStage === 'error'}
-            class:is-available={Boolean(effectiveUpdateInfo?.available) &&
-              updateCheckState !== 'checking'}
-            role="status"
-            aria-live="polite"
+    <!-- Cuerpo dividido: Sidebar propia + panel derecho desplazable -->
+    <div class="settings-modal-body">
+      <nav class="settings-sidebar" aria-label="Secciones de ajustes">
+        {#each SETTINGS_CATEGORIES as cat (cat.id)}
+          <button
+            type="button"
+            class="settings-nav-btn"
+            class:is-active={!settingsSearch.trim() && activeCategory === cat.id}
+            onclick={() => selectCategory(cat.id)}
           >
-            {#if updateCheckState === 'checking'}
-              <div class="update-status-row">
-                <span class="update-status-icon is-spinning">
-                  <Icon name="refresh" size={15} />
-                </span>
-                <span class="update-status-title">Comprobando…</span>
+            <span class="settings-nav-icon">
+              <Icon name={cat.icon} size={16} />
+            </span>
+            <span class="settings-nav-label">{cat.label}</span>
+          </button>
+        {/each}
+      </nav>
+
+      <!-- Contenido de Ajustes en secciones neumórficas -->
+      <main class="settings-content" bind:this={settingsContentEl}>
+        {#if settingsMatchCount === 0}
+          <div class="settings-empty-search" role="status">
+            <Icon name="search" size={20} />
+            <span>No se encontraron ajustes para «{settingsSearch.trim()}».</span>
+          </div>
+        {/if}
+        <!-- 1. Raíces de Biblioteca y Fuentes en la Nube -->
+        <section class="settings-section" data-settings-cat="carpetas">
+          <NeuPanel variant="raised" padding="md">
+            <div class="section-heading-row">
+              <div class="section-title-wrap">
+                <Icon name="folder" size={20} />
+                <h2 class="section-title">Carpetas y Fuentes de Música</h2>
               </div>
-            {:else if isUpdateBusy}
-              <div class="update-status-row">
-                <div class="update-status-lead">
-                  <span class="update-status-icon is-spinning">
-                    <Icon name="refresh" size={15} />
-                  </span>
-                  <span class="update-status-title">
-                    {availableVersionLabel
-                      ? `Nueva versión ${availableVersionLabel} disponible`
-                      : 'Actualizando CX Player'}
-                  </span>
-                  <span class="update-status-stage">{updateStageLabel}</span>
-                </div>
-                {#if updatePercent !== null}
-                  <span class="update-status-percent mono-text">{updatePercent}%</span>
-                {/if}
-              </div>
-              <div
-                class="update-bar"
-                role="progressbar"
-                aria-label="Progreso de descarga e instalación"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={updatePercent ?? undefined}
-              >
-                <div
-                  class="update-bar-fill"
-                  class:is-indeterminate={isUpdateIndeterminate}
-                  style:width={isUpdateIndeterminate ? undefined : `${updatePercent ?? 0}%`}
-                ></div>
-              </div>
-            {:else if updateCheckState === 'error' || updateStage === 'error'}
-              <div class="update-status-row">
-                <div class="update-status-lead">
-                  <span class="update-status-icon is-error">
-                    <Icon name="alert-triangle" size={15} />
-                  </span>
-                  <span class="update-status-title is-error">
-                    {updateErrorMsg ?? updateStageLabel}
-                  </span>
-                </div>
-                {#if effectiveUpdateInfo?.available}
-                  <NeuButton
-                    variant="accent"
-                    size="sm"
-                    onclick={handleInstallUpdateNow}
-                    ariaLabel="Instalar ahora"
-                  >
-                    <Icon name="download" size={14} />
-                    <span>Instalar ahora</span>
-                  </NeuButton>
-                {/if}
-              </div>
-            {:else if effectiveUpdateInfo?.available}
-              <div class="update-status-row">
-                <div class="update-status-lead">
-                  <span class="update-status-icon">
-                    <Icon name="download" size={15} />
-                  </span>
-                  <span class="update-status-title">
-                    Nueva versión {availableVersionLabel} disponible
-                  </span>
-                </div>
+              <div class="header-root-buttons">
+                <NeuButton
+                  variant="default"
+                  size="sm"
+                  onclick={handleAddDrive}
+                  ariaLabel="Añadir unidad Google Drive"
+                >
+                  <Icon name="cloud" size={14} />
+                  <span>Google Drive…</span>
+                </NeuButton>
                 <NeuButton
                   variant="accent"
                   size="sm"
-                  onclick={handleInstallUpdateNow}
-                  ariaLabel="Instalar ahora"
+                  onclick={handleAddLocal}
+                  ariaLabel="Añadir carpeta local de música"
                 >
-                  <Icon name="download" size={14} />
-                  <span>Instalar ahora</span>
+                  <Icon name="folder" size={14} />
+                  <span>Añadir carpeta…</span>
                 </NeuButton>
               </div>
-              {#if effectiveUpdateInfo.body?.trim()}
-                <p class="update-status-notes">{effectiveUpdateInfo.body.trim()}</p>
+            </div>
+
+            <p class="section-desc">
+              CX Player escanea carpetas locales y unidades de Google Drive en modo streaming para
+              indexar tus archivos sin duplicar almacenamiento.
+            </p>
+
+            <!-- Banner de escaneo si está activo -->
+            {#if isScanning || (scanProgress && scanProgress.phase !== 'done')}
+              <div class="settings-scan-banner-wrap">
+                <ScanProgressBanner {isScanning} {scanProgress} />
+              </div>
+            {/if}
+
+            <div class="roots-list">
+              {#if roots.length === 0}
+                <div class="empty-roots-box">
+                  <span class="empty-roots-text">No hay carpetas configuradas todavía.</span>
+                  <NeuButton variant="accent" size="sm" onclick={handleAddLocal}>
+                    <Icon name="folder" size={14} />
+                    <span>Elegir carpeta ahora</span>
+                  </NeuButton>
+                </div>
+              {:else}
+                {#each roots as root (root.id)}
+                  <div class="root-card">
+                    <div class="root-left">
+                      <span class="root-icon">
+                        {#if root.kind === 'drive'}
+                          <Icon name="cloud" size={18} />
+                        {:else}
+                          <Icon name="folder" size={18} />
+                        {/if}
+                      </span>
+                      <span class="root-path mono-text">{root.path}</span>
+                    </div>
+
+                    <div class="root-actions">
+                      <div class="root-badge" class:is-drive={root.kind === 'drive'}>
+                        {#if root.kind === 'drive'}
+                          <Icon name="cloud" size={13} />
+                          <span>Google Drive (G:\)</span>
+                        {:else}
+                          <Icon name="folder" size={13} />
+                          <span>Local</span>
+                        {/if}
+                      </div>
+
+                      {#if root.kind === 'local'}
+                        <button
+                          type="button"
+                          class="root-action-btn"
+                          disabled={isPackBusy}
+                          onclick={() => libraryStore.exportPack(root)}
+                          aria-label="Exportar esta carpeta como paquete de biblioteca"
+                          title="Exportar paquete (música + metadatos + imágenes)"
+                        >
+                          <Icon name="export" size={14} />
+                        </button>
+                      {/if}
+
+                      {#if onRescanRoot}
+                        <button
+                          type="button"
+                          class="root-action-btn"
+                          onclick={() => onRescanRoot(root.id)}
+                          aria-label="Re-escanear esta carpeta"
+                          title="Re-escanear carpeta"
+                        >
+                          <Icon name="refresh" size={14} />
+                        </button>
+                      {/if}
+
+                      {#if onRemoveRoot}
+                        <button
+                          type="button"
+                          class="root-action-btn is-danger"
+                          onclick={() => onRemoveRoot(root.id)}
+                          aria-label="Eliminar carpeta de la biblioteca"
+                          title="Eliminar carpeta"
+                        >
+                          <Icon name="trash" size={14} />
+                        </button>
+                      {/if}
+                    </div>
+                  </div>
+                {/each}
               {/if}
-            {:else if updateCheckState === 'up-to-date'}
-              <div class="update-status-row">
-                <div class="update-status-lead">
-                  <span class="update-status-icon">
-                    <Icon name="check" size={15} />
+            </div>
+
+            <!-- Paquetes de biblioteca: compartir música + metadatos + imágenes propias -->
+            <div class="setting-row sub-row">
+              <div class="setting-text">
+                <span class="setting-name">Paquete de biblioteca</span>
+                <span class="setting-hint">
+                  Exporta una carpeta (botón de exportar en cada carpeta local) con sus metadatos e
+                  imágenes de álbum y artista, o importa un paquete recibido.
+                </span>
+              </div>
+              <NeuButton
+                variant="default"
+                size="sm"
+                disabled={isPackBusy}
+                onclick={() => libraryStore.importPack()}
+                ariaLabel="Importar paquete de biblioteca"
+              >
+                <Icon name="download" size={14} />
+                <span>Importar paquete…</span>
+              </NeuButton>
+            </div>
+
+            {#if pack}
+              <div class="pack-status" class:is-error={pack.phase === 'error'} role="status">
+                <div class="pack-status-row">
+                  <span class="pack-status-title">{packTitle}</span>
+                  {#if pack.phase !== 'working'}
+                    <button
+                      type="button"
+                      class="root-action-btn"
+                      onclick={() => libraryStore.dismissPack()}
+                      aria-label="Cerrar aviso"
+                    >
+                      <Icon name="close" size={12} />
+                    </button>
+                  {/if}
+                </div>
+                {#if pack.phase === 'working'}
+                  <div class="pack-bar" aria-hidden="true">
+                    <div class="pack-bar-fill" style:width="{packPercent}%"></div>
+                  </div>
+                  {#if pack.message}
+                    <span class="pack-current mono-text" title={pack.message}>{pack.message}</span>
+                  {/if}
+                {:else if pack.phase === 'done' && pack.message}
+                  <span class="pack-current mono-text" title={pack.message}>{pack.message}</span>
+                {/if}
+              </div>
+            {/if}
+
+            <!-- Intervalo de re-escaneo -->
+            <div class="setting-row sub-row">
+              <div class="setting-text">
+                <span class="setting-name">Intervalo de re-escaneo automático</span>
+                <span class="setting-hint"
+                  >Vigila cambios en carpetas locales y respaldo en Drive</span
+                >
+              </div>
+
+              <div class="pills-selector">
+                <button
+                  type="button"
+                  class="pill-choice"
+                  class:is-active={settings.rescanIntervalMinutes === 15}
+                  onclick={() => setRescan(15)}
+                >
+                  15 min
+                </button>
+                <button
+                  type="button"
+                  class="pill-choice"
+                  class:is-active={settings.rescanIntervalMinutes === 30}
+                  onclick={() => setRescan(30)}
+                >
+                  30 min
+                </button>
+                <button
+                  type="button"
+                  class="pill-choice"
+                  class:is-active={settings.rescanIntervalMinutes === 60}
+                  onclick={() => setRescan(60)}
+                >
+                  60 min
+                </button>
+              </div>
+            </div>
+
+            <!-- Sub-bloque: Catálogo Oficial Sincronizable (WP37) -->
+            <div class="catalog-sync-block sub-row">
+              <div class="catalog-sync-header">
+                <div class="setting-text">
+                  <div class="catalog-title-row">
+                    <span class="setting-name">Catálogo Oficial Sincronizable</span>
+                    <span
+                      class="catalog-status-badge"
+                      class:is-accent={catalogBadgeTone === 'accent'}
+                      class:is-error={catalogBadgeTone === 'error'}
+                      role="status"
+                    >
+                      {catalogBadgeLabel}
+                    </span>
+                  </div>
+                  <span class="setting-hint">
+                    Sincroniza automáticamente nuevas pistas, portadas y letras publicadas en el
+                    catálogo oficial de CX Player.
                   </span>
-                  <span class="update-status-title">
-                    Estás en la última versión ({installedVersionLabel})
+                </div>
+
+                <div class="catalog-sync-actions">
+                  <NeuButton
+                    variant="default"
+                    size="sm"
+                    disabled={isCatalogBusy}
+                    onclick={handleCheckCatalog}
+                    ariaLabel="Buscar pistas nuevas en el catálogo oficial"
+                  >
+                    <Icon name="refresh" size={14} />
+                    <span>{isCatalogChecking ? 'Buscando…' : 'Buscar pistas nuevas'}</span>
+                  </NeuButton>
+                  <NeuButton
+                    variant="accent"
+                    size="sm"
+                    disabled={isCatalogBusy}
+                    onclick={handleSyncCatalog}
+                    ariaLabel="Sincronizar catálogo oficial ahora"
+                  >
+                    <Icon name="download" size={14} />
+                    <span>{isCatalogSyncing ? 'Sincronizando…' : 'Sincronizar ahora'}</span>
+                  </NeuButton>
+                </div>
+              </div>
+
+              <div class="setting-row catalog-autosync-row">
+                <div class="setting-text">
+                  <span class="setting-name">Sincronizar automáticamente al iniciar</span>
+                  <span class="setting-hint">
+                    Comprueba y descarga pistas nuevas en segundo plano al abrir CX Player
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.catalogAutoSync ?? settingsStore.catalogAutoSync}
+                  ariaLabel="Sincronizar automáticamente al iniciar"
+                  onchange={toggleCatalogAutoSync}
+                />
+              </div>
+
+              {#if isCatalogSyncing || catalogSyncState === 'error'}
+                <div
+                  class="catalog-sync-status"
+                  class:is-error={catalogSyncState === 'error'}
+                  role="status"
+                  aria-live="polite"
+                >
+                  {#if isCatalogSyncing}
+                    <div class="catalog-sync-status-row">
+                      <span class="catalog-sync-status-text">
+                        {catalogProgress?.currentFile
+                          ? `Descargando ${catalogProgress.currentFile}`
+                          : catalogProgress?.phase === 'applying'
+                            ? 'Aplicando pistas en la biblioteca…'
+                            : 'Sincronizando catálogo…'}
+                      </span>
+                      {#if catalogPercent !== null}
+                        <span class="catalog-sync-percent mono-text">{catalogPercent}%</span>
+                      {/if}
+                    </div>
+                    <div
+                      class="catalog-sync-bar"
+                      role="progressbar"
+                      aria-label="Progreso de sincronización del catálogo"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={catalogPercent ?? undefined}
+                    >
+                      <div
+                        class="catalog-sync-bar-fill"
+                        class:is-indeterminate={catalogPercent === null}
+                        style:width={catalogPercent === null ? undefined : `${catalogPercent}%`}
+                      ></div>
+                    </div>
+                  {:else if catalogSyncState === 'error'}
+                    <div class="catalog-sync-status-row">
+                      <span class="catalog-sync-error-text">
+                        {catalogError ?? 'No se pudo completar la sincronización del catálogo.'}
+                      </span>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+
+              <div class="catalog-advanced-wrap">
+                <button
+                  type="button"
+                  class="catalog-advanced-toggle"
+                  aria-expanded={catalogAdvancedOpen}
+                  onclick={() => (catalogAdvancedOpen = !catalogAdvancedOpen)}
+                >
+                  <Icon name={catalogAdvancedOpen ? 'caret-down' : 'caret-right'} size={13} />
+                  <span>Opciones avanzadas</span>
+                </button>
+
+                {#if catalogAdvancedOpen}
+                  <div class="catalog-advanced-panel">
+                    <div class="catalog-field-group">
+                      <label class="catalog-field-label" for="catalog-url-input">
+                        URL del catálogo
+                      </label>
+                      <div class="catalog-field-row">
+                        <input
+                          id="catalog-url-input"
+                          type="url"
+                          class="catalog-input mono-text"
+                          placeholder={DEFAULT_CATALOG_URL}
+                          bind:value={catalogUrlDraft}
+                          onchange={handleCommitCatalogUrl}
+                          aria-label="URL del catálogo"
+                        />
+                        <NeuButton
+                          variant="default"
+                          size="sm"
+                          disabled={!settings.catalogUrl && !catalogUrlDraft}
+                          onclick={handleResetCatalogUrl}
+                          ariaLabel="Restablecer URL del catálogo a oficial"
+                        >
+                          <span>Restablecer a oficial</span>
+                        </NeuButton>
+                      </div>
+                    </div>
+
+                    <div class="catalog-field-group">
+                      <span class="catalog-field-label">Carpeta de destino</span>
+                      <div class="catalog-field-row">
+                        <span class="catalog-dest-path mono-text">
+                          {settings.catalogDestDir
+                            ? settings.catalogDestDir
+                            : 'Carpeta por defecto (datos de la aplicación)'}
+                        </span>
+                        <div class="catalog-field-actions">
+                          <NeuButton
+                            variant="default"
+                            size="sm"
+                            onclick={handlePickCatalogDestDir}
+                            ariaLabel="Elegir carpeta de destino del catálogo"
+                          >
+                            <Icon name="folder" size={14} />
+                            <span>Elegir carpeta…</span>
+                          </NeuButton>
+                          <NeuButton
+                            variant="ghost"
+                            size="sm"
+                            disabled={!settings.catalogDestDir}
+                            onclick={handleResetCatalogDestDir}
+                            ariaLabel="Restablecer carpeta de destino por defecto"
+                          >
+                            <span>Restablecer por defecto</span>
+                          </NeuButton>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                {/if}
+              </div>
+            </div>
+          </NeuPanel>
+        </section>
+
+        <!-- 2. Audio y Normalización (v1.0) -->
+        <section class="settings-section" data-settings-cat="audio">
+          <NeuPanel variant="raised" padding="md">
+            <div class="section-title-wrap">
+              <Icon name="volume" size={20} />
+              <h2 class="section-title">Audio y Normalización</h2>
+            </div>
+
+            <div class="settings-rows-group">
+              <!-- Dispositivo de salida -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Dispositivo de salida de audio</span>
+                  <span class="setting-hint"
+                    >Selecciona la interfaz de sonido activa en Windows</span
+                  >
+                </div>
+
+                <div class="device-select-wrap">
+                  <select
+                    class="neu-select"
+                    value={settings.audioDevice ?? ''}
+                    onchange={handleDeviceChange}
+                    aria-label="Dispositivo de salida de audio"
+                  >
+                    <option value="">Predeterminado del sistema</option>
+                    {#each playerStore.audioDevices as dev}
+                      <option value={dev.name}>
+                        {dev.name}
+                        {dev.isDefault ? '(Predeterminado)' : ''}
+                      </option>
+                    {/each}
+                  </select>
+                </div>
+              </div>
+
+              <!-- Normalización ReplayGain -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Normalización de volumen (ReplayGain)</span>
+                  <span class="setting-hint">
+                    Ajusta el volumen automáticamente según los metadatos de ganancia de pista
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.replaygainEnabled ?? true}
+                  ariaLabel="Normalización ReplayGain"
+                  onchange={toggleReplaygain}
+                />
+              </div>
+
+              <!-- Slider de Preamplificación ReplayGain (-12 dB a +12 dB) -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Preamplificación ReplayGain</span>
+                  <span class="setting-hint">
+                    Compensación adicional de ganancia para pistas normalizadas (-12 dB a +12 dB)
+                  </span>
+                </div>
+
+                <div class="preamp-control-group">
+                  <div class="preamp-slider-wrap">
+                    <NeuSlider
+                      value={settings.replaygainPreampDb ?? 0}
+                      min={-12}
+                      max={12}
+                      step={1}
+                      ariaLabel="Preamplificación ReplayGain"
+                      onchange={handlePreampChange}
+                    />
+                  </div>
+                  <span class="preamp-value mono-text">
+                    {(settings.replaygainPreampDb ?? 0) >= 0
+                      ? '+'
+                      : ''}{settings.replaygainPreampDb ?? 0} dB
                   </span>
                 </div>
               </div>
-            {/if}
-          </div>
-        {/if}
-      </NeuPanel>
-    </section>
-
-    <!-- Fase 7 (WP44): secciones de Ajustes v3. Ningún otro WP toca SettingsView: cada uno rellena su componente. -->
-    <LibrarySettings />
-    <AudioSettings />
-    <VisualSettings />
-    <IntegrationSettings />
-    <DownloadSettings />
-
-    <!-- 7. Sección Acerca de — Firma de marca con pie obligatorio "made by MauCX" (§0.1, §4.6) -->
-    <section class="settings-section about-section">
-      <NeuPanel variant="inset" padding="md">
-        <div class="about-card">
-          <img src={logoUrl} alt="Logo CX Player" class="about-logo" width="64" height="64" />
-          <div class="about-info">
-            <div class="about-title-row">
-              <h3 class="about-title">CX Player</h3>
-              <span class="version-tag">{installedVersionLabel}</span>
             </div>
-            <p class="about-desc">
-              Reproductor de música para Windows con motor de audio Hi-Fi, tres estilos visuales,
-              modo inmersivo con letras sincronizadas, visualizadores FFT y Explorar Online.
+          </NeuPanel>
+        </section>
+
+        <!-- 3. Apariencia, Escala y Sistema de Diseño -->
+        <section class="settings-section" data-settings-cat="apariencia">
+          <NeuPanel variant="raised" padding="md">
+            <div class="section-title-wrap">
+              <Icon name="sliders" size={20} />
+              <h2 class="section-title">Apariencia y Escala de Interfaz</h2>
+            </div>
+
+            <div class="settings-rows-group">
+              <!-- Escala de la interfaz UI -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Escala de la Interfaz (Zoom)</span>
+                  <span class="setting-hint">
+                    Adapta el tamaño de tipografía y controles a tu monitor
+                  </span>
+                </div>
+
+                <div class="pills-selector">
+                  {#each scaleOptions as opt}
+                    <button
+                      type="button"
+                      class="pill-choice"
+                      class:is-active={Math.abs((settings.uiScale ?? 1.0) - opt.value) < 0.02}
+                      onclick={() => handleSetUiScale(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+
+              <!-- Minimizar al Mini-Player -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Minimizar abre el Mini-Player</span>
+                  <span class="setting-hint">
+                    Si está desactivado, el botón de minimizar envía la ventana a la barra de tareas
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.minimizeToMiniPlayer ?? true}
+                  ariaLabel="Minimizar abre el Mini-Player"
+                  onchange={toggleMinimizeToMiniPlayer}
+                />
+              </div>
+
+              <!-- Mini-Player Always-on-top -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Mini-Player siempre visible (Always-on-top)</span>
+                  <span class="setting-hint">
+                    Mantiene la ventana flotante del Mini-Player fija por encima de otras
+                    aplicaciones
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.miniPlayerAlwaysOnTop ?? true}
+                  ariaLabel="Mini-Player siempre visible"
+                  onchange={toggleAlwaysOnTop}
+                />
+              </div>
+
+              <!-- Estilo visual (Neumorfismo CX / Retro JP / B&W) -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Estilo visual</span>
+                  <span class="setting-hint">
+                    Elige entre el neumorfismo táctil CX, la consola Retro JP y el modo editorial
+                    B&amp;W (compatible con Luz y Sombra)
+                  </span>
+                </div>
+
+                <div class="pills-selector" role="radiogroup" aria-label="Estilo visual">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={currentUiStyle === 'neumorphic'}
+                    class="pill-choice"
+                    class:is-active={currentUiStyle === 'neumorphic'}
+                    onclick={() => handleSetUiStyle('neumorphic')}
+                  >
+                    Neumorfismo CX
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={currentUiStyle === 'retro-jp'}
+                    class="pill-choice"
+                    class:is-active={currentUiStyle === 'retro-jp'}
+                    onclick={() => handleSetUiStyle('retro-jp')}
+                  >
+                    Retro JP
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={currentUiStyle === 'bw'}
+                    class="pill-choice"
+                    class:is-active={currentUiStyle === 'bw'}
+                    onclick={() => handleSetUiStyle('bw')}
+                  >
+                    B&amp;W
+                  </button>
+                </div>
+              </div>
+
+              <!-- Tema claro / oscuro -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Tema (Dualidad Luz / Sombra)</span>
+                  <span class="setting-hint">
+                    Inspirado en la mitad luz y mitad sombra del logo de marca
+                  </span>
+                </div>
+                <ThemeSwitch />
+              </div>
+
+              <!-- Contraste reforzado -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Contraste reforzado</span>
+                  <span class="setting-hint">
+                    Añade bordes sutiles en paneles y controles para máxima legibilidad
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.highContrast}
+                  ariaLabel="Alternar alto contraste"
+                  onchange={toggleHighContrast}
+                />
+              </div>
+
+              <!-- Halo radial exclusivo MauCX -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <div class="setting-name-with-star">
+                    <StarIndicator active size={16} />
+                    <span class="setting-name">Halo radial violeta de MauCX</span>
+                  </div>
+                  <span class="setting-hint">
+                    Efecto de halo cósmico radial en "Ahora suena" cuando la pista es de MauCX
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.maucxHalo}
+                  ariaLabel="Alternar halo MauCX"
+                  onchange={toggleMaucxHalo}
+                />
+              </div>
+
+              <!-- Modo del visualizador -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Modo del visualizador</span>
+                  <span class="setting-hint">Representación espectral de audio en Ahora suena</span>
+                </div>
+
+                <div class="pills-selector">
+                  <button
+                    type="button"
+                    class="pill-choice"
+                    class:is-active={settings.visualizerMode === 'bars'}
+                    onclick={() => setVisualizer('bars')}
+                  >
+                    Barras (64 bandas)
+                  </button>
+                  <button
+                    type="button"
+                    class="pill-choice"
+                    class:is-active={settings.visualizerMode === 'smile_curve'}
+                    onclick={() => setVisualizer('smile_curve')}
+                  >
+                    Curva Sonrisa
+                  </button>
+                  <button
+                    type="button"
+                    class="pill-choice"
+                    class:is-active={settings.visualizerMode === 'off'}
+                    onclick={() => setVisualizer('off')}
+                  >
+                    Desactivado
+                  </button>
+                </div>
+              </div>
+            </div>
+          </NeuPanel>
+        </section>
+
+        <!-- 4. Copia de Seguridad y Nube Google Drive (v1.0) -->
+        <section class="settings-section" data-settings-cat="sistema">
+          <NeuPanel variant="raised" padding="md">
+            <div class="section-title-wrap">
+              <Icon name="cloud" size={20} />
+              <h2 class="section-title">Copia de Seguridad y Sincronización JSON</h2>
+            </div>
+
+            <p class="section-desc">
+              Exporta e importa tus listas de reproducción, metadatos enriquecidos y ajustes en un
+              archivo JSON estándar y portable.
             </p>
-            <div class="about-credits">
-              <StarIndicator active size={14} />
-              <span class="made-by-signature">made by MauCX</span>
+
+            {#if backupStatusMsg}
+              <div class="backup-status-banner">
+                <Icon name="check" size={14} />
+                <span>{backupStatusMsg}</span>
+              </div>
+            {/if}
+
+            <div class="settings-rows-group">
+              <!-- Botones Exportar e Importar -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Exportar / Importar Backup JSON</span>
+                  <span class="setting-hint"
+                    >Guarda o restaura listas y configuraciones completas</span
+                  >
+                </div>
+
+                <div class="backup-actions-group">
+                  <NeuButton
+                    variant="default"
+                    size="sm"
+                    onclick={handleImportBackup}
+                    ariaLabel="Importar Backup JSON"
+                  >
+                    <Icon name="arrow-left" size={14} />
+                    <span>Importar JSON…</span>
+                  </NeuButton>
+
+                  <NeuButton
+                    variant="accent"
+                    size="sm"
+                    onclick={handleExportBackup}
+                    ariaLabel="Exportar Backup JSON"
+                  >
+                    <Icon name="cloud" size={14} />
+                    <span>Exportar JSON…</span>
+                  </NeuButton>
+                </div>
+              </div>
+
+              <!-- Backup automático en Google Drive -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Backup automático en carpeta de Google Drive</span>
+                  <span class="setting-hint">
+                    Genera automáticamente un respaldo al cerrar o modificar playlists
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.autoBackupDrive ?? false}
+                  ariaLabel="Copia automática en Google Drive"
+                  onchange={toggleAutoBackup}
+                />
+              </div>
+
+              <!-- Ruta del backup en disco/drive -->
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Carpeta destino de respaldo</span>
+                  <span class="setting-hint mono-text">
+                    {settings.backupPath
+                      ? settings.backupPath
+                      : 'Ruta por defecto (carpeta de música)'}
+                  </span>
+                </div>
+
+                <NeuButton
+                  variant="default"
+                  size="sm"
+                  onclick={handlePickBackupFolder}
+                  ariaLabel="Elegir carpeta de respaldo"
+                >
+                  <Icon name="folder" size={14} />
+                  <span>Elegir carpeta…</span>
+                </NeuButton>
+              </div>
             </div>
-          </div>
+          </NeuPanel>
+        </section>
+
+        <!-- 5. Comportamiento del Sistema -->
+        <section class="settings-section" data-settings-cat="sistema">
+          <NeuPanel variant="raised" padding="md">
+            <div class="section-title-wrap">
+              <Icon name="gear" size={20} />
+              <h2 class="section-title">Comportamiento del Sistema</h2>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-text">
+                <span class="setting-name">Cerrar a la bandeja del sistema (Tray)</span>
+                <span class="setting-hint">
+                  El reproductor continúa en segundo plano al cerrar la ventana
+                </span>
+              </div>
+              <NeuToggle
+                checked={settings.closeToTray}
+                ariaLabel="Cerrar a la bandeja"
+                onchange={toggleCloseToTray}
+              />
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-text">
+                <span class="setting-name">Enfocar Ahora suena al abrir un archivo</span>
+                <span class="setting-hint">
+                  Al abrir un audio desde Windows, muestra la vista Ahora suena (si se desactiva,
+                  muestra la carpeta del archivo)
+                </span>
+              </div>
+              <NeuToggle
+                checked={settings.openFileFocusNowPlaying ?? true}
+                ariaLabel="Enfocar Ahora suena al abrir un archivo"
+                onchange={toggleOpenFileFocusNowPlaying}
+              />
+            </div>
+          </NeuPanel>
+        </section>
+
+        <!-- 5b. Híbrido Online y Portadas Animadas (v6) -->
+        <section class="settings-section" data-settings-cat="online">
+          <NeuPanel variant="raised" padding="md">
+            <div class="section-title-wrap">
+              <Icon name="cloud" size={20} />
+              <h2 class="section-title">Explorar Online y Portadas Animadas</h2>
+            </div>
+
+            <div class="settings-rows-group">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Portadas animadas (modo inmersivo)</span>
+                  <span class="setting-hint">
+                    Reproduce clips locales (cover.mp4 / cover.webm) o en caché LRU online con
+                    aceleración por GPU y pausa automática en bandeja
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.animatedCovers ?? true}
+                  ariaLabel="Portadas animadas"
+                  onchange={(checked) => {
+                    void settingsStore.update({ animatedCovers: checked });
+                    onUpdateSettings?.({ animatedCovers: checked });
+                  }}
+                />
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Activar Explorar Online (InnerTube)</span>
+                  <span class="setting-hint">
+                    Si se desactiva, CX Player opera en modo 100 % solo local (cero peticiones
+                    online)
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.onlineEnabled ?? true}
+                  ariaLabel="Activar Explorar Online"
+                  onchange={(checked) => {
+                    void settingsStore.update({ onlineEnabled: checked });
+                    onUpdateSettings?.({ onlineEnabled: checked });
+                  }}
+                />
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Proveedor de letras por defecto</span>
+                  <span class="setting-hint">
+                    Elige el proveedor automático para letras sincronizadas (LRCLIB suele devolver
+                    letras completas; Better Lyrics / LyricsPlus priorizan palabra por palabra)
+                  </span>
+                </div>
+                <div
+                  class="pills-selector"
+                  role="radiogroup"
+                  aria-label="Proveedor de letras por defecto"
+                >
+                  {#each LYRICS_PROVIDERS as p (p.id)}
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={preferredLyricsProvider === p.id}
+                      class="pill-choice"
+                      class:is-active={preferredLyricsProvider === p.id}
+                      onclick={() => selectPreferredLyricsProvider(p.id)}
+                    >
+                      {p.label}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Motor de streaming online</span>
+                  <span class="setting-hint">
+                    InnerTube directo (rápido, recomendado) o yt-dlp (respaldo si YouTube cambia)
+                  </span>
+                </div>
+                <NeuButton
+                  variant="default"
+                  size="sm"
+                  onclick={() => {
+                    const next =
+                      (settings.onlineStreamEngine ?? 'innertube') === 'innertube'
+                        ? 'ytdlp'
+                        : 'innertube';
+                    void settingsStore.update({ onlineStreamEngine: next });
+                    onUpdateSettings?.({ onlineStreamEngine: next });
+                  }}
+                  ariaLabel="Cambiar motor de streaming online"
+                >
+                  <span
+                    >{(settings.onlineStreamEngine ?? 'innertube') === 'innertube'
+                      ? 'InnerTube (rápido)'
+                      : 'yt-dlp (respaldo)'}</span
+                  >
+                </NeuButton>
+              </div>
+            </div>
+          </NeuPanel>
+        </section>
+
+        <!-- 6. Actualizaciones automáticas (WP30) -->
+        <section class="settings-section" data-settings-cat="sistema">
+          <NeuPanel variant="raised" padding="md">
+            <div class="section-title-wrap">
+              <Icon name="download" size={20} />
+              <h2 class="section-title">Actualizaciones</h2>
+            </div>
+
+            <div class="settings-rows-group">
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Buscar actualizaciones al iniciar</span>
+                  <span class="setting-hint">
+                    Comprueba en segundo plano si hay una nueva versión disponible al abrir CX
+                    Player
+                  </span>
+                </div>
+                <NeuToggle
+                  checked={settings.autoCheckUpdates ?? settingsStore.autoCheckUpdates}
+                  ariaLabel="Buscar actualizaciones al iniciar"
+                  onchange={toggleAutoCheckUpdates}
+                />
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-text">
+                  <span class="setting-name">Comprobar versión de CX Player</span>
+                  <span class="setting-hint">
+                    Versión instalada: <span class="mono-text">{installedVersionLabel}</span>
+                  </span>
+                </div>
+                <NeuButton
+                  variant="default"
+                  size="sm"
+                  disabled={updateCheckState === 'checking' || isUpdateBusy}
+                  onclick={handleCheckUpdates}
+                  ariaLabel="Buscar actualizaciones"
+                >
+                  <Icon name="refresh" size={14} />
+                  <span>
+                    {updateCheckState === 'checking' ? 'Comprobando…' : 'Buscar actualizaciones'}
+                  </span>
+                </NeuButton>
+              </div>
+            </div>
+
+            {#if showUpdateStatusBox}
+              <div
+                class="update-status-box"
+                class:is-error={updateCheckState === 'error' || updateStage === 'error'}
+                class:is-available={Boolean(effectiveUpdateInfo?.available) &&
+                  updateCheckState !== 'checking'}
+                role="status"
+                aria-live="polite"
+              >
+                {#if updateCheckState === 'checking'}
+                  <div class="update-status-row">
+                    <span class="update-status-icon is-spinning">
+                      <Icon name="refresh" size={15} />
+                    </span>
+                    <span class="update-status-title">Comprobando…</span>
+                  </div>
+                {:else if isUpdateBusy}
+                  <div class="update-status-row">
+                    <div class="update-status-lead">
+                      <span class="update-status-icon is-spinning">
+                        <Icon name="refresh" size={15} />
+                      </span>
+                      <span class="update-status-title">
+                        {availableVersionLabel
+                          ? `Nueva versión ${availableVersionLabel} disponible`
+                          : 'Actualizando CX Player'}
+                      </span>
+                      <span class="update-status-stage">{updateStageLabel}</span>
+                    </div>
+                    {#if updatePercent !== null}
+                      <span class="update-status-percent mono-text">{updatePercent}%</span>
+                    {/if}
+                  </div>
+                  <div
+                    class="update-bar"
+                    role="progressbar"
+                    aria-label="Progreso de descarga e instalación"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={updatePercent ?? undefined}
+                  >
+                    <div
+                      class="update-bar-fill"
+                      class:is-indeterminate={isUpdateIndeterminate}
+                      style:width={isUpdateIndeterminate ? undefined : `${updatePercent ?? 0}%`}
+                    ></div>
+                  </div>
+                {:else if updateCheckState === 'error' || updateStage === 'error'}
+                  <div class="update-status-row">
+                    <div class="update-status-lead">
+                      <span class="update-status-icon is-error">
+                        <Icon name="alert-triangle" size={15} />
+                      </span>
+                      <span class="update-status-title is-error">
+                        {updateErrorMsg ?? updateStageLabel}
+                      </span>
+                    </div>
+                    {#if effectiveUpdateInfo?.available}
+                      <NeuButton
+                        variant="accent"
+                        size="sm"
+                        onclick={handleInstallUpdateNow}
+                        ariaLabel="Instalar ahora"
+                      >
+                        <Icon name="download" size={14} />
+                        <span>Instalar ahora</span>
+                      </NeuButton>
+                    {/if}
+                  </div>
+                {:else if effectiveUpdateInfo?.available}
+                  <div class="update-status-row">
+                    <div class="update-status-lead">
+                      <span class="update-status-icon">
+                        <Icon name="download" size={15} />
+                      </span>
+                      <span class="update-status-title">
+                        Nueva versión {availableVersionLabel} disponible
+                      </span>
+                    </div>
+                    <NeuButton
+                      variant="accent"
+                      size="sm"
+                      onclick={handleInstallUpdateNow}
+                      ariaLabel="Instalar ahora"
+                    >
+                      <Icon name="download" size={14} />
+                      <span>Instalar ahora</span>
+                    </NeuButton>
+                  </div>
+                  {#if effectiveUpdateInfo.body?.trim()}
+                    <p class="update-status-notes">{effectiveUpdateInfo.body.trim()}</p>
+                  {/if}
+                {:else if updateCheckState === 'up-to-date'}
+                  <div class="update-status-row">
+                    <div class="update-status-lead">
+                      <span class="update-status-icon">
+                        <Icon name="check" size={15} />
+                      </span>
+                      <span class="update-status-title">
+                        Estás en la última versión ({installedVersionLabel})
+                      </span>
+                    </div>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          </NeuPanel>
+        </section>
+
+        <!-- Fase 7 (WP44): secciones de Ajustes v3 agrupadas por categoría de la ventana emergente. -->
+        <div class="settings-cat-slot" data-settings-cat="biblioteca">
+          <LibrarySettings />
         </div>
-      </NeuPanel>
-    </section>
-  </main>
+        <div class="settings-cat-slot" data-settings-cat="audio">
+          <AudioSettings />
+        </div>
+        <div class="settings-cat-slot" data-settings-cat="apariencia">
+          <VisualSettings />
+        </div>
+        <div class="settings-cat-slot" data-settings-cat="integraciones">
+          <IntegrationSettings />
+        </div>
+        <div class="settings-cat-slot" data-settings-cat="descargas">
+          <DownloadSettings />
+        </div>
+
+        <!-- 7. Sección Acerca de — Firma de marca con pie obligatorio "made by MauCX" (§0.1, §4.6) -->
+        <section class="settings-section about-section" data-settings-cat="acerca">
+          <NeuPanel variant="inset" padding="md">
+            <div class="about-card">
+              <img src={logoUrl} alt="Logo CX Player" class="about-logo" width="64" height="64" />
+              <div class="about-info">
+                <div class="about-title-row">
+                  <h3 class="about-title">CX Player</h3>
+                  <span class="version-tag">{installedVersionLabel}</span>
+                </div>
+                <p class="about-desc">
+                  Reproductor de música para Windows con motor de audio Hi-Fi, tres estilos
+                  visuales, modo inmersivo con letras sincronizadas, visualizadores FFT y Explorar
+                  Online.
+                </p>
+                <div class="about-credits">
+                  <StarIndicator active size={14} />
+                  <span class="made-by-signature">made by MauCX</span>
+                </div>
+              </div>
+            </div>
+          </NeuPanel>
+        </section>
+      </main>
+    </div>
+  </div>
 </div>
 
 <style>
+  .settings-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-5);
+    background-color: var(--surface-overlay);
+    backdrop-filter: blur(8px);
+    box-sizing: border-box;
+  }
+
   .settings-shell {
     display: flex;
     flex-direction: column;
-    height: 100%;
-    width: 100%;
+    width: min(1040px, 100%);
+    height: min(84vh, 760px);
     background-color: var(--surface);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--neu-raised);
+    border: 1px solid var(--divider);
     box-sizing: border-box;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden;
+    animation: ui-pop-in var(--dur-normal) var(--ease-spring);
   }
 
   .settings-header {
@@ -1612,14 +1750,150 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
-    flex-wrap: wrap;
-    padding: var(--space-4) var(--space-6);
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    padding: var(--space-3) var(--space-5);
     border-bottom: 1px solid var(--divider);
   }
 
+  .settings-header-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--dyn-accent);
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+
   .settings-search-wrap {
-    width: min(340px, 100%);
-    flex: 0 1 340px;
+    width: min(290px, 42vw);
+    flex: 0 1 290px;
+  }
+
+  .settings-close-btn {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    border-radius: var(--radius-round);
+    border: var(--control-border);
+    background-color: var(--surface);
+    box-shadow: var(--neu-raised-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition:
+      color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .settings-close-btn:hover {
+    color: var(--text-primary);
+    background-color: var(--surface-row-hover);
+  }
+
+  .settings-close-btn:focus-visible {
+    box-shadow: var(--glow-active);
+  }
+
+  .settings-modal-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  .settings-sidebar {
+    width: 212px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--divider);
+    padding: var(--space-3);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    box-sizing: border-box;
+  }
+
+  .settings-nav-btn {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    border: none;
+    outline: none;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-medium);
+    cursor: pointer;
+    text-align: left;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .settings-nav-btn:hover {
+    background-color: var(--surface-row-hover);
+    color: var(--text-primary);
+  }
+
+  .settings-nav-btn.is-active {
+    background-color: var(--surface-row-active);
+    color: var(--dyn-accent);
+    font-weight: var(--fw-bold);
+  }
+
+  .settings-nav-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .settings-nav-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .settings-cat-slot {
+    display: contents;
+  }
+
+  :global(.settings-cat-slot[hidden]) {
+    display: none;
+  }
+
+  @media (max-width: 720px) {
+    .settings-modal-body {
+      flex-direction: column;
+    }
+
+    .settings-sidebar {
+      width: 100%;
+      flex-direction: row;
+      overflow-x: auto;
+      overflow-y: hidden;
+      border-right: none;
+      border-bottom: 1px solid var(--divider);
+      padding: var(--space-2) var(--space-3);
+    }
+
+    .settings-nav-btn {
+      width: auto;
+      flex-shrink: 0;
+    }
   }
 
   .settings-empty-search {
@@ -1638,7 +1912,7 @@
   .header-left {
     display: flex;
     align-items: center;
-    gap: var(--space-4);
+    gap: var(--space-3);
   }
 
   .settings-main-title {
@@ -1650,14 +1924,15 @@
 
   .settings-content {
     flex: 1;
-    max-width: 840px;
+    min-width: 0;
     width: 100%;
-    margin: 0 auto;
-    padding: var(--space-5) var(--space-6) var(--space-7);
+    padding: var(--space-5) var(--space-6) var(--space-6);
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
     box-sizing: border-box;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
 
   .settings-section {

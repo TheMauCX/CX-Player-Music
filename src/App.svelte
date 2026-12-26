@@ -72,6 +72,7 @@
   let activeView = $state<'library' | 'now-playing' | 'mini-player' | 'settings' | 'showcase'>(
     'library',
   );
+  let isSettingsOpen = $state(false);
   let viewBeforeMini = $state<'library' | 'now-playing' | 'settings' | 'showcase'>('library');
   // Rastrea si la ventana nativa ya se encuentra en modo mini para evitar llamadas IPC duplicadas
   // cuando el cambio lo inicia el propio backend (`app://enter-mini-mode` / `app://exit-mini-mode`).
@@ -816,12 +817,15 @@
       view === 'settings' ||
       view === 'showcase'
     ) {
+      if (view === 'settings') {
+        isSettingsOpen = true;
+        return;
+      }
       if (view === 'mini-player' && activeView !== 'mini-player') {
         viewBeforeMini = activeView;
         isCommandPaletteOpen = false;
       }
       activeView = view;
-      if (view === 'settings') activeNav = 'settings';
       if (view === 'showcase') activeNav = 'showcase';
       if (view === 'library' && (activeNav === 'settings' || activeNav === 'showcase')) {
         activeNav = 'home';
@@ -841,14 +845,16 @@
   }
 
   function handleSelectNav(nav: SidebarNav) {
+    if (nav === 'settings') {
+      isSettingsOpen = true;
+      return;
+    }
     const wasFolder = selectedFolder !== null;
     activeNav = nav;
     resetSelections();
     if (wasFolder) applySortForContext(false);
     if (nav === 'showcase') {
       activeView = 'showcase';
-    } else if (nav === 'settings') {
-      activeView = 'settings';
     } else {
       activeView = 'library';
       void loadTracks();
@@ -1270,25 +1276,7 @@
         />
 
         <main class="app-main-content">
-          {#if activeView === 'settings'}
-            <SettingsView
-              settings={settingsStore.settings}
-              roots={libraryStore.roots}
-              isScanning={libraryStore.isScanning}
-              scanProgress={libraryStore.scanProgress}
-              {updateInfo}
-              {updateProgress}
-              {isUpdating}
-              onUpdateSettings={(patch) => settingsStore.update(patch)}
-              onAddLocalRoot={handleAddLocalFolder}
-              onAddDriveRoot={handleAddDriveFolder}
-              onRemoveRoot={handleRemoveRoot}
-              onRescanRoot={handleRescanRoot}
-              onUpdateFound={handleUpdateFound}
-              onInstallUpdate={handleInstallUpdate}
-              onClose={() => handleNavigate('library')}
-            />
-          {:else if activeNav === 'home'}
+          {#if activeNav === 'home'}
             <HomeView
               albums={libraryStore.albums}
               artists={libraryStore.artists}
@@ -1623,6 +1611,27 @@
     onNavigate={handleNavigate}
     onAction={handlePaletteAction}
   />
+
+  <!-- Ventana emergente de Ajustes con sidebar propia -->
+  {#if isSettingsOpen}
+    <SettingsView
+      settings={settingsStore.settings}
+      roots={libraryStore.roots}
+      isScanning={libraryStore.isScanning}
+      scanProgress={libraryStore.scanProgress}
+      {updateInfo}
+      {updateProgress}
+      {isUpdating}
+      onUpdateSettings={(patch) => settingsStore.update(patch)}
+      onAddLocalRoot={handleAddLocalFolder}
+      onAddDriveRoot={handleAddDriveFolder}
+      onRemoveRoot={handleRemoveRoot}
+      onRescanRoot={handleRescanRoot}
+      onUpdateFound={handleUpdateFound}
+      onInstallUpdate={handleInstallUpdate}
+      onClose={() => (isSettingsOpen = false)}
+    />
+  {/if}
 </div>
 
 <style>

@@ -85,6 +85,17 @@ pub async fn online_play_stream(
     )
     .await?;
 
+    // Publica los metadatos en memoria ANTES de iniciar el motor de audio para que el evento
+    // `player://state` (y Windows SMTC) nunca encuentren metadatos vacíos o de la pista anterior.
+    resolver::set_active_online_metadata(resolver::ActiveOnlineMetadata {
+        video_id: track.video_id.clone(),
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        album: track.album.clone(),
+        duration_ms: track.duration_ms,
+        thumbnail_url: track.thumbnail_url.clone(),
+    });
+
     let (used_engine, final_duration_ms) = match started {
         OnlinePlaybackStart::FullFile {
             path,
@@ -246,7 +257,23 @@ pub async fn online_play_stream(
         artist: track.artist.clone(),
         album: track.album.clone(),
         duration_ms: final_duration_ms,
+        thumbnail_url: track.thumbnail_url.clone(),
     });
+
+    if let Ok(mut st) = state.status.lock() {
+        *st = PlayerStatus::Playing;
+    }
+    if let Ok(mut pos) = state.last_position_ms.lock() {
+        *pos = 0;
+    }
+    let evt = crate::state::PlayerStateEvent {
+        status: PlayerStatus::Playing,
+        track_id: None,
+        duration_ms: final_duration_ms,
+        volume: state.volume.lock().map(|g| *g).unwrap_or(1.0),
+    };
+    crate::os::media_controls::sync_player_state(&app, &evt);
+    let _ = crate::events::emit_player_state(&app, &evt);
 
     Ok(OnlineStreamPlayResult {
         video_id: track.video_id,

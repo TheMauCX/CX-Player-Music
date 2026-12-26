@@ -61,7 +61,7 @@ pub enum OnlineSeekAction {
     Deferred,
 }
 
-/// Metadatos en memoria de la pista online activa (para letras enriquecidas sin tocar SQLite).
+/// Metadatos en memoria de la pista online activa (para letras enriquecidas y SMTC sin tocar SQLite).
 #[derive(Debug, Clone)]
 pub struct ActiveOnlineMetadata {
     pub video_id: String,
@@ -69,6 +69,7 @@ pub struct ActiveOnlineMetadata {
     pub artist: String,
     pub album: Option<String>,
     pub duration_ms: Option<i64>,
+    pub thumbnail_url: Option<String>,
 }
 
 fn active_metadata_state() -> &'static Mutex<Option<ActiveOnlineMetadata>> {
@@ -1022,6 +1023,7 @@ mod unit_tests {
             artist: "Radiohead".to_string(),
             album: Some("OK Computer".to_string()),
             duration_ms: Some(229_000),
+            thumbnail_url: Some("https://example.com/cover.jpg".to_string()),
         });
         assert_eq!(
             active_online_metadata().map(|m| m.video_id),
